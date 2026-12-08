@@ -1031,6 +1031,13 @@ window.SubscriptionsSmartQuery = (function () {
 	      if (useResponseFormat && jsonResponseMode === 'json_object') {
 	        payload.response_format = { type: 'json_object' };
 	      }
+      if (typeof utils.applyGatewayRequestOptions === 'function') {
+        return utils.applyGatewayRequestOptions(payload, {
+          baseUrl: llm.baseUrl,
+          model: llm.model,
+          maxTokens: 4096,
+        });
+      }
       return payload;
     };
 
