@@ -31,6 +31,38 @@ class LlmBaseUrlTest(unittest.TestCase):
         return resp
 
     @patch("llm.requests.post")
+    def test_sub2api_reasoning_model_uses_completion_budget(self, mock_post):
+        mock_post.return_value = self._mock_response()
+        client = LLMClient(
+            api_key="gateway-key",
+            model="gpt-5.5",
+            base_url="https://gateway.example/v1",
+        )
+        client.kwargs["max_tokens"] = 4096
+        client.chat([{"role": "user", "content": "hello"}])
+
+        args, kwargs = mock_post.call_args
+        self.assertEqual(args[0], "https://gateway.example/v1/chat/completions")
+        self.assertEqual(kwargs["headers"]["Authorization"], "Bearer gateway-key")
+        self.assertEqual(kwargs["json"]["model"], "gpt-5.5")
+        self.assertEqual(kwargs["json"]["max_completion_tokens"], 4096)
+        for field in ("max_tokens", "temperature", "top_p", "frequency_penalty"):
+            self.assertNotIn(field, kwargs["json"])
+
+    @patch("llm.requests.post")
+    @patch("llm.resolve_max_output_tokens", side_effect=lambda default=393216: default)
+    def test_gateway_default_cap_does_not_change_official_deepseek(self, _limit, mock_post):
+        mock_post.return_value = self._mock_response()
+        messages = [{"role": "user", "content": "hello"}]
+        for base_url, limit in (
+            ("https://gateway.example/v1", 16384),
+            ("https://api.deepseek.com", 393216),
+        ):
+            with self.subTest(base_url=base_url):
+                LLMClient("test-key", "deepseek-v4-flash", base_url).chat(messages)
+                self.assertEqual(mock_post.call_args.kwargs["json"]["max_tokens"], limit)
+
+    @patch("llm.requests.post")
     def test_chat_auth_error_fails_without_retrying_other_bases(self, mock_post):
         resp = MagicMock()
         resp.status_code = 401
