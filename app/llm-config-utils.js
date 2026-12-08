@@ -110,13 +110,30 @@
   };
 
   const inferProviderType = (secret) => {
-    const safeSecret = secret && typeof secret === 'object' ? secret : {};
-    const llmProvider = safeSecret.llmProvider || {};
-    const explicit = normalizeText(llmProvider.type || llmProvider.provider || '').toLowerCase();
-    if (explicit === 'deepseek') {
-      return 'deepseek';
+    const explicit = normalizeText(secret?.llmProvider?.type || secret?.llmProvider?.provider);
+    if (explicit === 'openai-compatible') return explicit;
+    const summary = resolveSummaryLLM(secret);
+    return summary ? inferChatApiProfile(summary.baseUrl, summary.model) : 'deepseek';
+  };
+
+  const validateGatewayBaseUrl = (value, { allowHttp = false } = {}) => {
+    const baseUrl = normalizeBaseUrlForStorage(value);
+    let parsed;
+    try {
+      parsed = new URL(baseUrl);
+    } catch {
+      throw new Error('请填写完整的 Sub2API Base URL，例如 https://gateway.example/v1。');
     }
-    return 'deepseek';
+    if (parsed.protocol !== 'https:' && !(allowHttp && parsed.protocol === 'http:')) {
+      throw new Error('GitHub Pages 需要使用 HTTPS 的 Sub2API 地址。');
+    }
+    if (parsed.username || parsed.password || parsed.search || parsed.hash) {
+      throw new Error('Base URL 请只填写网关地址，API Key 单独填写。');
+    }
+    if (/\/(responses|messages|models)$/i.test(parsed.pathname)) {
+      throw new Error('请填 Base URL 或 Chat Completions 地址。');
+    }
+    return baseUrl;
   };
 
   const getDeepSeekPreset = (key) => {
@@ -132,15 +149,27 @@
   };
 
   const inferChatApiProfile = (baseUrl, model) => {
-    const normalizedBaseUrl = normalizeBaseUrlForStorage(baseUrl || '').toLowerCase();
-    const normalizedModel = normalizeText(model || '').toLowerCase();
-    if (/(^|\/\/)(api\.)?deepseek\.com(?:$|\/)/i.test(normalizedBaseUrl)) {
-      return 'deepseek';
+    const url = normalizeBaseUrlForStorage(baseUrl);
+    if (!url) return normalizeText(model).toLowerCase().startsWith('deepseek-')
+      ? 'deepseek'
+      : 'unsupported';
+    return /^https?:\/\/(api\.)?deepseek\.com(?=\/|$)/i.test(url)
+      ? 'deepseek'
+      : 'openai-compatible';
+  };
+
+  const usesCompletionBudget = (model) =>
+    /(?:^|\/)(?:gpt-5(?=[.-]|$)|o[134](?=-|$))/i.test(normalizeText(model));
+
+  const applyGatewayRequestOptions = (payload, { baseUrl, model, maxTokens }) => {
+    if (inferChatApiProfile(baseUrl, model) !== 'openai-compatible') return payload;
+    if (usesCompletionBudget(model)) {
+      delete payload.temperature;
+      payload.max_completion_tokens = maxTokens;
+    } else {
+      payload.max_tokens = maxTokens;
     }
-    if (normalizedModel.startsWith('deepseek-')) {
-      return 'deepseek';
-    }
-    return 'unsupported';
+    return payload;
   };
 
   const resolveJsonResponseMode = ({ baseUrl, model, preferSchema = true }) => {
@@ -174,12 +203,12 @@
     if (maxTokens) {
       payload.max_tokens = maxTokens;
     }
-    return payload;
+    return applyGatewayRequestOptions(payload, { baseUrl, model, maxTokens: 4096 });
   };
 
   const buildConnectivityTestPayload = ({ baseUrl, model }) => {
     const normalizedModel = normalizeText(model);
-    return {
+    const payload = {
       model: normalizedModel,
       messages: [
         {
@@ -192,8 +221,12 @@
         },
       ],
       temperature: 0,
-      max_tokens: 256,
     };
+    if (inferChatApiProfile(baseUrl, model) === 'openai-compatible') {
+      return applyGatewayRequestOptions(payload, { baseUrl, model, maxTokens: 1024 });
+    }
+    payload.max_tokens = 256;
+    return payload;
   };
 
   return {
@@ -209,6 +242,8 @@
     inferProviderType,
     getDeepSeekPreset,
     inferChatApiProfile,
+    validateGatewayBaseUrl,
+    applyGatewayRequestOptions,
     resolveJsonResponseMode,
     isDeepSeekV4Model,
     resolveMaxOutputTokens,
