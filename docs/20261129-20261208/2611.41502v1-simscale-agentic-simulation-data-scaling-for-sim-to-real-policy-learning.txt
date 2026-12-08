@@ -1,0 +1,3656 @@
+SimScale: Agentic Simulation Data Scaling
+for Sim-to-Real Policy Learning
+Tianyuan Dai1,2∗, Kevin Lin1,2∗, Yunfan Jiang2, Minghuan Liu1, Junhong Xu1, Justin Tran2,
+Benjamin Nguyen1, Yingrui Huang1, Linxi “Jim” Fan2†, Ajay Mandlekar2†, Yuke Zhu1,2†
+1UT Austin
+2NVIDIA
+Generalizes Zero-Shot to Diverse Real-World Objects
+Fig. 1.
+SimScale Overview. SimScale scales up simulation data from one human demonstration in simulation by automatically defining diverse, physically
+plausible assets and generating demonstrations across their diverse geometries. RGB visuomotor policies generalize zero-shot to diverse real-world objects.
+Abstract— Simulation offers a scalable source of robot train-
+ing data, but constructing diverse, physically plausible assets
+and generating demonstrations across their different geome-
+tries remain two major bottlenecks. We introduce SimScale,
+an agentic synthetic data generation framework for policy
+generalization across diverse object geometries. Given a short
+description of an object category, SimScale searches diverse
+internet images and distills their shared structures and geo-
+metric variations into a category-level procedural generator.
+The generator is iteratively revised until it passes independent
+reviews for category coverage and geometric validity, yielding
+diverse, physically plausible, and simulation-ready assets. Given
+one human demonstration in simulation, SimScale adapts it
+across the diverse geometric variations, scaling it into thousands
+of trajectories across geometries and poses. RGB visuomotor
+policies trained on this data transfer zero-shot to diverse
+real-world objects. Across more than 5,000 real-robot trials
+spanning three bimanual manipulation tasks and two policy
+architectures, SimScale outperforms policies trained on real-
+world demonstrations and on simulation data from existing as-
+set libraries, real-to-sim methods, and agentic asset generation
+methods, by approximately 30% on average over the strongest
+baseline. Scaling SimScale data steadily improves real-world
+policy performance to more than 96% in all three tasks without
+any real-world data, from 10 to 160 assets and from 1,000 to
+16,000 trajectories per task, totaling over 300 hours of data
+automatically generated from one human demonstration per
+task. Additional results are at simscale-agentic.github.io.
+∗Equal contribution. †Equal advising.
+I. INTRODUCTION
+Generalization to geometrically diverse objects is a central
+challenge in robot learning. Robot foundation models [1–9]
+show that training on large amounts of robot demonstra-
+tions benefits policy generalization across tasks and scenes.
+Demonstrations that span a wide spectrum of geometric vari-
+ations can help policies generalize to diverse unseen objects,
+but collecting them in the real world requires substantial
+human effort. Simulation offers a practical and cost-effective
+way to generate this diverse training data [10–15], but doing
+so requires constructing diverse and physically plausible
+assets, generating demonstrations across their geometries,
+and overcoming sim-to-real gaps.
+Scaling simulation data across object geometries faces
+two coupled bottlenecks. First, assets must cover meaningful
+real-world variations while remaining physically plausible.
+Curated asset libraries [16–19] collect handcrafted assets,
+which are physically plausible but cover few instances
+per category. Real-to-sim methods [11, 20–24] reconstruct
+realistic digital twins of observed objects and optionally
+augment their geometry by generating constrained variants,
+i.e., digital cousins, but these variants stay tied to a specific
+scene and lack coverage of the rest of the category. Agentic
+generators [25–28] can produce a convincing prototype from
+arXiv:2611.41502v1  [cs.RO]  30 Nov 2026
+
+
+a
+AssetEngine
+Input to All Sub-Agents
+Task:
+Hang a Mug on a Mug Tree
+Category:
+Mug
+Generator Author
+Mug
+Search for Internet Examples
+Draft Generator
+Body Height
+Base Diameter
+Loop Height
+Mount Height
+Coverage Critic
+Search the Web for
+Counter Examples
+Rounded Body
+Outline Not
+Included
+Geometry Validator
+Mesh Quality
+Cup Has an Opening
+Handle Attached
+Task Compatibility
+Handle Graspable
+Handle Hangable
+Detached
+Handle
+Not Hangable:
+Handle Is Not
+a Closed Loop
+Draft Generator
+Draft Generator
+Revise
+Geometry Primitive Library
+box
+sphere
+cone
+...
+Mesh Operation Library
+union
+diff
+intersect
+...
+Mesh Probe Library
+raycast
+contains
+pair
+...
+Accepted
+Category-Level Procedural Generator
+Final
+Body Height
+Base Diameter
+Loop Height
+Mount Height
+Body Outline
+Linear
+Rounded
++ New
+Sampled Mugs
+Sample
+b
+DemoEngine
+c
+Policy
+Storyboard
+One Human Demo on One Sampled Asset
+1 Left Grasp
+2 Handover
+3 Left Observes
+4 Insert
+source_demo.py
+pick(left, scene.mug.handle)
+handover(left, right)
+observe(left, scene.tree.peg)
+hang(right, scene.tree.peg)
+retreat(right)
+Source Demos on Other Assets
+Synthetic
+Trajectory
+Generation
+Training
+Data
+Policy
+Real-World
+Deployment
+Fig. 2.
+SimScale Method. SimScale scales one human demonstration into demonstrations on diverse and physically plausible assets with two agentic
+engines. (a) In AssetEngine, the Generator Author defines a category-level procedural generator, grounded by internet images, to cover real-world variations.
+The Coverage Critic and Geometry Validator diagnose the geometry coverage and physical plausibility of sampled assets and send feedback to the Generator
+Author for revision. The procedural generator is finalized once the three sub-agents reach a consensus. (b) DemoEngine extracts a storyboard from the human
+demonstration and writes a source-demo script that adapts it to diverse object geometries. DexMimicGen further augments these source demonstrations
+across object poses. (c) RGB visuomotor policies are trained on the resulting data and deployed zero-shot on diverse unseen real objects.
+text or observed objects, but when asked for many assets
+to cover real-world diversity, they drift into implausible
+geometries that harm policy performance (Sec. III-C and
+App. B.8). Second, demonstrations must be generated across
+these geometric variations without adding human effort.
+Reinforcement learning and planning require task-specific
+reward design or task models [15, 29–31], and trajectory-
+augmentation methods need new demonstrations or manually
+revised task logic for different geometries [10, 32–35].
+Consequently, scaling either assets or demonstrations still
+requires considerable task-specific engineering.
+To tackle these challenges, we introduce SimScale (Fig. 1),
+an agentic framework that defines category-level procedu-
+ral generators to produce diverse and physically plausible
+assets, and generates demonstrations across their geometric
+variations from one human demonstration. Our key insight
+is that a category-level procedural generator is a better
+representation than individually generated assets for scaling
+simulation data. Its explicit parameters, spanning continuous
+variables for dimensions, proportions, and curved profiles,
+and discrete variables for counts and design choices, offer
+a controllable and natural way to expand object diversity.
+Furthermore, two critic sub-agents audit each generator to
+respect the variations observed in internet images of real-
+world objects. Diversity therefore grows without sacrificing
+physical plausibility, whereas generating each asset indepen-
+dently offers no principled mechanism to balance the two.
+SimScale searches web images of the category, encodes the
+observed variations in a generator, and refines it through
+agent-driven coverage and geometry reviews. Given one
+human demonstration in simulation, SimScale extracts a
+storyboard of keyframes and adapts the demonstration across
+the diverse geometric variations with simulation feedback,
+scaling it into thousands of trajectories across geometries
+and poses. This adaptation process is made easier due to
+the shared object parametrization that provides ground-truth
+correspondence between geometric features across assets.
+With SimScale, policies that generalize across object ge-
+ometries can be trained entirely in simulation, with only one
+human demonstration per task. Our contributions are:
+• We present SimScale, an agentic framework that au-
+tomatically generates diverse and physically plausible
+assets, and generates demonstrations across the wide
+geometries from one human demonstration per task, en-
+abling zero-shot sim-to-real transfer of RGB visuomotor
+policies to diverse real-world objects.
+• We evaluate SimScale in more than 5,000 real-robot
+trials on three bimanual tasks and two policy architec-
+tures. With one human demonstration per task, Sim-
+Scale outperforms policies trained on 60 real-world
+
+
+ Cup Body 
+Outline
+Linear
+Rounded
+Linear
+Rounded
+Rim Diameter
+Body Height
+Base Diameter
+ Handle 
+Outline
+Oval
+Squared
+Oval
+Squared
+Loop Height
+Loop Width
+Mount Height
+Fixed Joint
+(a) Major parameters of the AssetEngine mug generator
+SimFoundry
+Cousins
+Articraft
+GPT-6-Astra
+SimScale
+AssetEngine
+(Ours)
+(b) Qualitative comparison of different asset generation methods
+Fig. 3.
+Qualitative comparison: our SimScale AssetEngine generates assets that are both diverse and physically plausible. (a) Our category-
+level procedural generator approximates real-world object variations with interpretable parameters for each key feature, grounded by internet images.
+This representation provides a mechanism to balance geometric diversity and plausibility. (b) Other methods lack this mechanism, so they sacrifice either
+plausibility or diversity. Physically implausible geometry appears in the body shapes of GPT-6-Astra (bottom three) and in the rim (third) and handle (last)
+of SimFoundry cousins, while the handles of Articraft are highly similar.
+demonstrations per task by 30.0% and the strongest
+simulation baseline with 120 human demonstrations per
+task by 31.7%. Scaling SimScale data steadily improves
+real-world policy performance without any real-world
+data, from 57.6% on average with 10 assets and 1,000
+trajectories per task to more than 96% in all three tasks
+with 160 assets and 16,000 trajectories per task, totaling
+over 300 hours of synthetically generated data.
+• We analyze each component of SimScale. Compared
+with assets from existing asset libraries, real-to-sim
+methods, and agentic asset generation methods, our
+SimScale assets significantly improve geometric gener-
+alization in simulation and zero-shot sim-to-real trans-
+fer. With the same assets, policies trained on our trajec-
+tories generated from one human demonstration match
+those trained on human demonstrations collected for
+every asset, and outperform policies distilled from task
+programs written by GPT-6-Astra.
+II. METHOD
+SimScale consists of two coupled engines (Fig. 2). As-
+setEngine authors category-level procedural generators that
+produce diverse and physically plausible assets, and Demo-
+Engine adapts one human demonstration across these assets
+and expands it into thousands of trajectories. In Sec. II-A, we
+formulate the problem and provide an overview of SimScale.
+We then present AssetEngine in Sec. II-B and DemoEngine
+in Sec. II-C. Finally, in Sec. II-D, we describe how RGB
+visuomotor policies are trained on SimScale-generated data.
+A. Problem Setup and Method Overview
+Problem Setup. Consider a robot manipulation task given
+by its object categories ℓand optionally a natural-language
+task description. Each episode involves objects O with one
+instance for each task-relevant category, such as a mug and
+a mug tree. Real-world objects Oreal follow a distribution
+preal(O | ℓ), and our goal is an RGB visuomotor policy πψ
+that maximizes the expected real-world success rate,
+max
+ψ
+EOreal∼preal(O|ℓ)
+
+SR(πψ, Oreal)
+
+,
+(1)
+where SR(πψ, O) is the success rate on objects O over
+random initial object poses. However, preal is unknown, and
+real-world demonstrations are both expensive and limited to a
+narrower, shifted distribution preal,train. Sim-to-real methods
+therefore train on simulated objects Osim ∼psim(O | ℓ) that
+approximate preal. A good psim covers the geometric vari-
+ations of preal while placing little probability on physically
+implausible objects.
+Method Overview. SimScale follows this paradigm and uses
+no real-world data for training. It takes ℓ, an optional task
+description, and one human demonstration τdemo teleoper-
+ated on one set of objects Osim,0 in simulation. It generates
+a training set Dtrain of successful trajectories over many
+sampled objects Osim and initial poses, on which πψ is
+trained. The real-world objects used for evaluation are never
+used to build Dtrain. It consists of two engines (Fig. 2).
+AssetEngine defines a category-level procedural generator
+G : Θ →A, where Θ is a structured parameter space, and
+
+
+Object
+Variants
+Task
+Setup
+(a)  PutPot
+(b)  HangMug
+(c)  PutCharger
+Initial
+Final
+Initial
+Final
+Initial
+Final
+Fig. 4.
+Tasks and objects. SimScale is evaluated on three bimanual manipulation tasks in the real world, each with five sets of distinct objects.
+each θ ∈Θ instantiates a task-ready asset A = G(θ) with
+its geometric and semantic metadata. Sampling θ ∼p(θ)
+and applying G defines psim for each category. DemoEngine
+takes the sampled assets and the human demonstration, and
+produces trajectories across the assets.
+B. AssetEngine: Authoring Procedural Asset Generators
+Overview. Existing asset generation methods lack a mecha-
+nism to balance geometric diversity and physical plausibility
+when building psim. Curated asset libraries [16–19] are phys-
+ically plausible but cover few instances per category. Real-
+to-sim methods [11, 20–24] build digital twins or cousins
+of a few real-world objects from preal,train, so their psim
+stays tied to the observed scene. VLM- or agent-based
+asset generators [25–28, 36–38] generate individual assets
+from text or images. When prompted for many instances
+of a category, they drift away from typical prototypes to
+expand diversity and produce implausible geometries, such
+as the irregular mug bodies and handles in Fig. 3b, so their
+psim places substantial probability on implausible objects.
+Our key idea is that a category-level procedural generator
+significantly improves this balance by building a parameter
+space that explains the real-world variations observed in
+internet images. A new degree of freedom is added only
+when the current parameterization cannot explain a large
+portion of the observed objects. The parameterization is
+therefore grounded by real-world data, so it expands diversity
+without pushing the geometry toward implausible instances.
+AssetEngine defines G with three sub-agents (Fig. 2a): a
+Generator Author that defines the generator grounded by
+internet images, a Coverage Critic that checks coverage and
+proposes edits for common real-world features the genera-
+tor cannot explain, and a Geometry Validator that checks
+physical plausibility. The generator is revised in a loop until
+it passes both reviews. We use the mug of HangMug as a
+running example (Fig. 2a).
+Generator Author. Given a category description and an
+optional reference image, the Generator Author actively
+searches internet images and dimensions to identify geomet-
+ric variations, feature dependencies, and ranges of measure-
+ments. For mugs, it finds that body height, base diameter,
+and the height and mount position of the handle loop vary
+widely across internet examples. It then writes a coverage
+plan and implements the generator as a Python program that
+builds parts and joints with a geometry primitive library and
+a mesh operation library (Fig. 2a). Both libraries are design
+choices, and we build them on the Articraft SDK [25]. The
+author expresses variations with three types of variables: (1)
+continuous absolute variables sampled over their ordinary
+ranges, such as mug body height, (2) continuous relative
+variables defined relative to earlier ones, such as base
+diameter relative to rim diameter, and (3) discrete variables
+over counts or design choices, such as an oval versus a
+squared handle (Fig. 3a).
+Coverage Critic. The Coverage Critic checks whether the
+generator covers the real-world variations of the category. It
+independently searches for ordinary instances and compares
+them with sampled objects and key components. It proposes
+revisions if common variations are missing or if rare cases
+bias the generator toward unrealistic samples, and accepts the
+generator otherwise. In Fig. 2a, it finds mugs with a rounded
+body outline that the draft generator cannot produce, and
+reports them to the Generator Author for revision.
+Geometry
+Validator.
+The
+Geometry
+Validator
+checks
+whether sampled assets are valid for physical simulation
+and the task. It derives two checklists (Fig. 2a): a mesh-
+quality checklist from the category and physical common
+sense, and a task-compatibility checklist if a task description
+is given. For each item, it writes a function that checks
+compiled samples with a mesh probe library, which we build
+on trimesh [39]. For HangMug, the task checklist requires
+an attached, graspable, and hangable handle, so the validator
+rejects drafts whose handle is detached or is not a closed
+loop and thus cannot be hung (Fig. 2a).
+Asset Sampling. Once the generator passes both reviews,
+we randomly sample parameters θi ∈Θ to obtain diverse
+and physically plausible assets A = {G(θi)}N
+i=1 for demon-
+stration generation, such as the sampled mugs in Fig. 2a. An
+agent can also fit the parameters to a real-world digital twin
+and perturb them into controllable digital cousins (App. A.5).
+
+
+0
+25
+50
+75
+100
+50.0
+68.0
+90.0
+51.0
+56.5
+84.5
+51.1
+43.3
+84.5
+Real-World Policy Performance
+Zero-Shot
+Sim-to-Real
+PutPot
+Task Score (%)
+HangMug
+PutCharger
+SimFoundry Cousins + DexMimicGen
+(120 Human Demos)
+SimScale (Ours)
+(1 Human Demo)
+Real-Demos
+Fig. 5.
+SimScale policies generalize to diverse real-world objects with
+only one human demonstration and no real-world data. Real-world
+policy performance is averaged over five object sets per task, with DINOv3
++ FMT. GR00T N1.6 and other simulation baselines are in Figs. 13 and 9.
+C. DemoEngine: Generating Demos Across Assets
+Overview. Typical demonstration generation methods [10,
+32, 40] expand demonstrations across object poses, but re-
+quire source demonstrations on each asset. DemoEngine sup-
+plies these demonstrations by adapting one human demon-
+stration τdemo to novel asset geometries, then uses a pose-
+expansion method M to cover new initial poses. At a high
+level, our harness constructs a demonstration storyboard,
+bootstraps a reusable robot execution script, and specializes
+it across assets before pose expansion (Fig. 2b). For the
+HangMug example, τdemo is teleoperated on one mug and
+one mug tree sampled from A (Fig. 2b).
+Storyboard construction. First, we distill the single source
+human demonstration τdemo into a storyboard, a sequence of
+keyframes and their timings. For the HangMug example, the
+storyboard might include four stages as seen in Fig. 2b: (1)
+the left arm grasps the mug and (2) hands it to the right arm,
+(3) the left arm moves its wrist camera close to observe the
+mug tree, and (4) the right arm hangs the mug. The camera-
+view motion involves no contact and would be missed by
+gripper events alone.
+Source-demo bootstrapping. Guided by the storyboard, the
+agent writes a script using CuRobo motion planning [41],
+gripper control, and collision checking. We randomly sample
+three assets and have an agent iterate on a single script until
+the robot successfully completes the task. For HangMug, the
+pick, handover, observe, hang, and retreat sequence stays
+fixed, while grasp and hanging targets follow each mug
+handle and mug-tree branch (Fig. 2b).
+Parallel asset specialization. Given a “base” script, we
+launch agents in parallel to adapt the validated script to the
+remaining assets using the same simulation feedback, gener-
+ating three source demonstrations per asset from different
+initial poses. Only executions that complete the task and
+match the human’s pacing enter the source demonstration
+dataset Dsrc. App. A.2 describes the execution checks and
+timing tolerances.
+Pose expansion. Given a handful of source demonstrations
+per asset Dsrc and stage annotations, M generates trajecto-
+ries at new object poses sampled from the task-specific pose
+Seen Objects
+by Real-Demos
+Unseen Objects
+by Real-Demos
+0
+25
+50
+75
+100
+65.9
+85.2
+36.1
+82.1
+Seen Objects
+by SimFoundry
+Unseen Objects
+by SimFoundry
+41.5
+69.8
+86.2
+26.9
+47.9
+83.4
+Policy Performance on Objects Seen/Unseen by Each Baseline
+All test objects are unseen by SimScale
+Zero-Shot
+Sim-to-Real
+(a) Real-Demos vs. SimScale
+Task Score (%)
+(b) SimFoundry vs. SimScale
+SimFoundry Twin
+SimFoundry Cousins
+SimScale (Ours)
+Real-Demos
+Fig. 6. SimScale generalizes to various unseen real-world objects, while
+baselines degrade sharply on unseen objects. SimScale never sees any
+test objects. Bars average three tasks and two policy backends, with per-task
+results in Figs. 16 and 17.
+distribution and keeps only successful simulation executions.
+We use DexMimicGen [32] as M, which can be replaced by
+other demonstration generation methods [10, 33, 40]. Agen-
+tic script generation covers novel asset geometries, while M
+covers object poses, together producing thousands of training
+trajectories Dtrain from one human demonstration.
+D. Policy Training
+We train a visuomotor policy πψ with behavior cloning on
+Dtrain, which maps RGB observations and robot state to a
+chunk of future actions (Appendix A.4). To bridge the visual
+sim-to-real gap, we apply domain randomization [42–44] to
+lighting, textures, and colors during data generation.
+III. EXPERIMENTS
+We first describe the experiment setup (Sec. III-A). We
+then evaluate the capabilities of the full SimScale framework,
+i.e., whether one human demonstration suffices to train
+policies that transfer zero-shot to diverse real-world objects,
+and how they scale with more SimScale data (Sec. III-B).
+Next, we analyze AssetEngine by evaluating asset quality
+and how its assets affect policy generalization in simula-
+tion and the real world (Sec. III-C). Finally, we analyze
+DemoEngine by comparing its trajectories with per-asset
+human demonstrations and programs written by a coding
+agent (Sec. III-D).
+A. Experiment Setup
+Tasks. We evaluate policies on three bimanual manipulation
+tasks (Fig. 4). In PutPot, the robot grasps a pot with both
+arms and places it upright on a cooktop. In HangMug, the
+robot picks up a mug, hands it over, and hangs it on a mug
+tree. In PutCharger, the robot picks up a charger, opens a
+drawer, places the charger inside, and closes the drawer.
+Evaluation protocols. In sim-to-real evaluation (Secs. III-
+B–III-D), policies are deployed zero-shot on five sets of
+distinct real-world objects per task. We perform 20 rollouts
+for each object set, and report the average task score across
+all five object sets per task. In sim-to-sim evaluation (Sec. III-
+C), we evaluate on unseen assets from different sources:
+
+
+10
+(1K)
+40
+(4K)
+160
+(16K)
+0
+25
+50
+75
+100
+75.0
+90.0
+97.0
+10
+(1K)
+40
+(4K)
+160
+(16K)
+50.0
+84.5
+96.5
+10
+(1K)
+40
+(4K)
+160
+(16K)
+47.8
+84.5
+97.0
+Real-World Policy Performance vs. Data Scale
+Zero-Shot
+Sim-to-Real
+PutPot
+Task Score (%)
+# Assets (# Trajectories)
+HangMug
+# Assets (# Trajectories)
+PutCharger
+# Assets (# Trajectories)
+SimFoundry Cousins
+RoboCasa
+Articraft
+GPT-6-Astra
+SimScale (Ours)
+Fig. 7.
+SimScale policy performance scales with the number of
+synthetically generated assets and trajectories. Policies are trained with
+DINOv3 + FMT on 100 trajectories per asset. With 10 assets and one human
+demonstration, SimScale outperforms on average all baselines with 40 assets
+and 120 human demonstrations, showing much higher data quality.
+randomly sampled assets from SimScale-authored procedural
+generators, held-out RoboCasa assets, and digital twins of all
+five sets of real-world test objects, and report the average
+task score over 100 rollouts per asset. RoboCasa has no
+charger assets, so it is not evaluated on PutCharger. Refer
+to Apps. B.1 and B.3 for details.
+Training data and baselines. We compare SimScale with
+policies trained on real-world demonstrations and differ-
+ent simulation baselines. Real-Demos uses 60 real-world
+demonstrations per task, 20 on each of three object sets,
+so three of the five test sets appear in its training data.
+Each simulation baseline trains policies on assets from one
+source: a curated library (RoboCasa [17]), agentic asset gen-
+erators (Articraft [25] and GPT-6-Astra [45]), or a real-to-sim
+method (SimFoundry twins or cousins [21]). SimFoundry
+reconstructs a digital twin from a real-world video of a test
+object set, and augments it with 40 digital cousins. Except for
+SimFoundry twins, every simulation dataset uses 40 assets
+with three source demonstrations per asset, which DexMim-
+icGen [32] augments to 100 trajectories per asset. SimScale
+automatically generates all source demonstrations from one
+human demonstration, whereas the baselines collect the three
+source demonstrations of each asset by teleoperation, 120 per
+task for 40 assets.
+Policies. We train two policy backends on each dataset,
+GR00T N1.6 [2] and DINOv3 + FMT, which combines a
+DINOv3 visual backbone [46] with a flow-matching trans-
+former action head [4, 47]. Both take three RGB views and
+the joint and gripper state as input, and predict future action
+chunks. Refer to App. A.4 for training details.
+B. SimScale Capabilities
+SimScale policies transfer zero-shot to diverse real-world
+objects with far less human effort. We compare SimScale
+with Real-Demos and all simulation baselines. SimScale
+generates all training data in simulation and never sees any
+real-world objects. As shown in Fig. 5 and Fig. 13 in the
+appendix, SimScale performs the best in all tasks and policy
+backends. Using only one demonstration, SimScale outper-
+forms Real-Demos, which uses 60 real-world demonstrations
+0
+25
+50
+75
+100
+26.9
+36.7
+53.6
+51.9
+60.6
+92.4
+54.1
+67.6
+70.4
+42.5
+52.1
+96.9
+46.9
+54.2
+61.5
+42.7
+55.1
+83.3
+Sim-to-Sim Policy Performance on Unseen Assets
+Trained on:
+Held-Out
+AssetEngine Assets
+Tested on:
+Task Score (%)
+Held-Out
+RoboCasa Assets
+Tested on:
+Digital Twins of
+Real Objects
+Tested on:
+SimFoundry Twin
+SimFoundry Cousins
+RoboCasa
+Articraft
+GPT-6-Astra
+SimScale AssetEngine (Ours)
+Fig. 8.
+Policies trained on assets generated by SimScale AssetEngine
+exhibit stronger geometric generalization under sim-to-sim settings.
+Bars average three tasks with DINOv3 + FMT, with per-task results for
+both policy backends in Figs. 18–20.
+per task, by 30.0% on average, and the strongest simulation
+baseline, SimFoundry cousins + DexMimicGen, which uses
+120 human demonstrations per task, by 31.7%.
+SimScale policies generalize across diverse object in-
+stances without overfitting to a subset of objects. Fig. 6
+compares policy performance on objects seen and unseen by
+Real-Demos and SimFoundry. Seen objects by SimFoundry
+are the scenes where the input video is taken for reconstruc-
+tion. Both baselines degrade significantly from their seen to
+unseen objects. Without any real-world demonstrations or
+careful video capturing, SimScale outperforms both baselines
+even on their seen objects, and by even larger margins of
+46.0% and 35.5% on their unseen objects. We attribute this
+to the more diverse and physically plausible training data
+generated by SimScale. Geometry augmentation is expensive
+for Real-Demos in the real world, whereas simulation makes
+it cheap. SimFoundry, in contrast, remains tied to the specific
+test scenes it reconstructs.
+SimScale policy performance scales with the number of
+assets and trajectories. SimScale generates assets automat-
+ically and requires only one human demonstration per task,
+so it scales training data without additional human effort. As
+shown in Fig. 7, real-world performance improves steadily
+with more assets and trajectories in all three tasks. With 160
+assets and 16,000 trajectories, SimScale achieves a task score
+of more than 96% in all three tasks without any real-world
+data. Even with only 10 assets, SimScale outperforms on
+average all simulation baselines trained on 40 assets. These
+baselines use four times more trajectories than SimScale and
+re-collect source demonstrations for each asset, requiring 120
+times more human demonstrations. This shows that SimScale
+data is of much higher quality.
+C. SimScale Analysis: AssetEngine
+AssetEngine assets improve geometric generalization in
+sim-to-sim settings. Fig. 8 shows policies trained on assets
+from different sources and evaluated on unseen assets from
+different sources in simulation, without visual or physical
+domain gaps. To isolate the effect of assets, all policies,
+including those trained on AssetEngine assets, use per-asset
+
+
+0
+25
+50
+75
+100
+25.0
+68.0
+57.0
+5.0
+70.0
+82.0
+3.5
+56.5
+11.0
+38.0
+7.5
+87.5
+27.8
+43.3
+66.9
+52.8
+85.2
+Real-World Policy Performance by Asset Source
+Zero-Shot
+Sim-to-Real
+PutPot
+Task Score (%)
+HangMug
+PutCharger
+SimFoundry Twin
+SimFoundry Cousins
+RoboCasa
+Articraft
+GPT-6-Astra
+SimScale AssetEngine (Ours)
+Fig. 9.
+Policies trained on assets generated by SimScale AssetEngine
+show stronger zero-shot transfer to the real world. All policies are trained
+with DINOv3 + FMT. GR00T N1.6 results are in Fig. 14.
+human source demonstrations instead of DemoEngine. Poli-
+cies trained on AssetEngine assets achieve the highest task
+score for every task, policy backend, and test asset source,
+with per-task results in Figs. 18–20 in the appendix. Notably,
+they even outperform policies trained on RoboCasa assets
+when tested on held-out RoboCasa assets. This illustrates that
+diverse and physically plausible AssetEngine assets boost
+policy generalization to objects from different sources.
+AssetEngine assets improve zero-shot sim-to-real transfer.
+Fig. 9 shows policies trained on assets from different sources
+and evaluated zero-shot on real-world objects, including the
+first 40 valid assets out of 50 generated by GPT-6-Astra
+(App. B.4), with GR00T N1.6 results in Fig. 14. Policies
+trained on AssetEngine assets outperform those trained on
+other asset sources, transferring zero-shot to real-world ob-
+jects never seen during training. With the same demonstration
+quality, scaling simulation data on assets sampled from our
+SimScale category-level procedural generators yields policies
+with stronger zero-shot sim-to-real transfer.
+AssetEngine assets better balance geometric diversity
+and physical plausibility. We evaluate asset quality with
+a qualitative comparison and a user study. Fig. 3 shows that
+AssetEngine produces geometrically realistic mugs that vary
+widely in body shape and handle design, while other methods
+either drift into physically implausible geometries, such as
+the irregular body shapes of GPT-6-Astra and the wavy rim
+and double-loop handle of SimFoundry cousins, or remain
+highly similar, such as the handles of Articraft. App. B.6
+shows the generators and comparisons for more categories.
+These examples show that existing methods struggle to bal-
+ance geometric diversity and plausibility, while our category-
+level procedural generator provides a mechanism for agents
+to vary geometry while keeping it realistic.
+We further conduct a user study to evaluate asset quality
+quantitatively (Fig. 10; details in App. B.7). Participants rank
+sets of 40 assets generated by different methods by two
+criteria: (1) geometric realism/plausibility: how believable
+the assets are as typical real-world objects, and (2) geometric
+diversity: how widely they span real-world variations, where
+unrealistic objects do not count. Articraft represents agentic
+40.7%
+33.7%
+25.6%
+Better Geometric Realism/Plausibility
+39.0%
+41.3%
+19.8%
+Larger Geometric Diversity
+SimScale AssetEngine (Ours)
+Articraft
+SimFoundry
+(a) User study on task-relevant objects
+71.9%
+28.1%
+Better Geometric Realism/Plausibility
+47.2%
+52.8%
+Larger Geometric Diversity
+SimScale AssetEngine (Ours)
+Articraft
+(b) User study on 20 categories including more complex objects
+Fig. 10.
+Assets generated by SimScale AssetEngine achieve the best
+balance between geometric diversity and plausibility based on human
+preference. Participants rank assets from different generation methods in
+terms of geometric realism/plausibility and diversity, with results on task-
+relevant object categories in (a) and on 20 categories including more
+complex objects in (b).
+asset generators since its policies outperform those of GPT-
+6-Astra in two of the three tasks. On task-relevant object
+categories, participants rank SimScale the highest in geo-
+metric plausibility and similar to Articraft in diversity, while
+SimFoundry is the worst on both criteria (Fig. 10a). Across
+20 categories, including more complex objects, AssetEngine
+assets have significantly higher geometric plausibility than
+Articraft with comparable geometric diversity (Fig. 10b).
+Existing methods tend to expand diversity by adding varia-
+tions at the cost of realism. GPT-6-Astra and Articraft assets
+show higher variation than AssetEngine assets in terms of the
+Vendi score [48] (App. B.8), yet Articraft is only comparable
+to AssetEngine in geometric diversity in the user study.
+This gap indicates that much of their extra variation comes
+from unrealistic objects far from preal. Policies trained on
+AssetEngine assets outperform those trained on GPT-6-Astra
+and Articraft assets by 41.5% and 48.3% on average (Fig. 9).
+These results suggest that both diversity and realism matter
+for sim-to-real transfer. AssetEngine balances both, whereas
+existing methods tend to sacrifice one for the other.
+D. SimScale Analysis: DemoEngine
+DemoEngine generates high-quality simulation trajecto-
+ries matching the quality of human-collected demonstra-
+tions. Fig. 11 shows sim-to-real policy performance when
+trained on simulation demonstrations generated by different
+synthetic trajectory generation methods, where all assets
+are generated by our AssetEngine. Using only one human
+demonstration, DemoEngine matches the performance of re-
+collecting source demonstrations for each new asset. This
+illustrates that DemoEngine preserves the quality of human
+demonstrations by adapting one human demonstration across
+diverse object geometries, thus scaling training data across
+diverse geometry variations without scaling human effort.
+SimScale DemoEngine generates trajectories that are
+more suitable for training visuomotor policies than
+
+
+0
+25
+50
+75
+100
+0.0
+82.0
+90.0
+0.0
+87.5
+84.5
+7.2
+85.2
+84.5
+Real-World Policy Performance by Demonstration Source
+Zero-Shot
+Sim-to-Real
+PutPot
+Task Score (%)
+HangMug
+PutCharger
+GPT-6-Astra Programs
+Human Demos per Asset
+SimScale DemoEngine (Ours)
+Fig. 11.
+Our SimScale DemoEngine generates data from one human
+demonstration on par with human demonstrations re-collected for
+every asset. All methods are trained with DINOv3 + FMT on the same
+40 AssetEngine assets. GR00T N1.6 results are in Fig. 15.
+datasets distilled from GPT-6-Astra programs. Fig. 11
+also compares with GPT-6-Astra Programs, where GPT-6-
+Astra receives the same human demonstration and iterates
+in simulation to write a task program for each asset. We
+then roll out these programs to collect the same number
+of trajectories for policy training. Although these programs
+solve the task in simulation with more than 95% success
+rate, their policies almost entirely fail in the real world. We
+observe that these programs produce motions unlike natural
+human motions, such as unwanted pauses and inconsistent
+speeds, and often approach and manipulate objects while
+the wrist camera cannot see the target object. In contrast,
+DemoEngine adapts the single human demonstration across
+objects, preserving natural human motions and intents, re-
+sulting in data more suitable for visuomotor policy training.
+IV. RELATED WORK
+Simulation asset and scene generation. Simulation assets
+are commonly sourced from curated libraries [16–19, 49],
+which are physically plausible but offer only a finite set
+of instances. Real-to-sim methods reconstruct observed ob-
+jects and generate constrained variants, sometimes as digital
+cousins [11, 20–22, 50–52], and recent agentic systems
+build simulation scenes and data from one image, video,
+or scan [23, 24, 53]. However, these methods remain tied
+to specific scenes and miss the rest of the category. Gen-
+erative and agentic systems create assets from images or
+language [25, 26, 37, 38, 54], and coding agents write
+programs that model 3D objects [27, 28, 55]. Yet they pro-
+duce one asset per prompt, drift into implausible geometries
+when scaled to cover real-world diversity, and often produce
+floating or disconnected parts [56]. Procedural generation
+instead defines a category as a parameterized program, whose
+parameters systematically vary object-level and part-level
+geometry [57–61]. Several works [62, 63] hand-curate simple
+procedural generators in simulation. However, building pro-
+cedural generators that cover diverse real-world variations
+requires substantial graphics and simulation expertise. In
+contrast, SimScale automatically defines a category-level
+procedural generator grounded in internet examples, and
+reviews it for coverage and geometric validity, so that sam-
+pled assets cover the category’s real-world variations while
+remaining physically plausible.
+Synthetic demonstration generation. One line of work syn-
+thesizes robot demonstrations in simulators using LLM and
+VLM systems by generating task-specific code [49, 64, 65].
+Such methods are general in theory, but their behavior
+can struggle to transfer to the real world. A complemen-
+tary approach transforms existing demonstrations: MimicGen
+adapts object-centric trajectories to new poses [10, 33, 40],
+and DexMimicGen extends this paradigm to bimanual and
+dexterous manipulation [32]. However, this approach re-
+quires new human demonstrations for each new object
+instance, which makes scaling asset diversity expensive.
+Recent methods expand one demonstration across object
+configurations or instances with learned editors, scene edits,
+reinforcement learning, or reconstructed digital cousins [53,
+66–70]. CP-Gen and AffordGen address geometric variation
+through keypoint–trajectory constraints and affordance corre-
+spondences, respectively [35, 71], but rely on heuristics and
+were only shown on single-arm tasks. SimScale combines the
+two lines (Sec. II-C). Guided by a storyboard of one human
+demonstration, an agent generates source demonstrations per
+asset, and DexMimicGen [32] expands them across object
+poses. Agent-generated demonstrations replace the per-asset
+human demonstrations of MimicGen-style methods and stay
+closer to human behavior than task-solving code.
+Sim-to-real policy learning. Domain randomization of vi-
+sual and physical parameters [42–44] and training over many
+object shapes [72] allow policies trained in simulation to
+transfer to the real world. Recent work scales this recipe
+with large-scale reinforcement learning over diverse resets,
+distilled into RGB policies [15, 31, 73, 74], and with large
+synthetic datasets for imitation learning and VLA pretrain-
+ing [12–14, 75]. More diverse generated scenes improve
+zero-shot transfer [76], and co-training with real demonstra-
+tions narrows the remaining gap [77, 78]. However, most of
+these methods scale resets, scenes, rendering, or data volume
+over a fixed or per-instance set of objects, and behavior
+cloning on synthetic demonstrations can plateau with more
+data [79]. SimScale instead scales object geometry with
+category-level procedural generators, and its policies transfer
+zero-shot without real-world data.
+V. CONCLUSION
+We presented SimScale, an agentic framework that scales
+up simulation data for sim-to-real robot learning from one
+human demonstration. Its AssetEngine authors category-
+level procedural generators that balance geometric diversity
+and physical plausibility, and its DemoEngine adapts the
+demonstration across the resulting geometries. Across more
+than 5,000 real-robot trials, policies trained only on SimScale
+data transfer zero-shot to diverse real-world objects and
+outperform the strongest baseline by approximately 30%.
+Scaling SimScale data from 10 to 160 assets and from 1,000
+to 16,000 trajectories per task steadily improves real-world
+policy performance to more than 96% in all three tasks.
+
+
+VI. ACKNOWLEDGEMENTS
+We thank Osiriz Durana for help with data collection
+in the early stages of this project. We also thank Zi-Ang
+Cao, Congyue Deng, Beining Han, Yifan Hou, Yu Lei,
+Huihan Liu, Guanzhi Wang, and Josiah Wong for valuable
+discussions and feedback.
+REFERENCES
+[1] A. Brohan, N. Brown, J. Carbajal, Y. Chebotar, X. Chen, K. Choro-
+manski, T. Ding, D. Driess, A. Dubey, C. Finn et al., “RT-2: Vision-
+Language-Action Models Transfer Web Knowledge to Robotic Con-
+trol,” in Proceedings of The 7th Conference on Robot Learning.
+PMLR, 2023, pp. 2165–2183.
+[2] NVIDIA, J. Bjorck, F. Casta˜neda, N. Cherniadev, X. Da, R. Ding,
+L. J. Fan, Y. Fang, D. Fox, F. Hu et al., “GR00T N1: An Open
+Foundation Model for Generalist Humanoid Robots,” arXiv preprint
+arXiv:2503.14734, 2025.
+[3] NVIDIA et al., “GR00T 2: Scaling Robot Foundation Models for
+Generalization, Dexterity, and Adaptation,” NVIDIA, Whitepaper,
+2026.
+[Online].
+Available:
+https://research.nvidia.com/labs/gear/
+gr00t-2/assets/gr00t2 whitepaper.pdf
+[4] K. Black, N. Brown, D. Driess, A. Esmail, M. R. Equi, C. Finn, N. Fu-
+sai, L. Groom, K. Hausman, B. Ichter et al., “π0: A Vision-Language-
+Action Flow Model for General Robot Control,” in Proceedings of
+Robotics: Science and Systems, 2025.
+[5] K. Black, N. Brown, J. Darpinian, K. Dhabalia, D. Driess, A. Esmail,
+M. R. Equi, C. Finn, N. Fusai, M. Y. Galliker et al., “π0.5: a
+Vision-Language-Action Model with Open-World Generalization,” in
+Proceedings of The 9th Conference on Robot Learning. PMLR, 2025,
+pp. 17–40.
+[6] P. Intelligence, B. Ai, A. Amin, R. Aniceto, A. Balakrishna, G. Balke,
+K. Black, G. Bokinsky, S. Cao, T. Charbonnier et al., “π0.7: a
+Steerable Generalist Robotic Foundation Model with Emergent Ca-
+pabilities,” arXiv preprint arXiv:2604.15483, 2026.
+[7] S. Liu, L. Wu, B. Li, H. Tan, H. Chen, Z. Wang, K. Xu, H. Su, and
+J. Zhu, “RDT-1B: a Diffusion Foundation Model for Bimanual Ma-
+nipulation,” in The Thirteenth International Conference on Learning
+Representations, 2025.
+[8] AgiBot World Contributors, Q. Bu, J. Cai, L. Chen, X. Cui, Y. Ding,
+S. Feng, S. Gao, X. He, X. Hu et al., “AgiBot World Colosseo:
+A Large-scale Manipulation Platform for Scalable and Intelligent
+Embodied Systems,” arXiv preprint arXiv:2503.06669, 2026.
+[9] C. Cheang, S. Chen, Z. Cui, Y. Hu, L. Huang, T. Kong, H. Li,
+Y. Li, Y. Liu, X. Ma et al., “GR-3 Technical Report,” arXiv preprint
+arXiv:2507.15493, 2025.
+[10] A. Mandlekar, S. Nasiriany, B. Wen, I. Akinola, Y. Narang, L. Fan,
+Y. Zhu, and D. Fox, “MimicGen: A Data Generation System for Scal-
+able Robot Learning using Human Demonstrations,” in Proceedings
+of The 7th Conference on Robot Learning.
+PMLR, 2023, pp. 1820–
+1864.
+[11] T. Dai, J. Wong, Y. Jiang, C. Wang, C. Gokmen, R. Zhang, J. Wu, and
+L. Fei-Fei, “Automated Creation of Digital Cousins for Robust Policy
+Learning,” in Proceedings of The 8th Conference on Robot Learning.
+PMLR, 2025, pp. 4912–4943.
+[12] A. Deshpande, M. Guru, R. Hendrix, S. Jauhri, A. Eftekhar, R. Tri-
+pathi, M. Argus, J. Salvador, H. Fang, M. Wallingford et al., “Mol-
+moB0T: Large-Scale Simulation Enables Zero-Shot Manipulation,”
+arXiv preprint arXiv:2603.16861, 2026.
+[13] Y. Tian, Y. Yang, Y. Xie, Z. Cai, X. Shi, N. Gao, H. Liu, X. Jiang,
+Z. Qiu, F. Yuan et al., “InternData-A1: Pioneering High-Fidelity Syn-
+thetic Data for Pre-training Generalist Policy,” in Proceedings of the
+IEEE/CVF Conference on Computer Vision and Pattern Recognition
+(CVPR), 2026, pp. 976–985.
+[14] S. Deng, M. Yan, S. Wei, H. Ma, Y. Yang, J. Chen, Z. Zhang, T. Yang,
+X. Zhang, H. Cui et al., “GraspVLA: a Grasping Foundation Model
+Pre-trained on Billion-scale Synthetic Action Data,” in Proceedings of
+The 9th Conference on Robot Learning. PMLR, 2025, pp. 1004–1029.
+[15] P. Yin, T. Westenbroek, Z. Zhang, J. Tran, I. Dagnino, E. Shilamkar,
+N. Mbiziwo-Tiapo, S. Bagaria, X. Liu, G. Mullins et al., “Emergent
+Dexterity via Diverse Resets and Large-Scale Reinforcement Learn-
+ing,” arXiv preprint arXiv:2603.15789, 2026.
+[16] C. Li, R. Zhang, J. Wong, C. Gokmen, S. Srivastava, R. Mart´ın-Mart´ın,
+C. Wang, G. Levine, M. Lingelbach, J. Sun et al., “BEHAVIOR-1K:
+A Benchmark for Embodied AI with 1,000 Everyday Activities and
+Realistic Simulation,” in Proceedings of The 6th Conference on Robot
+Learning.
+PMLR, 2023, pp. 80–93.
+[17] S. Nasiriany, A. Maddukuri, L. Zhang, A. Parikh, A. Lo, A. Joshi,
+A. Mandlekar, and Y. Zhu, “RoboCasa: Large-Scale Simulation of
+Household Tasks for Generalist Robots,” in Proceedings of Robotics:
+Science and Systems, 2024.
+[18] D. Iliash, J. Liu, E. Fokin, Q. Wu, A. Mahdavi-Amiri, M. Savva, and
+A. X. Chang, “Artiverse: A Diverse and Physically Grounded Dataset
+for Articulated Objects,” in Proceedings of the IEEE/CVF Conference
+on Computer Vision and Pattern Recognition (CVPR), 2026, pp. 8932–
+8942.
+[19] Z. Jin, Z. Che, T. Li, Z. Zhao, K. Wu, Y. Zhang, Y. Zhao, Z. Liu,
+Q. Zhang, X. Ju et al., “ArtVIP: Articulated Digital Assets of
+Visual Realism, Modular Interaction, and Physical Fidelity for Robot
+Learning,” in The Fourteenth International Conference on Learning
+Representations, 2026.
+[20] M. Torne Villasevil, A. Simeonov, Z. Li, A. Chan, T. Chen, A. Gupta,
+and P. Agrawal, “Reconciling Reality through Simulation: A Real-To-
+Sim-to-Real Approach for Robust Manipulation,” in Proceedings of
+Robotics: Science and Systems, 2024.
+[21] N. Ranawaka, J. Wong, W.-L. Pai, W.-T. Chu, T. Dai, M. Moghani,
+H. Yin, Y. Jiang, W. Durbano, B. Huynh et al., “SimFoundry: Modular
+and Automated Scene Generation for Policy Learning and Evaluation,”
+arXiv preprint arXiv:2606.28276, 2026.
+[22] X. Han, J. Yu, M. Liu, Y. Chen, X. Lyu, Y. Tian, B. Wang, W. Zhang,
+and J. Pang, “Re3Sim: Generating High-Fidelity Simulation Data
+via 3D-Photorealistic Real-to-Sim for Robotic Manipulation,” arXiv
+preprint arXiv:2502.08645, 2026.
+[23] B. Li, Y. Zhang, and C. Liu, “ARSTAG: An Agentic Real2Sim2Real
+System for Task-Specific Robot Data Generation,” arXiv preprint
+arXiv:2609.24563, 2026.
+[24] J. Zhang, C. Liu, L. Deng, T. Zhang, and Q. Jin, “AutoRSR:
+Automated Real-to-Sim-to-Real Data Generation for Scalable Robot
+Learning,” arXiv preprint arXiv:2610.20336, 2026.
+[25] M. Zhou, R. Li, X. Lyu, Z. Song, Z. Huang, C. Zheng, C. Rupprecht,
+A. Vedaldi, and S. Wu, “Articraft: An Agentic System for Scalable
+Articulated 3D Asset Generation,” arXiv preprint arXiv:2605.15187,
+2026.
+[26] G. Chen, Q. Xia, J. Peng, H. Zhang, P. Jing, B. Ma, J. Qian,
+Y. Cheng, Z. Jiao, B. Zhou et al., “Agentic Real2Sim: Physics-
+based World Modeling with Vision-Language Agents,” arXiv preprint
+arXiv:2607.19190, 2026.
+[27] Y. Lin, Y. Yang, Z. Hu, M. Zhou, F. Zhang, X. Cao, J. Liu, and
+Y. Yao, “Procedura: Agentic 3D Modeling with Procedural Control,”
+arXiv preprint arXiv:2608.26238, 2026.
+[28] S.
+Lu,
+G.
+Chen,
+N.
+A.
+Dinh,
+I.
+Lang,
+A.
+Holtzman,
+and
+R. Hanocka, “LL3M: Large Language 3D Modelers,” arXiv preprint
+arXiv:2508.08228, 2025.
+[29] Y. J. Ma, W. Liang, G. Wang, D.-A. Huang, O. Bastani, D. Jayara-
+man, Y. Zhu, L. Fan, and A. Anandkumar, “Eureka: Human-Level
+Reward Design via Coding Large Language Models,” in The Twelfth
+International Conference on Learning Representations, 2024.
+[30] L. P. Kaelbling and T. Lozano-P´erez, “Integrated task and motion
+planning in belief space,” The International Journal of Robotics
+Research, vol. 32, no. 9-10, pp. 1194–1227, 2013.
+[31] O. Zhang, M. G. Castro, P. Yin, I. Dagnino, A. Gupta, R. Scalise,
+and B. Boots, “A Balanced Data Diet: Addressing the Exploration
+Bottleneck in Mega-Scale RL for Robot Control,” arXiv preprint
+arXiv:2610.12465, 2026.
+[32] Z. Jiang, Y. Xie, K. Lin, Z. Xu, W. Wan, A. Mandlekar, L. J.
+Fan, and Y. Zhu, “DexMimicGen: Automated Data Generation for
+Bimanual Dexterous Manipulation via Imitation Learning,” in 2025
+IEEE International Conference on Robotics and Automation (ICRA).
+IEEE, 2025, pp. 16 923–16 930.
+[33] C. R. Garrett, A. Mandlekar, B. Wen, and D. Fox, “SkillMimicGen:
+Automated Demonstration Generation for Efficient Skill Learning
+and Deployment,” in Proceedings of The 8th Conference on Robot
+Learning.
+PMLR, 2025, pp. 2750–2790.
+[34] Z. Xue, S. Deng, Z. Chen, Y. Wang, Z. Yuan, and H. Xu, “DemoGen:
+Synthetic Demonstration Generation for Data-Efficient Visuomotor
+Policy Learning,” in Proceedings of Robotics: Science and Systems,
+2025.
+
+
+[35] K. Lin, V. Ragunath, A. McAlinden, A. Prasad, J. Wu, Y. Zhu, and
+J. Bohg, “Constraint-Preserving Data Generation for One-Shot Visuo-
+motor Policy Generalization,” in Proceedings of The 9th Conference
+on Robot Learning.
+PMLR, 2025, pp. 3631–3646.
+[36] L. Le, J. Xie, W. Liang, H.-J. Wang, Y. Yang, Y. J. Ma, K. Ved-
+der, A. Krishna, D. Jayaraman, and E. Eaton, “Articulate-Anything:
+Automatic Modeling of Articulated Objects via a Vision-Language
+Foundation Model,” in The Thirteenth International Conference on
+Learning Representations, 2025.
+[37] Z. Cao, F. Hong, Z. Chen, L. Pan, and Z. Liu, “PhysX-Anything:
+Simulation-Ready Physical 3D Assets from Single Image,” in Pro-
+ceedings of the IEEE/CVF Conference on Computer Vision and Pattern
+Recognition (CVPR), 2026, pp. 5839–5848.
+[38] Z. Li, X. Bai, J. Zhang, Z. Wu, C. Xu, Y. Li, C. Hou, and
+S. Zhang, “URDF-Anything: Constructing Articulated Objects with
+3D Multimodal Language Model,” in Advances in Neural Information
+Processing Systems, vol. 38.
+Curran Associates, Inc., 2025, pp.
+94 974–95 002.
+[39] Dawson-Haggerty
+et
+al.,
+“trimesh,”
+2019.
+[Online].
+Available:
+https://trimesh.org/
+[40] K. Lin, A. Mandlekar, C. R. Garrett, N. Chernyadev, Y. Fang, R. Ding,
+Y. Xie, J. Tran, L. Fan, and Y. Zhu, “HumanoidMimicGen: Data
+Generation for Loco-Manipulation via Whole-Body Planning,” arXiv
+preprint arXiv:2605.27724, 2026.
+[41] B. Sundaralingam, S. K. S. Hari, A. Fishman, C. Garrett, K. Van Wyk,
+V. Blukis, A. Millane, H. Oleynikova, A. Handa, F. Ramos et al.,
+“CuRobo: Parallelized Collision-Free Robot Motion Generation,” in
+2023 IEEE International Conference on Robotics and Automation
+(ICRA).
+IEEE, 2023, pp. 8112–8119.
+[42] J. Tobin, R. Fong, A. Ray, J. Schneider, W. Zaremba, and P. Abbeel,
+“Domain randomization for transferring deep neural networks from
+simulation to the real world,” in 2017 IEEE/RSJ International Con-
+ference on Intelligent Robots and Systems (IROS).
+IEEE, 2017, pp.
+23–30.
+[43] X. B. Peng, M. Andrychowicz, W. Zaremba, and P. Abbeel, “Sim-
+to-Real Transfer of Robotic Control with Dynamics Randomization,”
+in 2018 IEEE International Conference on Robotics and Automation
+(ICRA).
+IEEE, 2018, pp. 3803–3810.
+[44] OpenAI, M. Andrychowicz, B. Baker, M. Chociej, R. J´ozefowicz,
+B. McGrew, J. Pachocki, A. Petron, M. Plappert, G. Powell et al.,
+“Learning dexterous in-hand manipulation,” The International Journal
+of Robotics Research, vol. 39, no. 1, pp. 3–20, 2019.
+[45] S. He, L. Xie, Y. Cao, P. Chen, K. Duan, J. Ge, X. Huo, J. Shao, and
+Q. Tian, “Robot Manipulation with GPT-6-Astra: Body Knowledge,
+Experience Reuse, Emergent Skills, and Sim2Real Transfer,” arXiv
+preprint arXiv:2609.31770, 2026.
+[46] O. Sim´eoni, H. V. Vo, M. Seitzer, F. Baldassarre, M. Oquab, C. Jose,
+V. Khalidov, M. Szafraniec, S. E. Yi, M. Ramamonjisoa et al.,
+“DINOv3,” Transactions on Machine Learning Research, 2026.
+[47] Y. Lipman, R. T. Q. Chen, H. Ben-Hamu, M. Nickel, and M. Le, “Flow
+Matching for Generative Modeling,” in The Eleventh International
+Conference on Learning Representations, 2023.
+[48] D. Friedman and A. B. Dieng, “The Vendi Score: A Diversity
+Evaluation Metric for Machine Learning,” Transactions on Machine
+Learning Research, 2023.
+[49] T. Chen, Z. Chen, B. Chen, Z. Cai, Y. Liu, Z. Li, Q. Liang, X. Lin,
+Y. Ge, Z. Gu et al., “RoboTwin 2.0: A Scalable Data Generator and
+Benchmark with Strong Domain Randomization for Robust Bimanual
+Robotic Manipulation,” arXiv preprint arXiv:2506.18088, 2025.
+[50] Q. Chen, A. Walsman, M. Memmel, K. Mo, A. Fang, D. Fox, and
+A. Gupta, “URDFormer: A Pipeline for Constructing Articulated
+Simulation Environments from Real-World Images,” in Proceedings
+of Robotics: Science and Systems, 2024.
+[51] H. Xia, E. Su, M. Memmel, A. Jain, R. Yu, N. Mbiziwo-Tiapo,
+A. Farhadi, A. Gupta, S. Wang, and W.-C. Ma, “DRAWER: Digi-
+tal Reconstruction and Articulation With Environment Realism,” in
+Proceedings of the IEEE/CVF Conference on Computer Vision and
+Pattern Recognition (CVPR), 2025, pp. 21 771–21 782.
+[52] S. Zhao, J. Mao, W. Chow, Z. Shangguan, T. Shi, R. Xue, Y. Zheng,
+Y. Weng, Y. You, D. Seita et al., “Robot Learning from Any Images,”
+in Proceedings of The 9th Conference on Robot Learning.
+PMLR,
+2025, pp. 4226–4245.
+[53] M. Strong, A. K. Dhawan, J. Poffet, G. Pham, J. So, and
+M. Kennedy III, “Real2Sem2Real: 3D Semantic Augmentations for
+Robot Learning from a Single Human RGB Demonstration,” arXiv
+preprint arXiv:2610.28880, 2026.
+[54] J. Wang, D. Wang, J. Hu, Q. Zhang, J. Yu, and L. Xu, “Kinematify:
+Open-Vocabulary Synthesis of High-DoF Articulated Objects,” arXiv
+preprint arXiv:2511.01294, 2026.
+[55] C. Sun, J. Han, W. Deng, X. Wang, Z. Qin, and S. Gould, “3D-GPT:
+Procedural 3D Modeling with Large Language Models,” arXiv preprint
+arXiv:2310.12945, 2024.
+[56] Y. Gao, L. Shu, G. Ye, X. Xiong, A. Makadia, M. Guo, L. Itti,
+and J. Chen, “3DCodeBench: Benchmarking Agentic Procedural 3D
+Modeling Via Code,” arXiv preprint arXiv:2606.01057, 2026.
+[57] A. Raistrick, L. Lipson, Z. Ma, L. Mei, M. Wang, Y. Zuo, K. Kayan,
+H. Wen, B. Han, Y. Wang et al., “Infinite Photorealistic Worlds Using
+Procedural Generation,” in Proceedings of the IEEE/CVF Conference
+on Computer Vision and Pattern Recognition (CVPR), 2023, pp.
+12 630–12 641.
+[58] A. Raistrick, L. Mei, K. Kayan, D. Yan, Y. Zuo, B. Han, H. Wen,
+M. Parakh, S. Alexandropoulos, L. Lipson et al., “Infinigen Indoors:
+Photorealistic Indoor Scenes using Procedural Generation,” in Pro-
+ceedings of the IEEE/CVF Conference on Computer Vision and Pattern
+Recognition (CVPR), 2024, pp. 21 783–21 794.
+[59] A. Joshi, B. Han, J. Nugent, M. G. Saez-Diez, Y. Zuo, J. Liu,
+H. Wen, S. Alexandropoulos, K. Kayan, A. Calveri et al., “Procedural
+Generation of Articulated Simulation-Ready Assets,” arXiv preprint
+arXiv:2505.10755, 2025.
+[60] A. Raistrick, K. Kayan, J. Nugent, D. Yan, L. Mei, M. Parakh,
+H. Wen, D. Li, Y. Zuo, E. Liang et al., “ProcFunc: Function-Oriented
+Abstractions for Procedural 3D Generation in Python,” arXiv preprint
+arXiv:2604.26943, 2026.
+[61] X. Lian, Z. Yu, R. Liang, Y. Wang, L. R. Luo, K. Chen, Y. Zhou,
+Q. Tang, X. Xu, Z. Lyu et al., “Infinite Mobility: Scalable High-
+Fidelity Synthesis of Articulated Objects via Procedural Generation,”
+arXiv preprint arXiv:2503.13424, 2025.
+[62] H. Xue, T. He, Z. Wang, Q. Ben, W. Xiao, Z. Luo, X. Da, F. Casta˜neda,
+G. Shi, S. Sastry et al., “Opening the Sim-to-Real Door for Humanoid
+Pixel-to-Action Policy Transfer,” in Proceedings of the IEEE/CVF
+Conference on Computer Vision and Pattern Recognition (CVPR),
+2026, pp. 6642–6652.
+[63] K. Kedia, T. G. W. Lum, J. Bohg, and C. K. Liu, “SimToolReal: An
+Object-Centric Policy for Zero-Shot Dexterous Tool Manipulation,”
+arXiv preprint arXiv:2602.16863, 2026.
+[64] P. Hua, M. Liu, A. Macaluso, Y. Lin, W. Zhang, H. Xu, and L. Wang,
+“GenSim2: Scaling Robot Data Generation with Multi-modal and
+Reasoning LLMs,” in Proceedings of The 8th Conference on Robot
+Learning.
+PMLR, 2025, pp. 5030–5066.
+[65] J.
+Hu,
+R.
+Martin-Martin,
+P.
+Stone,
+R.
+Duan,
+Z.
+Jiang,
+and
+G. Shi, “SimEX: Simulation-Integrated Robotics AutoResearch,”
+arXiv preprint arXiv:2609.38982, 2026.
+[66] Y. Qian, J. Hu, H. Fang, S. Li, and Y. Ban, “OneDemo: Unified Policy
+Learning and Data Generation from a Single Demonstration,” arXiv
+preprint arXiv:2610.18188, 2026.
+[67] J.-J. Jiang, Y. Yang, L. Wei, Y. Luo, X.-M. Wu, X. Chen, B. Fan,
+D. Zhang, and W.-S. Zheng, “Task Editing for Generalizable 3D
+Visuomotor Policy Learning,” arXiv preprint arXiv:2606.07012, 2026.
+[68] N. Heppert, M. Q. Nguyen, and A. Valada, “Scaling Single Human
+Demonstrations for Imitation Learning using Generative Foundational
+Models,” in 2026 IEEE International Conference on Robotics and
+Automation (ICRA).
+IEEE, 2026, pp. 834–841.
+[69] S. Sharma, S. Sahoo, H. Huang, F.-F. Li, J. Wu, D. Sadigh, and
+J. Bohg, “One Demonstration, Many Objects: Generalizing Manipula-
+tion via Local Contact Geometry,” arXiv preprint arXiv:2609.01938,
+2026.
+[70] T. G. W. Lum, O. Y. Lee, K. Liu, and J. Bohg, “Crossing the Human-
+Robot Embodiment Gap with Sim-to-Real RL using One Human
+Demonstration,” in Proceedings of The 9th Conference on Robot
+Learning.
+PMLR, 2025, pp. 4418–4441.
+[71] J. Zhang, K. Hu, Y. Huang, Y. Ju, Z. Xue, and H. Xu, “Afford-
+Gen: Generating Diverse Demonstrations for Generalizable Object
+Manipulation with Affordance Correspondence,” in Proceedings of the
+IEEE/CVF Conference on Computer Vision and Pattern Recognition
+(CVPR), 2026, pp. 15 966–15 975.
+[72] T. Chen, M. Tippur, S. Wu, V. Kumar, E. Adelson, and P. Agrawal,
+“Visual dexterity: In-hand reorientation of novel and complex object
+shapes,” Science Robotics, vol. 8, no. 84, p. eadc9244, 2023.
+
+
+[73] R. Singh, A. Allshire, A. Handa, N. Ratliff, and K. Van Wyk,
+“DextrAH-RGB: Visuomotor Policies to Grasp Anything with Dex-
+terous Hands,” arXiv preprint arXiv:2412.01791, 2025.
+[74] T. He, Z. Wang, H. Xue, Q. Ben, Z. Luo, W. Xiao, Y. Yuan, X. Da,
+F. Casta˜neda, S. Sastry et al., “VIRAL: Visual Sim-to-Real at Scale
+for Humanoid Loco-Manipulation,” in Proceedings of the IEEE/CVF
+Conference on Computer Vision and Pattern Recognition (CVPR),
+2026, pp. 13 430–13 441.
+[75] J. Ao, S. Jiang, Y. Zhong, Y. Liu, Y. Gao, J. Zhao, Y. Zhang, S. Zhu,
+C. Bai, and X. Li, “SMART: Zero-Shot Sim-to-Real Articulated Object
+Manipulation via Large-Scale Synthetic Pretraining,” arXiv preprint
+arXiv:2610.07652, 2026.
+[76] A. Choi, X. Wang, Z. Su, and W. Xu, “Scaling Sim-to-Real VLA
+Reinforcement Learning with Generative 3D Worlds,” arXiv preprint
+arXiv:2603.18532, 2026.
+[77] A. Maddukuri, Z. Jiang, L. Y. Chen, S. Nasiriany, Y. Xie, Y. Fang,
+W. Huang, Z. Wang, Z. Xu, N. Chernyadev et al., “Sim-and-Real Co-
+Training: A Simple Recipe for Vision-Based Robotic Manipulation,”
+in Proceedings of Robotics: Science and Systems, 2025.
+[78] Y. Lei, M. Liu, A. Maddukuri, Z. Jiang, and Y. Zhu, “A Mechanistic
+Analysis of Sim-and-Real Co-Training in Generative Robot Policies,”
+arXiv preprint arXiv:2604.13645, 2026.
+[79] O. Rayyan, Z. Li, M. Argus, Y. Jiang, C. Yu, C. Jiang, and Y. Cui,
+“FetchMan: Learning Visual Humanoid Loco-Manipulation Policies
+from Simulated Experiences,” arXiv preprint arXiv:2608.17027, 2026.
+[80] Poly Haven, “Poly haven: The public 3d asset library,” https://
+polyhaven.com/, 2025, accessed: 2026-11-16.
+
+
+APPENDIX
+The appendix gives the details of SimScale and exper-
+iments. In App. A, we describe the method details of
+SimScale, covering AssetEngine, DemoEngine, additional
+sim-to-real techniques, policy training, and digital cousin
+generation. In App. B, we provide experiment details and
+additional results for Sec. III-A–III-D.
+A. METHOD DETAILS
+In this section, we describe the method details of Sim-
+Scale. We first discuss AssetEngine in App. A.1 and Demo-
+Engine in App. A.2. We then describe the additional tech-
+niques we use to mitigate the sim-to-real gap in App. A.3,
+and how we train policies on the generated data in App. A.4.
+A.1 AssetEngine Details
+Tool libraries. The Generator Author builds parts and joints
+with a geometry primitive library and a mesh operation
+library, and the Geometry Validator checks sampled assets
+with a mesh probe library (Fig. 2a). We implement the first
+two on top of the Articraft SDK [25] and the mesh probe
+library on top of trimesh [39]. These libraries are a design
+choice. We use them because they keep the code written by
+the agents short and less error-prone, and other libraries can
+be used in their place. Stronger agents may internalize some
+of them.
+Number of Author-Critic rounds. In all experiments, we
+run the Coverage Critic only once. It reviews the first
+generator, and the Generator Author revises the generator
+based on this review. With current agents, we found one
+round sufficient to cover a wide range of real-world geo-
+metric variations. Since the running time of AssetEngine is
+dominated by the Author-Critic loop, this choice also keeps
+the generation time short. Categories with more complex
+variations may benefit from additional rounds.
+Prompting AssetEngine. AssetEngine only needs a short
+natural-language request for each category, and we list the
+requests behind all generators in App. B.4. Most requests
+for the 15 additional categories of the user study are one
+sentence, so a detailed prompt is not required to obtain
+a working generator. The more a request specifies how a
+category varies, the more closely the generator follows it.
+For example, asking for “pots with different handle sizes
+and body proportions” leads AssetEngine to expose these
+variations as parameters with suitable ranges. Without such
+guidance, the agent infers the variations from internet refer-
+ences. Since agent outputs are not deterministic, however, the
+covered variations and their ranges can differ between runs,
+and stating the desired variations in the request reduces this
+variance.
+Requirements are easy to inject. Because a generator is
+a program with explicit parameters, a requirement in the
+request becomes a constraint on its structure or parameter
+ranges, and every sampled asset satisfies it by construction.
+For HangMug, we ask for mug trees with exactly three layers
+of two opposite branches, with adjacent layers rotated by 90
+degrees. For PutCharger, we ask for cabinets with exactly
+Factor
+Range
+Materials
+Texture Rotation
+[0◦, 360◦]
+Texture Translation
+[0, 100]
+Color Tint (Objects)
+[0.5, 1.5]
+Color Tint (Workstation, Arms)
+[0.9, 1.1]
+Lighting
+Dome Light Intensity
+[300, 1200]
+Dome Color Temperature
+[2000, 8000] K
+HDRI Rotation
+[0◦, 360◦]
+TABLE I: Appearance factors randomized during data generation.
+Ranges of the material and lighting factors. All factors are resampled every
+30 control steps.
+two identical, vertically stacked drawers with pull handles.
+Similarly, we ask for wardrobes with two identical side-
+by-side doors. Requirements can also be added after the
+first generator is authored, for instance to widen the range
+of a dimension and increase the diversity of its assets, or
+add a handle type, without authoring the generator from
+scratch. For the 160-asset setting of the scaling experiment
+(Sec. III-B), we use this to widen the ranges of a few major
+parameters by up to 10%. Since these are continuous absolute
+variables and dependent parts are defined by continuous
+relative variables, the wider ranges keep parts attached and
+introduce no mesh artifacts such as disconnected parts. This
+is an advantage of a category-level procedural generator over
+individually generated assets, and we recommend widening
+the ranges of major parameters in this way when scaling up
+the number of assets.
+A.2 DemoEngine Details
+Storyboard and retargeting. Given the source human
+demonstration, we construct a storyboard using an agent
+that selects keyframes and records the key interactions as
+annotations. For retargeting, we map contact-critical poses
+between corresponding semantic frames on the source and
+target assets, then search a small deterministic set of nearby
+candidates. Reachability and collision checks filter these
+candidates before we rank them by scores such as closeness
+to the human’s pose. Furthermore, because we are given
+the ground truth keypoint mappings for our procedurally
+generated assets, the data generation agent may use these
+ground truth keypoint mappings for retargeting. If a candi-
+date fails, we revise it before retrying. Between key poses,
+we replan motion along straight lines in object frames or
+use CuRobo [41] when obstacles require it. Additionally, we
+add some randomization during source data demonstration,
+including “rest”, “initial” and “observation” pose randomiza-
+tions.
+Parallel source demonstration generation. After we lever-
+age our storyboard and human source demonstration to
+write a script that’s successful on three diverse assets, we
+launch and give each agent its own script, assigned jobs,
+and one GPU. Each agent refines its script independently
+to produce successful results. To accept a rollout, we check
+both physical task success and pacing versus the storyboard.
+In HangMug, the success check would include mug hanging
+on the target branch. To preserve the human’s pacing, we
+require the robot to reach each milestone within 2 s of the
+
+
+Real Object
+Digital Twin
+Nearest Neighbor
+Small Perturbation
+(10%)
+Medium Perturbation
+(50%)
+Large Perturbation
+(100%)
+Fig. 12: SimScale enables controllable digital cousin generation through parameter-space search and perturbation. From left to right: a real object,
+its digital twin, the recovered nearest instance in SimScale procedural generator space, and four cousins at 10%, 50%, and 100% perturbation strength.
+human’s time, finish within 15% of the human’s duration,
+and maintain motion through pass-through keyframes. We
+also retiming whole paths by arc length to follow the human’s
+smoothed speed profile, and enforce gripper motion to match
+the teleoperation rate.
+Pose expansion settings. For pose expansion, we provide
+DexMimicGen [32] with each asset’s three source demon-
+strations and per-arm stage annotations. In HangMug, these
+annotations identify the left grasp, handover, and hanging
+motion. DexMimicGen then transforms and stitches the
+corresponding motion segments for randomly sampled initial
+object poses.
+A.3 Additional Sim-to-Real Techniques
+In the main paper, we show that SimScale mitigates the
+sim-to-real gap by generating diverse and physically plau-
+sible assets and adapting one human demonstration across
+them. To further mitigate this gap, we randomize appearance
+during data generation and align the simulated robot with the
+real one, as described below.
+Appearance randomization. We randomize appearance
+while generating demonstrations across object poses using
+DexMimicGen [32]. We assign each asset in simulation
+a material sampled from a library of materials, with two
+texture-transform variants per material, and light the scene
+with an indoor HDRI from Poly Haven [80]. We sample all
+factors uniformly from the ranges in Table I. The workstation
+and the robot arms keep their original materials and receive
+a small color tint only. We resample all factors every 30
+control steps, so each trajectory covers several appearance
+conditions. We split the material and HDRI libraries into train
+and evaluation sets. We generate data with the train split,
+which has 43 materials in 5 categories and 210 HDRIs, and
+hold out the evaluation split of 17 materials in 7 categories
+and 10 HDRIs.
+Robot and controller alignment. We use a bimanual YAM
+robot with six revolute joints and a parallel-jaw gripper per
+arm. Each arm runs joint-space PD control with gravity
+compensation. We align the simulated arms with the real
+ones in three steps.
+First, we correct the mass model. The manufacturer’s robot
+description does not give accurate masses for all links, so
+we measure the links of our robot and rebuild the gravity-
+compensation model with the measured values.
+Second, we check gravity compensation. The controller
+adds a gravity-compensation torque to the PD term with a
+per-joint scale. We use [1.0, 1.15, 1.2, 1.325, 1.0, 1.0] for the
+re-measured model, higher than the manufacturer’s defaults
+of [1.0, 1.1, 1.1, 1.2, 1.0, 1.0]. To check it, we set kp =
+kd = 0, which leaves gravity compensation as the only
+commanded torque, and confirm that each arm holds its pose
+at ten poses per arm. The compensated arm is effectively
+gravity-free, so we disable gravity on the simulated arm
+bodies and keep it on the objects, instead of simulating a
+compensator.
+Third, we identify the controller. We run the real arms
+with per-joint gains kp = [80, 120, 120, 60, 10, 10] and kd =
+[5, 5, 5, 1.5, 1.5, 1.5], and keep the gripper at the manufac-
+turer’s default. We excite all six joints of one arm with
+a frequency-swept sinusoid of amplitude 0.15 rad around
+[0◦, 60◦, 60◦, 0◦, 0◦, 0◦], sweeping 0.3 to 2 Hz over 12 s at
+100 Hz, and log the commanded and measured joint posi-
+tions and velocities. We then fit the per-joint stiffness and
+damping of the simulated PD controller to this response with
+Levenberg–Marquardt. For each joint, we mean-center the
+simulated and the recorded position and velocity signals, take
+their discrete Fourier transforms, and divide the complex dif-
+ference by the norm of the recorded spectrum, so that joints
+with different motion amplitudes contribute comparably to
+the fit. We run this identification once and use the same
+gains for both arms, ignoring differences between them.
+A.4 Policy Training Details
+We train the two policy backends of Sec. III-A and Sec. II-
+D with the same inputs and outputs. Each takes three RGB
+views and the 14-dimensional joint and gripper state as input,
+
+
+0
+25
+50
+75
+100
+53.0
+62.0
+80.0
+51.0
+50.0
+79.5
+67.6
+33.7
+85.0
+Real-World Policy Performance
+Zero-Shot
+Sim-to-Real
+PutPot
+Task Score (%)
+HangMug
+PutCharger
+SimFoundry Cousins + DexMimicGen
+(120 Human Demos)
+SimScale (Ours)
+(1 Human Demo)
+Real-Demos
+Fig. 13.
+SimScale policies generalize to diverse real-world objects
+with only one human demonstration and no real-world data. Real-world
+policy performance with GR00T N1.6, averaged over five object sets per
+task, with DINOv3 + FMT results in Fig. 5.
+0
+25
+50
+75
+100
+26.0
+62.0
+36.0
+11.0
+83.0
+47.0
+50.0
+30.5
+34.5
+84.5
+49.5
+33.7
+62.1
+90.8
+Real-World Policy Performance by Asset Source
+Zero-Shot
+Sim-to-Real
+PutPot
+Task Score (%)
+HangMug
+PutCharger
+SimFoundry Twin
+SimFoundry Cousins
+RoboCasa
+Articraft
+SimScale AssetEngine (Ours)
+Fig. 14.
+Policies trained on assets generated by SimScale AssetEngine
+show stronger zero-shot transfer to the real world. Real-world policy
+performance by asset source with GR00T N1.6, with DINOv3 + FMT results
+in Fig. 9.
+and predicts 50-step action chunks of relative arm joint
+targets and absolute gripper targets. We fine-tune GR00T
+N1.6 for 40k steps and DINOv3 + FMT for 50k steps, both
+with a global batch size of 256 and AdamW. For the 160-
+asset policies of the scaling experiment, we train DINOv3 +
+FMT for 80k steps. For the Real-Demos baseline, we fine-
+tune GR00T N1.6 for only 20k steps with a global batch size
+of 32 to prevent overfitting.
+A.5 Application: Controllable Digital Cousin Generation
+We present controllable digital cousin generation as a
+potential downstream application of SimScale. Real-to-sim
+methods reconstruct a digital twin of a real-world object and
+augment it with digital cousins [11, 21]. Existing methods
+generate each digital cousin independently with VLMs or
+agents, without an explicit shape prior for the category.
+Their digital cousins therefore either drift into physically
+implausible shapes, such as the wavy rim and double-loop
+handle of SimFoundry cousins in Fig. 3, or stay close to
+the reconstructed object and cover little of the category. A
+SimScale category-level procedural generator provides such
+a prior, since it varies an object only through named geomet-
+ric parameters grounded by internet examples. We generate
+digital cousins in the parameter space of the generator in
+two steps: (1) we project the digital twin into the parameter
+space by finding its nearest neighbor in that space, and (2) we
+perturb the recovered parameters to sample digital cousins.
+DemoEngine then adapts one human demonstration to the
+resulting digital cousins.
+Projecting a digital twin into the generator. Given an
+asset and a frozen SimScale procedural generator, an agent-
+guided search finds the parameter vector whose generated
+geometry best matches the observed asset. A multimodal
+agent configures the geometric search, reviews candidate
+fits, and revises the search based on geometric errors and
+visual mismatches. First, the agent inspects the input ge-
+ometry and generator parameter definitions. It establishes
+scale and orientation constraints and identifies plausible
+values for discrete parameters, such as a mug’s handle type.
+The search considers alternative values for uncertain dis-
+crete parameters. The agent invokes a fixed search program
+shared across categories. The program starts from sampled
+parameter assignments or previous fits, retaining promising
+candidates for different discrete parameter combinations. For
+each candidate, it fixes the discrete parameters and refines the
+continuous parameters. For generator samples, it minimizes
+differences in the positions and shapes of matched parts using
+nonlinear least squares. For reconstructed twins, it minimizes
+surface distance and overall size error using Powell’s method.
+The program reports the best score for each tested discrete
+parameter combination and renders the leading candidates for
+agent review. The agent then inspects rendered comparisons
+and fitting diagnostics for mismatched outlines, misplaced
+components, or incorrect alignment. The agent revises the
+search guidance and repeats the search when these checks
+expose a mismatch. If an observed dimension exceeds an
+authored range, the agent can expand that parameter’s search
+range without modifying the generator. For example, a mug
+that remains too short at the upper height bound can trigger
+a wider height search. The agent guides the search, while the
+program determines parameter values. The workflow returns
+the best feasible parameter assignment and generated asset
+for cousin sampling. See App. B.5 for recovery performance
+on generator samples and projection results on real-world
+digital twins.
+Sampling digital cousins. We sample digital cousins by per-
+turbing the fitted parameters. Both continuous and discrete
+parameters can vary, and derived parameters are recomputed.
+Fig. 12 varies body diameter and height, pot-handle size and
+tilt, and mug-handle heights along four fixed directions at
+strengths 0.1, 0.5, and 1.0. Other free parameters remain
+fixed. Increasing the strength moves each cousin farther
+along the same direction, giving explicit control over ge-
+ometric variation.
+B. ADDITIONAL EXPERIMENT RESULTS AND DETAILS
+In this section, we provide additional details and results for
+the experiments in Sec. III-A–III-D. We first describe how
+we score real-world trials (App. B.1) and report additional
+
+
+0
+25
+50
+75
+100
+0.0
+83.0
+80.0
+0.0
+84.5
+79.5
+5.1
+90.8
+85.0
+Real-World Policy Performance by Demonstration Source
+Zero-Shot
+Sim-to-Real
+PutPot
+Task Score (%)
+HangMug
+PutCharger
+GPT-6-Astra Programs
+Human Demos per Asset
+SimScale DemoEngine (Ours)
+Fig. 15.
+Our SimScale DemoEngine generates data from one human
+demonstration on par with human demonstrations re-collected for every
+asset. Real-world policy performance by synthetic demonstration generation
+method with GR00T N1.6 on the same 40 AssetEngine assets, with DINOv3
++ FMT results in Fig. 11.
+real-world and sim-to-sim results (App. B.2–B.3). We then
+list the prompts given to each asset generation method
+(App. B.4), evaluate how accurately the nearest-neighbor
+search of digital cousin generation recovers generator pa-
+rameters (App. B.5), and compare the asset distributions of
+every method (App. B.8). Finally, we show the procedural
+generators of all categories and compare their assets with
+those of other methods (App. B.6), and describe the user
+study (App. B.7).
+B.1 Real-World Scoring (Sec. III-A)
+We compute the task scores of Sec. III-A as follows. In
+PutPot, a trial scores 1 if the pot is placed upright on the
+cooktop and released, and 0 otherwise. In HangMug, a trial
+scores 0.5 once the mug is handed over, and 1 once it is hung
+on the tree and released. In PutCharger, a trial scores 0.3 once
+the charger is picked up, 0.7 once the drawer is opened, and
+1 once the charger is placed inside and the drawer is closed.
+We run 20 rollouts for each object set and report the average
+score over all rollouts.
+B.2 Additional Real-World Results (Sec. III-B–III-D)
+SimScale
+outperforms
+Real-Demos
+and
+SimFoundry
+cousins. Fig. 13 repeats the experiment of Fig. 5 with
+GR00T N1.6 as the policy backend. Using only one human
+demonstration and no real-world data, SimScale outperforms
+Real-Demos, which uses 60 real-world demonstrations per
+task, by 24.3% on average, and SimFoundry cousins +
+DexMimicGen, which uses 120 human demonstrations per
+task, by 32.9%. This is consistent with the results with
+DINOv3 + FMT in Sec. III-B.
+AssetEngine assets outperform all other asset sources.
+Fig. 14 repeats the experiment of Fig. 9 with GR00T N1.6
+as the policy backend. Policies trained on AssetEngine assets
+outperform every other asset source in every task, and
+outperform SimFoundry cousins, the strongest other asset
+source, by 37.5% on average. This is consistent with the
+results with DINOv3 + FMT in Sec. III-C.
+DemoEngine performs on par with human demonstra-
+tions re-collected for every asset. Fig. 15 repeats the
+Category
+Continuous
+Error (%)
+Discrete
+Success (%) IoU (%)
+Pot
+0.16
+96.25
+98.30
+Mug
+0.01
+100.00
+99.98
+Cooktop
+0.01
+100.00
+100.00
+Mug Tree
+< 0.01
+100.00
+100.00
+Charger
+< 0.01
+100.00
+100.00
+TABLE II: SimScale accurately recovers the parameters of generator
+samples. We evaluate 40 generator samples per category. The table reports
+mean continuous-parameter error relative to the parameter range, discrete-
+parameter exact-match rate, and volumetric IoU.
+experiment of Fig. 11 with GR00T N1.6 as the policy back-
+end. From one human demonstration, DemoEngine performs
+within 5% of re-collecting human demonstrations for every
+asset on average, while policies trained on GPT-6-Astra
+programs almost entirely fail. This is consistent with the
+results with DINOv3 + FMT in Sec. III-D.
+SimScale outperforms Real-Demos and SimFoundry on
+objects unseen by them in every task and policy backend.
+Figs. 16 and 17 break down Fig. 6 by task and policy
+backend. Both baselines perform worse on unseen objects
+than on the objects they observe, while SimScale outperforms
+both baselines on unseen objects in every task and policy
+backend. This is consistent with Sec. III-B. Real-Demos
+collects real-world demonstrations on three of the five test
+object sets in each task, while SimFoundry takes a real-world
+video of one test object set in each task as input. In contrast,
+SimScale does not observe any test object.
+B.3 Detailed Sim-to-Sim Results (Sec. III-C)
+Policies trained on AssetEngine assets achieve the highest
+task score in every task, policy backend, and test asset
+source. Figs. 18–20 break down Fig. 8 by task and policy
+backend, and lead to the same conclusion as Sec. III-C. Since
+RoboCasa has no charger assets, we do not train or test
+RoboCasa policies on PutCharger. RoboCasa has fewer than
+40 assets per category, so we hold out 20% of the assets of
+each category as test assets, and rescale the remaining assets
+to obtain 40 training assets.
+B.4 Asset Generation Setup and Prompts
+Agent and generation time. For all asset comparisons, we
+run both AssetEngine and Articraft with GPT-5.6 at high
+reasoning effort. Over the 20 categories, AssetEngine takes
+20–60 minutes to author the procedural generator of one
+category, while Articraft takes 8–16 minutes to author one
+asset.
+Prompts. Tables III and IV list the prompts we give each
+method, for the task-relevant categories and for the 15 addi-
+tional categories of the user study, respectively. SimFoundry
+cousins take a real-world video as input instead of a prompt.
+B.5 Accuracy of Nearest-Neighbor Search in AssetEngine
+Generators
+We evaluate the accuracy of the nearest-neighbor search
+of App. A.5 on generator samples with known parameters
+and on our real-world digital twins.
+Recovery of the original generator samples. We randomly
+sample 40 assets from each task-relevant category and run
+
+
+Seen Objects
+by Real-Demos
+Unseen Objects
+by Real-Demos
+0
+25
+50
+75
+100
+71.7
+90.0
+25.0
+65.0
+Seen Objects
+by Real-Demos
+Unseen Objects
+by Real-Demos
+66.7
+93.3
+25.0
+85.0
+Seen Objects
+by Real-Demos
+Unseen Objects
+by Real-Demos
+53.3
+82.5
+47.5
+75.0
+Seen Objects
+by Real-Demos
+Unseen Objects
+by Real-Demos
+56.7
+79.2
+42.5
+92.5
+Seen Objects
+by Real-Demos
+Unseen Objects
+by Real-Demos
+81.3
+83.2
+47.0
+87.8
+Seen Objects
+by Real-Demos
+Unseen Objects
+by Real-Demos
+65.5
+82.7
+29.5
+87.3
+Policy Performance on Objects Seen/Unseen by Real-Demos
+All test objects are unseen by SimScale
+Zero-Shot
+Sim-to-Real
+PutPot
+GR00T N1.6
+Task Score (%)
+DINOv3 + FMT
+HangMug
+GR00T N1.6
+DINOv3 + FMT
+PutCharger
+GR00T N1.6
+DINOv3 + FMT
+SimScale (Ours)
+Real-Demos
+Fig. 16. SimScale generalizes to various unseen real-world objects, while baselines degrade sharply on unseen objects. Real-world policy performance
+on objects seen and unseen by Real-Demos, per task and policy backend, with averages in Fig. 6. Seen objects are the three of the five test objects with
+Real-Demos demonstrations in each task.
+our pipeline to recover the parameters. Cabinets are excluded
+since a large portion of its parameters are interior parameters.
+For each continuous parameter, the error is |ˆθ −θ|/(b −a),
+where θ and ˆθ are the ground-truth and recovered values
+used to build the geometry, and a and b are the generator’s
+sampling bounds for the ground-truth asset. Table II shows
+the performance of our parameter-recovery pipeline, includ-
+ing continuous-parameter recovery error, discrete-parameter
+recovery success rates, and volumetric IoU. These results
+show that our pipeline accurately recovers continuous and
+discrete parameters and closely reproduces the geometry
+of generator samples. Fig. 21 shows qualitative recovery
+examples.
+SimScale accurately projects digital twins of real-world
+objects into generator parameter space. Fig. 22 shows
+qualitative results of digital twins of real-world objects and
+their projected assets within SimScale procedural generator
+space. The fitted parameters provide starting points for
+controllable digital cousin generation (Fig. 12).
+B.6 More Qualitative Asset Comparisons
+Fig. 3 shows the AssetEngine mug generator and compares
+mugs from different asset generation methods. Figs. 23–42
+show the same for the other five task-relevant categories
+(cooking pots, cooktops, mug trees, two-drawer cabinets, and
+phone chargers) and the 15 additional categories of the user
+study (App. B.7). In (a), we show the major parameters. In
+(b), we show qualitative comparisons of assets generated by
+different methods.
+B.7 User Study
+This section describes the details of the user study reported
+in Fig. 10 (Sec. III-C).
+Survey design. Each survey page shows one category with
+one anonymous set of 40 assets per method, labeled Set A,
+B, or C in random order. Each set is shown in the default
+state and with all movable parts halfway open. The 5 task-
+relevant categories have sets from SimScale, Articraft, and
+SimFoundry cousins. The 15 additional categories (Figs. 28–
+42) have sets from SimScale and Articraft only, since Sim-
+Foundry requires real-world videos.
+Criteria. For every category, participants rank the sets once
+per criterion. Geometric realism/plausibility asks which set
+is most believable as typical real-world examples of the
+category, including coherent construction, connections, and
+articulation, considering every object in the set. Geometric
+diversity/coverage asks which set best spans meaningful real-
+world geometric variation, where malformed, unrealistic, or
+out-of-category objects do not count as coverage.
+Participants. We collected 20 responses, which give 86
+three-way rankings per criterion on the task-relevant cat-
+egories and 270 two-way rankings per criterion on the
+additional categories.
+Metrics. In Fig. 10a, each ranking contributes two top-2
+selections, and the bars show the share of each method. In
+Fig. 10b, the bars show the share of pairwise comparisons
+between SimScale and Articraft won by each method over
+all 20 categories.
+B.8 Asset Distribution Analysis
+Sec. III-C compares asset generation methods through
+policy performance and human preference. Here we analyze
+the distributions of task-relevant assets in the parameter
+space of the AssetEngine generators and in DINOv3 [46]
+feature space. For each asset, we find its nearest neighbor
+in the AssetEngine generator (App. A.5) and normalize each
+parameter by its range, so that 0 and 1 mark the two ends
+of the range. For each category, we use 40 assets from each
+asset generation method to conduct the analysis.
+AssetEngine assets evenly cover the generator’s pa-
+rameter ranges, while assets of other methods either
+cluster in a small region or fall outside these ranges.
+Fig. 43 shows the asset distributions in parameter space.
+SimFoundry cousins collapse into tight clusters, consistent
+with reconstructing all digital cousins of a category from
+one real-world object. Articraft assets spread more widely
+but leave structured gaps. For example, its mugs split into
+two disjoint groups, and 33 of its 40 mug trees fall outside
+the plotted parameter ranges. GPT-6-Astra assets also spread
+beyond the parameter ranges, with 21 of 40 pots and 22 of
+40 cooktops outside them. In contrast, AssetEngine assets fill
+the parameter ranges in every category. Fig. 44 also shows
+compact SimFoundry clusters in DINOv3 feature space.
+AssetEngine assets are the most evenly distributed in
+both the generator parameter space and DINOv3 feature
+
+
+Seen Objects
+by SimFoundry
+Unseen Objects
+by SimFoundry
+0
+25
+50
+75
+100
+60.0
+90.0 90.0
+17.5
+55.0
+77.5
+Seen Objects
+by SimFoundry
+Unseen Objects
+by SimFoundry
+50.0
+95.0 100.0
+18.8
+61.3
+87.5
+Seen Objects
+by SimFoundry
+Unseen Objects
+by SimFoundry
+50.0 55.0
+77.5
+46.3 48.8
+80.0
+Seen Objects
+by SimFoundry
+Unseen Objects
+by SimFoundry
+7.5
+92.5
+70.0
+2.5
+47.5
+88.1
+Seen Objects
+by SimFoundry
+Unseen Objects
+by SimFoundry
+48.0
+37.0
+89.5
+49.9
+32.9
+83.9
+Seen Objects
+by SimFoundry
+Unseen Objects
+by SimFoundry
+33.5
+49.5
+90.0
+26.4
+41.8
+83.1
+Policy Performance on Objects Seen/Unseen by SimFoundry
+All test objects are unseen by SimScale
+Zero-Shot
+Sim-to-Real
+PutPot
+GR00T N1.6
+Task Score (%)
+DINOv3 + FMT
+HangMug
+GR00T N1.6
+DINOv3 + FMT
+PutCharger
+GR00T N1.6
+DINOv3 + FMT
+SimFoundry Twin
+SimFoundry Cousins
+SimScale (Ours)
+Fig. 17. SimScale generalizes to various unseen real-world objects, while baselines degrade sharply on unseen objects. Real-world policy performance
+on objects seen and unseen by SimFoundry, per task and policy backend, with averages in Fig. 6. The seen object is the test object captured in the input
+video of SimFoundry in each task.
+space. We measure how evenly a method covers a space
+by its spacing regularity, which is high when assets are
+distributed evenly and low when they form clusters separated
+by gaps. As shown in Fig. 45, AssetEngine assets are the
+most evenly distributed in all five categories in parameter
+space and in all six categories in DINOv3 feature space.
+Greater visual variation alone does not lead to better pol-
+icy performance. We further measure the visual variation of
+each method with the Vendi score [48], which is higher when
+the assets differ more from one another in DINOv3 feature
+space, without assessing geometric realism. Fig. 46 shows
+the Vendi score of each method. GPT-6-Astra and Articraft
+have similar average Vendi scores, while AssetEngine and
+SimFoundry have similar but lower scores. The user study
+instead defines diversity as geometric variation excluding
+unrealistic features (App. B.7). Participants rate AssetEngine
+higher than SimFoundry in both geometric realism and
+diversity (Fig. 10a). This contrast suggests that unrealistic
+or implausible objects contribute to the visual variation
+of VLM- and agent-based methods. Examples include the
+irregular bodies of GPT-6-Astra mugs, the baking dish and
+long-handled saucepan it generates as pots, and the wavy rim
+and double-loop handle of SimFoundry cousins (Fig. 3 and
+App. B.6).
+However, policies trained on GPT-6-Astra and Articraft
+assets reach an average real-world policy performance of
+only 43.4% and 36.6% over the three tasks, against 84.9% for
+AssetEngine assets (Fig. 9). Even with only 10 AssetEngine
+assets and one human demonstration, SimScale reaches
+57.6% (Fig. 7), outperforming both methods with four times
+more assets. Training on unrealistic assets exposes the policy
+to object geometries far from the real-world distribution preal.
+In terms of the problem setup in Sec. II-A, the Vendi score
+measures feature-space variation in psim, but not how much
+probability it places on physically implausible objects far
+away from preal. Such a psim can be visually varied yet train
+worse policies. This shows that increasing visual variation
+or the number of assets alone does not necessarily improve
+policy performance. A good psim must cover the geometric
+variations of preal while placing little probability on physi-
+cally implausible objects, which AssetEngine achieves with
+category-level procedural generators.
+Articraft and GPT-6-Astra struggle to balance geometric
+diversity and realism. We observe that when asked for
+40 assets of a category, Articraft first writes 40 asset-level
+prompts that are semantically different from one another, and
+then generates one asset from each prompt. While the first
+prompts describe common designs, later prompts drift toward
+rare or contrived designs to stay different from the earlier
+ones. For kettles, the first prompts ask for “a classic polished
+stainless-steel stovetop whistling kettle with a broad dome
+body,” while later prompts ask for “a solar camping kettle
+designed around a cylindrical vacuum vessel in an articulated
+reflective trough cradle” and “a geometric pyramid-sided
+whistling stovetop kettle,” which produce the implausible
+Articraft kettles in Fig. 35. GPT-6-Astra proposes many
+fixed, diverse designs and varies their parameters widely
+to increase coverage. However, when prompted for a large
+number of assets, it still defines unrealistic designs that
+do not resemble typical objects in the target category. In
+contrast, an AssetEngine generator uses parameter ranges
+and part relationships grounded in real-world references and
+refined through coverage review and geometric validation.
+This is consistent with the qualitative comparison in Sec. III-
+C.
+
+
+0
+25
+50
+75
+100
+13.4
+24.2
+51.3
+15.1
+88.6
+18.9
+27.9
+63.1
+3.3
+43.6
+91.3
+41.4
+25.8
+35.9
+77.6
+96.4
+29.9
+28.1
+44.0
+79.1
+56.0
+96.6
+33.3
+51.4
+77.4
+90.7
+32.0
+54.0
+73.2
+82.3
+89.2
+Sim-to-Sim Policy Performance Tested on Held-Out AssetEngine Assets
+Policies trained on assets from different sources
+PutPot
+GR00T N1.6
+Task Score (%)
+DINOv3 + FMT
+HangMug
+GR00T N1.6
+DINOv3 + FMT
+PutCharger
+GR00T N1.6
+DINOv3 + FMT
+SimFoundry Twin
+SimFoundry Cousins
+RoboCasa
+Articraft
+GPT-6-Astra
+SimScale AssetEngine (Ours)
+Fig. 18.
+Policies trained on assets generated by SimScale AssetEngine exhibit stronger geometric generalization on held-out AssetEngine assets.
+Sim-to-sim performance of policies trained on assets from different sources and tested on held-out AssetEngine assets, per task and policy backend, with
+averages in Fig. 8.
+0
+25
+50
+75
+100
+75.3
+78.8
+84.8
+30.0
+98.8
+51.0
+68.0
+82.8
+18.0
+78.8
+98.0
+0.0
+1.3
+2.5
+19.5
+25.9
+57.2
+67.1
+58.0
+67.0
+25.4
+95.7
+Sim-to-Sim Policy Performance Tested on Held-Out RoboCasa Assets
+Policies trained on assets from different sources
+PutPot
+GR00T N1.6
+Task Score (%)
+DINOv3 + FMT
+HangMug
+GR00T N1.6
+DINOv3 + FMT
+SimFoundry Twin
+SimFoundry Cousins
+RoboCasa
+Articraft
+GPT-6-Astra
+SimScale AssetEngine (Ours)
+Fig. 19.
+Policies trained on assets generated by SimScale AssetEngine exhibit stronger geometric generalization on held-out RoboCasa assets.
+Sim-to-sim performance of policies trained on assets from different sources and tested on held-out RoboCasa assets, per task and policy backend, with
+averages in Fig. 8.
+0
+25
+50
+75
+100
+48.3
+67.0
+65.4
+21.3
+95.7
+56.0
+71.1
+84.4
+2.3
+72.1
+94.9
+49.7
+44.8
+41.0
+55.2
+78.8
+42.0
+32.8
+38.7
+53.8
+20.8
+69.5
+47.9
+58.4
+52.8
+90.0
+42.7
+58.8
+72.0
+72.4
+85.5
+Sim-to-Sim Policy Performance Tested on Digital Twins of Real Objects
+Policies trained on assets from different sources
+PutPot
+GR00T N1.6
+Task Score (%)
+DINOv3 + FMT
+HangMug
+GR00T N1.6
+DINOv3 + FMT
+PutCharger
+GR00T N1.6
+DINOv3 + FMT
+SimFoundry Twin
+SimFoundry Cousins
+RoboCasa
+Articraft
+GPT-6-Astra
+SimScale AssetEngine (Ours)
+Fig. 20.
+Policies trained on assets generated by SimScale AssetEngine exhibit stronger geometric generalization on digital twins of real objects.
+Sim-to-sim performance of policies trained on assets from different sources and tested on digital twins of real objects, per task and policy backend, with
+averages in Fig. 8.
+
+
+Pot
+Mug
+Cooktop
+Ground Truth
+Recovered
+Mug Tree
+Fig. 21: SimScale accurately recovers generator samples in the pa-
+rameter space of AssetEngine procedural generators. Top: ground-truth
+samples. Bottom: recovered samples.
+Pot
+Mug
+Cooktop
+Mug Tree
+Digital Twin
+Projected
+Fig. 22: SimScale projects real-world digital twins into the parameter
+space of AssetEngine procedural generators. Top: SimFoundry digital
+twins. Bottom: their projections in the AssetEngine procedural generators.
+Category
+Method
+Prompt
+Induction
+Cooktop
+Articraft
+Generate 40 geometrically different ordinary portable single-zone household induction cooktops. Exclude
+cookware, raised burners, protective rails, decorations, and obstructive controls. No need to texture objects
+GPT-6-Astra
+Please define 50 geometrically different induction cooktops. I only care about geometry, so no need to texture
+the assets.
+AssetEngine (ours)
+Generate ordinary portable single-zone induction cooktops. Exclude cookware, raised burners, protective rails,
+decorations, and obstructive controls.
+Cooking Pot /
+Stock Pot
+Articraft
+Generate 40 geometrically different ordinary household cooking pots/stock pots with exactly two handles.
+Exclude decorative forms and unrelated accessories. Feel free to search online for common geometries, handle
+types, and dimensions. No need to texture objects
+GPT-6-Astra
+Please define 50 geometrically different cooking pots with exactly two handles. I only care about geometry,
+so no need to texture them.
+AssetEngine (ours)
+Generate ordinary cooking pots/stock pots with exactly two handles. Exclude decorative forms and unrelated
+accessories.
+Mug / Teacup
+Articraft
+Generate 40 geometrically different ordinary household mugs and teacups with exactly one side handle.
+Exclude lids, saucers, decorations, and specialty forms. No need to texture the objects
+GPT-6-Astra
+Please generate 50 geometrically different mugs. I only care about geometry, so no need to texture them.
+AssetEngine (ours)
+Generate ordinary mugs/teacups with exactly one side handle. Exclude lids, saucers, and decorations.
+Mug Tree
+Articraft
+Generate 40 geometrically different ordinary household mug trees with exactly three branch layers and exactly
+two opposed branches per layer, with adjacent layers rotated by 90 degrees. Exclude extra hooks, obstacles,
+and decorations. No need to texture the objects
+GPT-6-Astra
+Please generate 50 geometrically different mug trees. Each mug tree must have 3 layers of branches. Each
+layer has exactly 2 branches, separated by 180 degrees. Adjacent layers should be 90 degrees off in terms of
+branch orientation. I only care about geometry, so no need to texture assets.
+AssetEngine (ours)
+Generate an ordinary mug tree. It must have exactly three branch layers and exactly two opposite branches
+per layer, producing six branches total. The two branches within each layer must be separated by 180 degrees,
+and each adjacent layer must be rotated by 90 degrees. Exclude decorations and other obstacles. Feel free to
+search online to determine the dimensions of the central post and branches.
+Two-Drawer
+Cabinet
+Articraft
+Generate 40 geometrically different household two-drawer cabinets/file cabinets/nightstands. Every instance
+must have two identical, vertically stacked drawers. Each drawer must have a pull/arc handle. Avoid knobs.
+For overall size, I want left-right to be within 30-60cm, front-back to be within 25-45cm, and height to be
+within 30-70cm.
+GPT-6-Astra
+Generate 50 two-drawer cabinets, file cabinets, or nightstands. Every instance must have two identical,
+vertically stacked drawers. Each drawer must have a pull/arc handle. Avoid knobs. For overall size, I want
+each instance left-right to be within 30-60cm, front-back to be 25-45cm, and height to be 30-70cm. Each
+object must have its articulation labeled.
+AssetEngine (ours)
+Generate a procedural generator of common two-drawer cabinets, file cabinets, and nightstands. Every instance
+must have two identical, vertically stacked drawers. Each drawer must have a pull/arc handle. Avoid knobs.
+For size, I want left-right to be 30-60cm, front-back to be 25-45cm, and height to be 30-70cm.
+Phone Charger /
+Wall Power
+Adapter
+Articraft
+Please generate 40 geometrically different phone chargers/wall power adapters. No need to texture objects
+GPT-6-Astra
+Generate 50 phone chargers/wall power adapters.
+AssetEngine (ours)
+Generate a procedural generator for phone chargers and wall power adapters.
+TABLE III: Prompts of each method for the task-relevant categories.
+
+
+Category
+Method
+Prompt
+Bed
+Articraft
+Generate 40 geometrically different beds. No need to texture
+AssetEngine (ours)
+Generate a procedural generator for bed.
+Bottle
+Articraft
+Generate 40 geometrically different bottles. No need to texture
+AssetEngine (ours)
+bottle
+Cabinet
+Articraft
+Generate 40 geometrically different cabinets. No need to texture
+AssetEngine (ours)
+cabinet
+Chair
+Articraft
+Generate 40 geometrically different chairs. No need to texture
+AssetEngine (ours)
+Generate a procedural generator for chair.
+Kettle
+Articraft
+Generate 40 geometrically different kettles. No need to texture
+AssetEngine (ours)
+A category-level procedural generator for ordinary kettles.
+Lamp
+Articraft
+Generate 40 geometrically different lamps. No need to texture
+AssetEngine (ours)
+Generate a procedural generator for Lamp.
+Oven / stove
+Articraft
+Generate 40 geometrically different ovens / stoves. No need to texture
+AssetEngine (ours)
+Generate a procedural generator for Oven / stove
+Refrigerator
+Articraft
+Generate 40 geometrically different refrigerators. No need to texture
+AssetEngine (ours)
+Generate a procedural generator for Refrigerator
+Screwdriver
+Articraft
+Generate 40 geometrically different screwdrivers. No need to texture
+AssetEngine (ours)
+A category-level procedural generator for ordinary handheld screwdrivers.
+Sofa
+Articraft
+Generate 40 geometrically different sofas. No need to texture
+AssetEngine (ours)
+Generate a procedural generator for sofa.
+Suitcase
+Articraft
+Generate 40 geometrically different suitcases. No need to texture
+AssetEngine (ours)
+A procedural generator for common suitcases.
+Table
+Articraft
+Generate 40 geometrically different tables. No need to texture
+AssetEngine (ours)
+table
+Trash can
+Articraft
+Generate 40 geometrically different trash cans. No need to texture
+AssetEngine (ours)
+Trash can
+TV stand /
+media console
+Articraft
+Generate 40 geometrically different TV stands / media consoles. No need to texture
+AssetEngine (ours)
+Generate a procedural generator for TV stand / media console.
+Two-door
+wardrobe
+Articraft
+Generate 40 geometrically different two-door wardrobes. Each wardrobe must have two identical doors stacked
+horizontally
+AssetEngine (ours)
+Ordinary two-door wardrobe. Each wardrobe must have two identical doors stacked horizontally.
+TABLE IV: Prompts of each method for the 15 additional categories of the user study.
+ Pot Body 
+Wall Profile
+Tapered
+Rounded
+Tapered
+Rounded
+Pot Diameter
+Pot Height
+ Handle (×2) 
+Handle Type
+Band
+Tube
+Grip
+Band
+Tube
+Grip
+Band
+Tube
+Grip
+Handle Angle
+Handle Length
+Fixed Joint
+(a) Major parameters of the AssetEngine cooking pot generator
+SimFoundry
+Cousins
+Articraft
+GPT-6-Astra
+SimScale
+AssetEngine
+(Ours)
+(b) Qualitative comparison of different asset generation methods
+Fig. 23.
+Pot. (a) The AssetEngine generator varies the wall profile, diameter, and height of the pot, and the type, angle, and length of its handles.
+(b) SimFoundry cousins are shallow and similar, GPT-6-Astra produces a baking dish (third) and a long-handled saucepan (last), and Articraft generates
+unrealistic handles.
+
+
+ Cooktop Body 
+Width
+Depth
+Corner Radius
+ Touch Button (×4–7) 
+Button Layout
+Split
+Centered
+Split
+Centered
+ Cooking Surface 
+Surface Layout
+Full Glass
+Console
+Full Glass
+Console
+Burner Diameter
+Fixed Joint
+Fixed Joint
+(a) Major parameters of the AssetEngine cooktop generator
+SimFoundry
+Cousins
+Articraft
+GPT-6-Astra
+SimScale
+AssetEngine
+(Ours)
+(b) Qualitative comparison of different asset generation methods
+Fig. 24.
+Cooktop. (a) The AssetEngine generator varies the size, corner radius, button layout, surface layout, and burner size of the cooktop. (b)
+SimFoundry cousins are highly similar, GPT-6-Astra tends to generate rectangular and elongated cooktops, and Articraft produces implausible shapes such
+as D-shaped and hexagonal tops (first three).
+ Base 
+Base Shape
+Round
+Square
+Round
+Square
+Base Size
+ Center Post 
+Layer Spacing
+Lowest Branch Height
+ Branch (×6) 
+Branch Length
+Branch Angle
+Fixed Joint
+Fixed Joint
+(a) Major parameters of the AssetEngine mug tree generator
+SimFoundry
+Cousins
+Articraft
+GPT-6-Astra
+SimScale
+AssetEngine
+(Ours)
+(b) Qualitative comparison of different asset generation methods
+Fig. 25.
+Mug tree. (a) The AssetEngine generator varies the base shape and size, the layer spacing and lowest branch height, and the length and angle of
+the branches. (b) Mug trees from each method are more similar than in other categories because the prompts of Articraft, GPT-6-Astra, and AssetEngine
+add explicit constraints, three layers of two opposite branches with adjacent layers rotated by 90 degrees (Table III).
+
+
+ Cabinet Body 
+Base Type
+Plinth
+Legs
+Plinth
+Legs
+Width
+Height
+ Drawer (×2) 
+Drawer Front
+Slab
+Recessed
+Slab
+Recessed
+Drawer Depth
+ Handle (×2) 
+Handle Section
+Round
+Flat
+Round
+Flat
+Handle Shape
+Bar
+Rect.
+Arc
+Bar
+Rect.
+Arc
+Bar
+Rect.
+Arc
+Handle Width
+Handle Depth
+Prismatic Joint
+Fixed Joint
+(a) Major parameters of the AssetEngine two-drawer cabinet generator
+SimFoundry
+Cousins
+Articraft
+GPT-6-Astra
+SimScale
+AssetEngine
+(Ours)
+(b) Qualitative comparison of different asset generation
+methods
+Fig. 26.
+Two-drawer cabinet. (a) The AssetEngine generator varies the base, size, drawer fronts, and drawer depth of the cabinet, and the shape, section,
+width, and depth of its handles. (b) SimFoundry cousins keep the proportions of the observed cabinet, while Articraft and GPT-6-Astra repeatedly generate
+very elongated handles that span a large part of the drawer front.
+ Charger Body 
+Width
+Height
+Depth
+Corner Radius
+ Plug Pins 
+Plug Type
+US (A)
+EU (C)
+UK (G)
+US (A)
+EU (C)
+UK (G)
+US (A)
+EU (C)
+UK (G)
+ USB Ports 
+Port Layout
+USB-C
+USB-A + C
+2 USB-A
+USB-C
+USB-A + C
+2 USB-A
+USB-C
+USB-A + C
+2 USB-A
+Fixed Joint
+Fixed Joint
+(a) Major parameters of the AssetEngine phone charger generator
+SimFoundry
+Cousins
+Articraft
+GPT-6-Astra
+SimScale
+AssetEngine
+(Ours)
+(b) Qualitative comparison of different asset generation methods
+Fig. 27.
+Charger. (a) The AssetEngine generator varies the plug standard, USB ports, and body shape of the charger. (b) SimFoundry cousins warp one
+body into wedge shapes (last two), Articraft produces a pinched body (first) and radiator fins (third), and GPT-6-Astra bodies are near-identical cubes with
+torn surfaces.
+
+
+ Bed Frame 
+Side Rail
+Slim
+Thick
+Slim
+Thick
+Base Type
+Legs
+Plinth
+Legs
+Plinth
+Leg Height
+ Headboard 
+Headboard Style
+None
+Panel
+Bars
+None
+Panel
+Bars
+None
+Panel
+Bars
+ Mattress 
+Mattress Size
+Narrow
+Queen
+Wide
+Narrow
+Queen
+Wide
+Narrow
+Queen
+Wide
+Mattress Thickness
+Fixed Joint
+Fixed Joint
+(a) Major parameters of the AssetEngine bed generator
+Articraft
+SimScale AssetEngine
+(Ours)
+(b) Qualitative comparison of different asset
+generation methods
+Fig. 28.
+Bed. (a) The AssetEngine generator varies the mattress size and thickness, headboard, side rails, base, and leg height of the bed. (b) Articraft
+produces a house-shaped frame with a disconnected roof beam (first) and a bed on misaligned legs (second).
+ Bottle Body 
+Bottle Style
+Short
+Tall
+Short
+Tall
+Body Outline
+Straight
+Tapered
+Waisted
+Straight
+Tapered
+Waisted
+Straight
+Tapered
+Waisted
+Body Diameter
+Body Height
+Neck Height
+Neck Diameter
+ Cap 
+Cap Height
+Cap Overhang
+Fixed Joint
+(a) Major parameters of the AssetEngine bottle generator
+Articraft
+SimScale AssetEngine
+(Ours)
+(b) Qualitative comparison of different
+asset generation methods
+Fig. 29.
+Bottle. (a) The AssetEngine generator varies the style, outline, and proportions of the bottle, and the height and overhang of its cap. (b) The
+first Articraft sample is not a bottle, the cap and a ring of the second float above its neck, the third has a sheared body, and the last is closed by a sphere.
+
+
+ Tabletop 
+Top Shape
+Rectangle
+Round
+Oval
+Rectangle
+Round
+Oval
+Rectangle
+Round
+Oval
+Top Length
+Top Thickness
+ Legs and Base 
+Table Height
+Coffee
+Dining
+Coffee
+Dining
+Support Type
+Legs
+Pedestal
+Trestle
+Legs
+Pedestal
+Trestle
+Legs
+Pedestal
+Trestle
+Leg Taper
+Fixed Joint
+(a) Major parameters of the AssetEngine table generator
+Articraft
+SimScale AssetEngine
+(Ours)
+(b) Qualitative comparison of different asset
+generation methods
+Fig. 30.
+Table. (a) The AssetEngine generator varies the height, top shape and size, support, and leg taper of the table. (b) The tops of the first two
+Articraft tables float tilted above their bases, the third has a stray panel, and the last is made of intersecting slabs.
+
+
+ Cabinet Body 
+Shelf Count
+1
+3
+5
+1
+3
+5
+1
+3
+5
+Base Type
+Flush
+Plinth
+Flush
+Plinth
+Width
+ Door (×1–3) 
+Front Layout
+1 Door
+2 Doors
+Drawers
+1 Door
+2 Doors
+Drawers
+1 Door
+2 Doors
+Drawers
+Door Panel
+Slab
+Recessed
+Slab
+Recessed
+Handle
+Knob
+Pull
+Knob
+Pull
+Revolute or
+Prismatic Joint
+(a) Major parameters of the AssetEngine cabinet generator
+Articraft
+SimScale AssetEngine
+(Ours)
+(b) Qualitative comparison of different asset
+generation methods
+Fig. 31.
+Cabinet. (a) The AssetEngine generator varies the front layout, shelf count, door panel, handles, base, and width of the cabinet. (b) All four
+Articraft cabinets are two-drawer nightstands.
+ Fridge Body 
+Width
+Height
+Freezer Size
+ Door (×2–3) 
+Freezer Position
+Top
+Side
+Bottom
+Top
+Side
+Bottom
+Top
+Side
+Bottom
+Revolute or
+Prismatic Joint
+(a) Major parameters of the AssetEngine refrigerator generator
+Articraft
+SimScale
+AssetEngine
+(Ours)
+(b) Qualitative comparison of
+different asset generation methods
+Fig. 32.
+Refrigerator. (a) The AssetEngine generator varies the freezer position and size, width, and height of the refrigerator. (b) The doors of the first
+two Articraft refrigerators have no handles, and the drawer of the second is detached from its body. The third and fourth place handles near the hinge
+instead of at the free edge of the door.
+
+
+ Seat and Base 
+Chair Type
+Dining
+Lounge
+Office
+Dining
+Lounge
+Office
+Dining
+Lounge
+Office
+Base Type
+Legs
+Sled
+Legs
+Sled
+ Back 
+Back Style
+Panel
+Slatted
+Panel
+Slatted
+Back Height
+Back Recline
+ Armrest (×2) 
+Armrests
+No
+Yes
+No
+Yes
+Fixed Joint
+Fixed Joint
+(a) Major parameters of the AssetEngine chair generator
+Articraft
+SimScale AssetEngine
+(Ours)
+(b) Qualitative comparison of different asset generation methods
+Fig. 33.
+Chair. (a) The AssetEngine generator varies the type, back, base, armrests, and recline of the chair. (b) The first Articraft chair is a set of floating
+bars, and the second is a single bar.
+ Oven Body 
+Cooktop Type
+Electric
+Gas
+Electric
+Gas
+Control Panel
+Back
+Front
+Back
+Front
+Burner Count
+4
+5
+4
+5
+Burner Diameter
+ Oven Door 
+Revolute Joint
+(a) Major parameters of the AssetEngine oven range generator
+Articraft
+SimScale AssetEngine
+(Ours)
+(b) Qualitative comparison of different asset
+generation methods
+Fig. 34.
+Oven. (a) The AssetEngine generator varies the cooktop type, control panel, burner count, and burner size of the range. (b) Articraft produces
+a flat slab with a flap, a slab on wheels, a range with flaps sticking out of its sides, and a tall box with two doors.
+
+
+ Kettle Body 
+Kettle Type
+Stovetop
+Electric
+Stovetop
+Electric
+Body Diameter
+Body Height
+ Handle 
+Handle Size
+ Spout 
+Spout Shape
+Straight
+Gooseneck
+Straight
+Gooseneck
+Spout Angle
+Fixed Joint
+Fixed Joint
+(a) Major parameters of the AssetEngine kettle generator
+Articraft
+SimScale AssetEngine
+(Ours)
+(b) Qualitative comparison of different asset
+generation methods
+Fig. 35.
+Kettle. (a) The AssetEngine generator varies the type, spout, body size, and handle size of the kettle. (b) Articraft produces a horizontal cylinder
+in a box frame that does not resemble a kettle (first), two kettles unrealistically stacked together (second), and a box-shaped appliance that does not
+resemble a kettle (last).
+ Base 
+Lamp Type
+Table
+Floor
+Task
+Table
+Floor
+Task
+Table
+Floor
+Task
+Base Shape
+Disc
+Tapered
+Rounded
+Disc
+Tapered
+Rounded
+Disc
+Tapered
+Rounded
+ Stem or Arm 
+Arm Style
+Gooseneck
+Segmented
+Gooseneck
+Segmented
+Stem Length
+ Shade 
+Shade Diameter
+Shade Top Width
+Fixed Joint
+Fixed Joint
+(a) Major parameters of the AssetEngine lamp generator
+Articraft
+SimScale AssetEngine
+(Ours)
+(b) Qualitative comparison of different asset generation methods
+Fig. 36.
+Lamp. (a) The AssetEngine generator varies the type, base, arm, stem length, and shade of the lamp. (b) Articraft produces an oversized cube
+head (first), a box inside a cage (second), and a shade with rods attached along its outside and protruding past its rim (last).
+
+
+ Sofa Frame 
+Sofa Shape
+Straight
+Chaise
+L-Shape
+Straight
+Chaise
+L-Shape
+Straight
+Chaise
+L-Shape
+Seat Count
+2
+3
+4
+2
+3
+4
+2
+3
+4
+Leg Height
+Back Height
+ Armrest (×2) 
+Arm Style
+Track
+Rounded
+Sloped
+Track
+Rounded
+Sloped
+Track
+Rounded
+Sloped
+ Cushions 
+Cushion Style
+Single
+Divided
+Single
+Divided
+Fixed Joint
+Fixed Joint
+(a) Major parameters of the AssetEngine sofa generator
+Articraft
+SimScale AssetEngine
+(Ours)
+(b) Qualitative comparison of different asset
+generation methods
+Fig. 37.
+Sofa. (a) The AssetEngine generator varies the shape, seat count, arms, cushions, leg height, and back height of the sofa. (b) The seat of the
+first Articraft sofa floats in front of it, the second has spheres as back cushions, the third has posts piercing its arms, and the last has cushions scattered
+over a slab.
+ Case 
+Case Type
+Hard
+Soft
+2-Wheel
+Hard
+Soft
+2-Wheel
+Hard
+Soft
+2-Wheel
+Height
+Width
+Depth
+ Wheel (×4) 
+Wheel Size
+ Pull Handle 
+Handle Extension
+Fixed Joint
+Prismatic Joint
+(a) Major parameters of the AssetEngine suitcase generator
+Articraft
+SimScale
+AssetEngine
+(Ours)
+(b) Qualitative comparison of different asset
+generation methods
+Fig. 38.
+Suitcase. (a) The AssetEngine generator varies the type, size, wheels, and handle extension of the suitcase. (b) Articraft lacks diversity, with
+suitcases that are roughly identical hard-shell designs.
+
+
+ Handle 
+Overall Size
+Standard
+Stubby
+Standard
+Stubby
+Handle Cross-Section
+Round
+Lobed
+Faceted
+Round
+Lobed
+Faceted
+Round
+Lobed
+Faceted
+Handle Diameter
+Handle Length
+Handle Neck Taper
+ Shaft 
+Shaft Length
+Fixed Joint
+(a) Major parameters of the AssetEngine screwdriver generator
+Articraft
+SimScale AssetEngine
+(Ours)
+(b) Qualitative comparison of different asset
+generation methods
+Fig. 39.
+Screwdriver. (a) The AssetEngine generator varies the size, handle section, and proportions of the screwdriver. (b) Articraft produces a boxy
+machine (first), a wide cylinder with a knob on top (third), and a shaft through a large disk (last), none of which resembles a typical screwdriver.
+ Body 
+Body Shape
+Round
+Rect.
+Half
+Round
+Rect.
+Half
+Round
+Rect.
+Half
+Wall Profile
+Vertical
+Flared
+Vertical
+Flared
+Width
+Height
+ Lid 
+Lid Type
+No Lid
+Step Lid
+No Lid
+Step Lid
+ Pedal 
+Pedal Width
+Revolute Joint
+Revolute Joint
+(a) Major parameters of the AssetEngine trash can generator
+Articraft
+SimScale AssetEngine
+(Ours)
+(b) Qualitative comparison of different asset
+generation methods
+Fig. 40.
+Trash can. (a) The AssetEngine generator varies the body shape, wall profile, size, lid, and pedal of the trash can. (b) The lids of the first, third,
+and fourth Articraft cans are detached, and the lid of the fourth is also oversized. The third has an unrealistic triangular body, and the second has a slatted
+panel stuck to its side.
+
+
+ Console Body 
+Frame Type
+Open Frame
+Cabinet
+Open Frame
+Cabinet
+Compartments
+2
+3
+4
+2
+3
+4
+2
+3
+4
+Body Height
+ Fronts 
+Front Type
+Shelves
+Doors
+Drawers
+Shelves
+Doors
+Drawers
+Shelves
+Doors
+Drawers
+ Leg (×4) 
+Base Type
+Legs
+Plinth
+Legs
+Plinth
+Leg Height
+Revolute or
+Prismatic Joint
+Fixed Joint
+(a) Major parameters of the AssetEngine TV stand generator
+Articraft
+SimScale AssetEngine
+(Ours)
+(b) Qualitative comparison of different asset
+generation methods
+Fig. 41.
+TV stand. (a) The AssetEngine generator varies the frame, fronts, base, compartments, body height, and leg height of the TV stand. (b) The
+first Articraft sample does not look like a TV stand, and the last is a box with flaps opening on every side.
+ Wardrobe Body 
+Interior Layout
+Hanging
+Top Shelf
+Split
+Hanging
+Top Shelf
+Split
+Hanging
+Top Shelf
+Split
+Base Type
+Plinth
+Legs
+Plinth
+Legs
+Width
+ Door (×2) 
+Door Type
+Hinged
+Sliding
+Hinged
+Sliding
+Door Panel
+Slab
+Framed
+Slab
+Framed
+Handle
+Bar
+Knob
+Bar
+Knob
+Revolute or
+Prismatic Joint
+(a) Major parameters of the AssetEngine two-door wardrobe generator
+Articraft
+SimScale
+AssetEngine
+(Ours)
+(b) Qualitative comparison of different asset
+generation methods
+Fig. 42.
+Wardrobe. (a) The AssetEngine generator varies the doors, interior layout, door panels, handles, base, and width of the wardrobe. (b) Articraft
+lacks diversity, with wardrobes that share roughly the same overall shape and interior layout and vary only slightly in size.
+
+
+0
+1
+0
+1
+39 outside
+0
+1
+22 outside
+0
+1
+21 outside
+0
+1
+0
+1
+0
+1
+5 outside
+0
+1
+1 outside
+0
+1
+9 outside
+0
+1
+0
+1
+0
+1
+2 outside
+0
+1
+39 outside
+0
+1
+22 outside
+0
+1
+0
+1
+0
+1
+6 outside
+0
+1
+33 outside
+0
+1
+7 outside
+0
+1
+0
+1
+0
+1
+7 outside
+0
+1
+10 outside
+0
+1
+0
+1
+Pot
+Body Diameter
+Body Height
+Mug
+Rim Diameter
+Body Height
+Cooktop
+Overall Width
+Overall Depth
+Mug Tree
+Layer Spacing
+Branch Length
+Phone Charger
+Body Width
+Body Height
+SimFoundry Cousins
+Articraft
+GPT-6-Astra
+SimScale AssetEngine (Ours)
+Parameter Range of the AssetEngine Generator
+Real-World Digital Twin
+Fig. 43: AssetEngine assets evenly cover the generator’s parameter ranges, while assets from other methods cluster in smaller regions or extend
+beyond these ranges. Each row shows 40 assets per method on two major parameters, normalized so that the shaded square is the parameter range of the
+generator. Assets from other methods and real-world digital twins are projected into this parameter space. Dark-orange numbers count the assets outside
+it, and magenta diamonds mark real-world digital twins.
+
+
+0.0
+0.5
+−0.50
+−0.25
+0.00
+0.25
+0.0
+0.5
+0.0
+0.5
+0.0
+0.5
+−0.25
+0.00
+0.25
+0.50
+−0.25
+0.00
+0.25
+−0.25
+0.00
+0.25
+0.50
+−0.25
+0.00
+0.25
+0.50
+−0.25
+0.00
+0.25
+0.50
+−0.5
+0.0
+0.5
+−0.5
+0.0
+−0.5
+0.0
+0.5
+−0.5
+0.0
+0.5
+−0.5
+0.0
+0.5
+−0.2
+0.0
+0.2
+−0.2
+0.0
+0.2
+−0.2
+0.0
+0.2
+−0.2
+0.0
+0.2
+−0.2
+0.0
+0.2
+−0.5
+0.0
+−0.2
+0.0
+0.2
+−0.5
+0.0
+−0.5
+0.0
+−0.5
+0.0
+−0.25
+0.00
+0.25
+−0.25
+0.00
+0.25
+0.50
+−0.25
+0.00
+0.25
+−0.25
+0.00
+0.25
+−0.25
+0.00
+0.25
+Pot
+1st Principal Component (23%)
+2nd PC (18%)
+Mug
+1st Principal Component (23%)
+2nd PC (17%)
+Cooktop
+1st Principal Component (23%)
+2nd PC (16%)
+Mug Tree
+1st Principal Component (41%)
+2nd PC (12%)
+Two-Drawer Cabinet
+1st Principal Component (55%)
+2nd PC (10%)
+Phone Charger
+1st Principal Component (29%)
+2nd PC (14%)
+SimFoundry Cousins
+Articraft
+GPT-6-Astra
+SimScale AssetEngine (Ours)
+Real-World Digital Twin
+Fig. 44: Asset distributions in DINOv3 feature space. Each row shows 40 assets per method on the first two principal components of DINOv3 embedding
+space. Magenta diamonds mark all 27 real-world twins: five per category except two cooktops.
+
+
+Pot
+Mug
+Cooktop
+Mug Tree
+Charger
+Average
+0
+1
+2
+3
+4
+5
+Spacing Regularity
+1.0
+1.0
+0.7
+0.6
+0.8
+0.8
+3.2
+2.0
+1.7
+3.3
+1.9
+2.4
+3.2
+1.6
+0.9
+3.5
+1.6
+2.2
+4.2
+4.6
+2.8
+4.4
+2.9
+3.8
+Spacing Regularity in Generator Parameter Space (Higher Is More Evenly Distributed)
+SimFoundry Cousins
+Articraft
+GPT-6-Astra
+SimScale AssetEngine (Ours)
+(a) Spacing regularity of assets in the parameter space of the AssetEngine generators
+Pot
+Mug
+Cooktop
+Mug Tree
+Cabinet
+Charger
+Average
+0
+2
+4
+6
+Spacing Regularity
+1.3
+1.2
+2.4
+1.7
+2.2
+1.5
+1.7
+2.9
+2.3
+2.9
+5.1
+4.0
+2.8
+3.3
+5.0
+5.1
+3.2
+5.4
+3.6
+1.8
+4.0
+5.6
+5.3
+3.8
+5.5
+6.2
+2.9
+4.9
+Spacing Regularity in DINOv3 Feature Space (Higher Is More Evenly Distributed)
+SimFoundry Cousins
+Articraft
+GPT-6-Astra
+SimScale AssetEngine (Ours)
+(b) Spacing regularity of assets in DINOv3 feature space
+Fig. 45: AssetEngine assets are the most evenly distributed in both the generator parameter space and DINOv3 feature space. Spacing regularity
+is the ratio of the mean to the standard deviation of the nearest-neighbor distances among the 40 assets of each method, using Euclidean distance between
+normalized parameters and between unit-normalized DINOv3 features.
+Pot
+Mug
+Cooktop
+Mug Tree
+Cabinet
+Charger
+Average
+0
+2
+4
+6
+Vendi Score
+2.2
+3.0
+2.0
+4.3
+2.1
+3.0
+2.8
+3.7
+2.4
+3.7
+3.5
+3.8
+5.9
+3.9
+6.0
+5.0
+4.3
+3.3
+3.0
+2.3
+4.0
+2.8
+2.3
+2.2
+3.1
+3.4
+3.0
+2.8
+Vendi Score in DINOv3 Feature Space (Higher Indicates More Variation)
+SimFoundry Cousins
+Articraft
+GPT-6-Astra
+SimScale AssetEngine (Ours)
+Fig. 46: GPT-6-Astra and Articraft assets show greater DINOv3 feature variation on average, yet policies trained on them perform worse in the
+real world (Fig. 9). The Vendi score is higher when assets differ more from one another in DINOv3 feature space.

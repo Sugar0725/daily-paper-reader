@@ -1,0 +1,2606 @@
+PySWBench: A Native CAD Generation Benchmark with Agentic Evaluation
+Hui Deng1*, Sicheng He1*, Jintao Li1, Chen Zhang1,
+Peiji Li1, Shui Yu1†, Yun Li1,2†
+1University of Electronic Science and Technology of China
+2i4AI Ltd and i4AI Centre
+Abstract
+Large language models (LLMs) and agents can now gen-
+erate CAD models from text descriptions and engineering
+drawings, making the assessment of their modeling capabili-
+ties increasingly important. Geometric similarity captures
+overall shape differences but reveals little about whether
+specific design requirements are met or where modeling
+errors arise. We introduce PySWBench, a native CAD bench-
+mark for common mechanical parts, covering text-to-CAD,
+drawing-to-CAD, and within-family modification. Our data
+pipeline recovers modeling programs from SolidWorks parts
+and verifies the rebuilt models, while PySW provides tools
+for modeling and inspection. An evaluation agent combines
+programs, execution logs, and native models to check design
+requirements, assess six process dimensions, and trace error
+sources and their downstream effects. We evaluate seven
+LLMs on 150 parts and 40 modification tasks, alongside
+two models paired with two agent harnesses. All models
+achieve lower requirement satisfaction on drawings than on
+text, with requirement interpretation and dimension setting
+as shared weaknesses. Process analysis links some dimen-
+sional and contour errors to misunderstood requirements
+and shows how planning errors affect subsequent feature
+construction. Feedback-based revisions improve satisfac-
+tion, but gains depend on the model–harness pairing and
+can come with new errors. Against human annotations, our
+evaluator achieves accuracies of 99.35% and 93.67% on two
+test sets, with the lowest miss and false-alarm rates among
+the evaluated methods.
+1. Introduction
+Computer-aided design (CAD) is essential to product de-
+sign and manufacturing. Engineers spend considerable time
+creating and revising CAD models [25]. Large language
+models (LLMs) and agents can now generate these models
+from text descriptions and engineering drawings [16, 24, 27].
+Their outputs are often evaluated by geometric similarity to
+a reference model [5, 26]. However, a close overall match
+*Equal contribution.
+†Co-corresponding authors.
+E-mail addresses: Shui.Yu@i4ai.org, Yun.Li@ieee.org.
+can still hide missing features or dimensional errors that
+violate design requirements. Evaluation must therefore as-
+sess how well generated CAD models meet the stated design
+requirements.
+Existing CAD benchmarks assess design requirements,
+modeling operations, and editing results through code anal-
+ysis, rendered views, and executable geometric tests [2, 7,
+17, 32]. These checks, however, do not provide equivalent
+evidence. Parameters and operations in code may fail to
+produce the intended geometry, rendered views cannot re-
+place precise measurements, and final geometry alone cannot
+reveal how a solid was built [4, 17, 22]. The underlying limi-
+tation is that native sketches, driving dimensions, and feature
+relationships are often not preserved or examined, leaving
+construction to be inferred from code or shape. Recent work
+also uses predefined rules to inspect native documents [4].
+However, the same requirement may be met through dif-
+ferent constructions, which may call for different objects
+and measurements to verify it [11, 17]. Evaluation should
+therefore combine native construction records with actual
+geometry, keeping acceptance criteria consistent while adapt-
+ing verification to each candidate’s implementation.
+Evaluation should also identify weaknesses in the model-
+ing process. Existing benchmarks analyze operation use, pa-
+rameter response, preservation, and failure types [4, 22, 32].
+Operation recall and individual failure labels, however, do
+not fully capture concurrent errors across modeling stages or
+their relationships. Final geometric deviations may originate
+in earlier requirement interpretation, planning, or sketch con-
+struction. Combining code, execution records, and native
+CAD models to assess these stages and trace error propaga-
+tion helps locate error sources and steps requiring correction.
+To this end, we introduce PySWBench, a native CAD
+benchmark for generating common mechanical parts from
+text descriptions (Text2CAD) and engineering drawings
+(Drawing2CAD) and modifying parts within design fam-
+ilies. PySW wraps the SolidWorks application programming
+interface (API) to expose construction records and precise
+measurements. An evaluation agent combines construction
+records and actual geometry to verify requirements and as-
+1
+arXiv:2611.40526v1  [cs.AI]  30 Nov 2026
+
+
+sess six modeling process dimensions. It traces error sources
+and downstream effects using evidence.
+We evaluate seven LLMs on text and drawing inputs for
+150 common mechanical parts and on 40 modification tasks.
+All seven achieve lower requirement satisfaction on draw-
+ings, where their two weakest areas are capturing all design
+requirements and assigning the correct dimensions to the
+relevant sketch entities. Process analysis further links some
+dimensional and contour errors to misinterpreted require-
+ments, while planning errors can affect subsequent feature
+construction: in both generation settings, over half of the
+outputs with planning failures record propagation to feature
+construction. Feedback-based revisions improve satisfaction,
+but gains depend on the model–harness pairing and can come
+with new errors. Against human annotations, our evaluator
+achieves 99.35% and 93.67% accuracy on the two test sets,
+with the lowest miss and false-alarm rates among the evalu-
+ated methods. This work makes three main contributions:
+• A native CAD benchmark and data pipeline. We
+introduce PySWBench for text-to-CAD, drawing-to-
+CAD, and within-family modification of common me-
+chanical parts. A conversion pipeline recovers and
+verifies modeling programs from native SolidWorks
+parts, providing paired programs, models, and views,
+alongside PySW tools for modeling and inspection.
+• Process metrics and error propagation. We as-
+sess six process dimensions across modeling strategy,
+2D geometry, and 3D construction to identify model-
+ing weaknesses and quantify evidence-supported error
+propagation across stages.
+• Agentic evaluation with native evidence. Our evalu-
+ation agent combines programs, execution logs, and
+native CAD models to verify requirements against a
+shared task checklist and trace error sources. Compar-
+isons with human annotations validate its reliability.
+2. Related Work
+CAD representations.
+The CAD representation deter-
+mines what an evaluator can inspect. Point-cloud and mesh
+generators produce geometry without explicit modeling
+histories [15, 18, 21, 31]. Sequence-based methods retain
+sketch-and-extrude operations but typically use a limited
+operation vocabulary [1, 12, 13, 25, 26, 28, 29]. CadQuery-
+based methods represent CAD models as executable param-
+eterized programs [8, 20, 27]. Other methods directly gener-
+ate B-rep geometry and topology [10, 30]. STEP preserves
+geometry but generally drops sketch constraints, driving
+dimensions, and feature dependencies [4, 19]. Boundary
+geometry alone cannot uniquely recover these records.
+HistCAD explicitly preserves constraint-aware parametric
+construction histories [2].
+Table 1. Comparison of CAD evaluation protocols.
+Method
+Requirements
+Native
+Process
+Propagation
+CADBench [6]
+–
+–
+–
+–
+Text2CAD-Bench [23]
+✓
+–
+–
+–
+IterCAD-Bench [9]
+–
+–
+–
+–
+BenchCAD [32]
+✓
+–
+✓
+–
+BlenderLLM [7]
+✓
+–
+–
+–
+CADTests [17]
+✓
+–
+–
+–
+HistCAD [2]
+✓
+✓
+✓
+–
+CADEngBench [22]
+✓
+✓
+✓
+–
+MUSE [3]
+✓
+–
+✓
+–
+RealCADBench [14]
+✓
+–
+–
+–
+CADWorld [4]
+✓
+✓
+✓
+–
+PySWBench (ours)
+✓
+✓
+✓
+✓
+Requirements: checks whether design requirements are met; Native:
+inspects construction records in native CAD documents; Process: diagnoses
+modeling operations, stages, or structured failure types; Propagation:
+explicitly records evidence-supported error links across modeling stages.
+CAD evaluation.
+CADBench and IterCAD-Bench primar-
+ily evaluate shape validity and geometric similarity [6, 9].
+Text2CAD-Bench also uses visual scoring to check design re-
+quirements [23]. BlenderLLM checks attributes and spatial
+relations from scripts and views [7]; script parameters still
+require verification against executed geometry, and views
+cannot replace precise measurements. CADTests refines ex-
+ecutable B-rep tests through mutation analysis [17]. MUSE
+uses component matching and interface measurements to
+check connectivity, interface types, and clearances, and a
+visual judge to assess functional consistency [3]. RealCAD-
+Bench evaluates exported models through execution checks,
+geometric similarity, and visual-semantic judgments [14].
+CADWorld inspects native properties, constraints, and con-
+struction structure using task-specific programs that prede-
+fine object selection and property checks [4].
+Process analysis further localizes modeling errors. Bench-
+CAD analyzes capability weaknesses through operation re-
+call, edit-failure categories, and paired question answer-
+ing [32]. HistCAD studies editability through constraint
+restoration experiments and failure-stage analysis [2]. CA-
+DEngBench tests parameter response, functional edits, and
+preservation [22]. CADWorld assigns each failed episode its
+first applicable failure category [4]. These analyses identify
+weaknesses or error sources, but their evaluation protocols
+do not explicitly record error propagation across modeling
+stages. PySWBench combines evidence from programs, exe-
+cution logs, and native models to connect requirement verifi-
+cation with error propagation analysis. Table 1 summarizes
+the differences between these evaluation protocols.
+2
+
+
+.SLDPRT
+PySW
+WinsCOM
+1) Feature tree
+Sketch1 (XY)
+10 entities / 21 relations
+5 dimensions
+Revolve 360°
+Profile: Sketch1
+Geometry
+Volume / area
+Bounds / bodies
+2) Edit views
+3) Drawing
+4) PySW_API.md
+Code agent
+reference.py
+feat = part.Features
+...
+feat.RevolveBoss(
+profile, 360,
+axis=axis)
+Run
+Source checks
+Rebuild
+Geometry & topology
+Sketches & features
+Human review
+Repair 
+1-4)
+Dataset construction
+Tasks and evaluation
+a
+b
+1) Generation 
+2) Modification 
+Text2CAD
+Drawing2CAD
+Generated part
+Initial code
+Edit instruction
+Updated part
+requirement.txt
+One solid body.
+D profile.
+Coaxial bosses.
+Through-hole.
+or
++
+Edit
+Features · ExtrudeBoss
+base = part.Features.ExtrudeBoss(
+profile, thickness,
+end_condition="midplane")
+3) Acceptance Checklist
+4) Agent Evaluation
+c067 · Geometric requirements
+A
+B
+C
+D
+D-section
+Offset 2.381 mm
+A   D-profile body
+B   End bosses
+C   Cross hole
+D   Chamfers
+1 Solid · Ø7.925 × 12.573 mm
+Flat offset 2.381 mm
+Ø3.15 × 3.175 mm
+Coaxial, symmetric pair
+Ø5.556 mm
+Through · centered · ⟂axis
+0.381 mm × 45°
+Body and boss rims
+DeepSeek · Evidence and verdicts
+Process attribution
+1
+Code and execution
+2
+Locate features in SolidWorks
+3
+Read native JSON
+4
+Compare with checklist
+1 solid · No feature errors
+29
+CROSS_HOLE_DIA = 4.599 * mm
+30
+FLAT_OFFSET = 2.381 * mm
+A  Flat
+C  Cross hole
+C · Face 1
+"radius_m": 0.0022994999999999995
+A · Face 12 "origin_m": [0.0, 0.002381, 0.0]
+A  Flat offset
+2.381 = 2.381 mm
+PASS
+C  Hole diameter
+4.599 ≠ 5.556 mm
+FAIL
+Intent ×
+Plan ✓
+Contour ✓
+Param ×
+Placement ✓
+Feature ×
+B · Intent → Param
+Ø3.15 → Ø4.11 / Ø2.381 mm
+D · Intent → Feature
+Chamfer → sharp edge
+Run output
+Error attribution chains
+Boss diameters
+End chamfer
+Modeling
+Strategy
+2D
+Geometry
+3D
+Construction
+Gen.
+Figure 1. PySWBench construction and evaluation.
+3. PySWBench
+3.1. Dataset Construction
+PySW extracts sketch dimensions, feature parameters, and
+dependencies from native SolidWorks part files (.SLDPRT),
+together with engineering drawings and edit-mode views.
+A recovery agent uses these records and PySW API doc-
+umentation to reconstruct each part as a PySW program.
+We execute the programs in SolidWorks and compare the
+rebuilt parts with their sources, checking rebuild status, body
+count, bounding box, volume, surface area, topology, and
+construction records to guide further revision. Figure 1(a)
+summarizes this reconstruction and verification workflow.
+3.2. Task Definition
+Generation.
+We build text and drawing generation tasks
+for the same 150 common mechanical parts, each serving a
+practical engineering function. An agent drafts text specifi-
+cations from feature trees, model views, and sketch views
+in edit mode and adds dimensions to native drawings, after
+which we manually verify the specifications and annotations.
+LLMs receive text or a drawing with PySW API documen-
+tation and generate a complete PySW program. Figure 1(b)
+shows examples of generation and modification. The gen-
+eration tasks above evaluate models’ end-to-end modeling
+ability. For agent generation, we select 40 more challenging
+tasks from the 150 Text2CAD tasks to stress-test agents’
+ability to revise their programs using tool feedback. Each
+task allows at most three build attempts, including failed
+attempts.
+Modification.
+We construct 40 modification tasks by pair-
+ing initial and target parts within the same design families.
+LLMs receive an initial PySW program, part views, edit in-
+structions, and API documentation, and generate a complete
+revised program.
+3.3. Evaluation Framework
+We assess how well CAD models meet design requirements
+and identify weaknesses in the modeling process. An eval-
+uation agent checks each condition in a fixed checklist. It
+uses the native CAD model, code, and execution records to
+locate errors and examine how they are related.
+To assess requirement satisfaction, we define a fixed
+checklist for each task. It breaks down design requirements
+into checks on structure, counts, dimensions, spatial relation-
+ships, and connectivity. For modification tasks, the checklist
+covers both the requested changes and the properties to pre-
+serve. For the same task and input modality, all candidates
+and revisions use the same checklist. Figure 1(b) illustrates
+the evaluation using a D-profile shaft, with the transverse
+hole as an example of an individual requirement check.
+Our evaluation agent, built on DeepSeek-V4.1-Flash, se-
+lects relevant objects and measurements for each candidate.
+3
+
+
+Table 2. Definitions of outcome, process, and revision metrics. Token counts are in K (1,000 tokens).
+Level
+Metric
+Definition
+Description
+Outcome
+Execution success rate (Exec)
+1
+N
+P
+i 1[execi ∧rebuildi]
+N assigned tasks.
+Intersection over union (IoU)
+1
+N
+P
+i
+( |Vi∩V ∗
+i |
+|Vi∪V ∗
+i |,
+Vi̸ = ∅,
+0,
+Vi = ∅.
+Vi/V ∗
+i candidate/reference solids.
+Normalized Chamfer distance (CD)
+1
+N
+P
+i
+(
+min(1, di/bi),
+Vi̸ = ∅,
+1,
+Vi = ∅.
+di mean bidirectional surface distance.
+bi reference box diagonal.
+Requirement satisfaction (ReqSat)
+1
+N
+P
+i
+(
+1
+Ki
+P
+j cij,
+CADi,
+0,
+¬CADi.
+Ki checklist size. cij ∈{0, 1} verdicts.
+Output tokens (OutTok)
+1
+1000R
+P
+r(treason
+r
+, tanswer
+r
+)
+R requests; tr raw token counts.
+Reasoning/answer means in K.
+Process
+Intent coverage (Intent)
+Modeling plan (Plan)
+Sketch contour (Contour)
+Sketch parameters (Param)
+Spatial placement (Placement)
+Feature construction (Feature)
+Mk =
+1
+|G|
+P
+g∈G pgk
+pgk = Q
+j∈Cgk cgj
+cgj ∈{0, 1}
+k ∈{1, . . . , 6}
+Shared scoring across six dimensions in
+the listed order.
+Cgk applicable checks; cgj verdicts.
+G full/partial CAD outputs, one entry
+per actual build.
+Conditional propagation rate (Pk→l)
+Pk→l = |Glink
+k→l|/|Gfail
+k |
+Gfail
+k : outputs failing k.
+Glink
+k→l: outputs with a direct k →l link.
+Revision
+Requirement satisfaction gain
+(ReqSatGain)
+∆a→b =
+1
+N
+P
+i(sib −sia)
+sit satisfaction at build t. Carry last
+score, no build 0.
+Error correction rate (Corr)
+(nU→S)/(nU→S + nU→U)
+S/U met/unmet conditions. nx→y
+adjacent-build transitions.
+New error rate (NewErr)
+(nS→U)/(nS→U + nS→S)
+Mixed revision rate (MixedRev)
+|Bfix ∩Bnew|/|B|
+B adjacent-build pairs; Bfix/Bnew pairs
+fixing/breaking any condition.
+Requirement checks draw on native construction records,
+geometric measurements from SolidWorks part (.SLDPRT)
+files, and model views. For process assessment, the agent
+combines code, execution logs, and actual geometry to as-
+sess the six process dimensions defined in Sec. 3.4. It uses
+this evidence to trace how errors affect subsequent modeling
+steps and groups issues that share a common cause and can
+be resolved by the same correction. Judgment records in-
+clude the checked objects, reasons, and supporting evidence.
+A scoring script verifies their completeness and consistency
+before computing scores. In the illustrated example, the
+agent checks the hole diameter in the PySW program and
+reads the radius from native cylindrical faces. The hole mea-
+sures 4.599 mm, below the required 5.556 mm, while the
+external flat meets the 2.381 mm offset requirement.
+3.4. Evaluation Metrics
+We assess modeling outcomes, processes, and revisions us-
+ing the metrics defined in Table 2.
+Outcome.
+We report execution success rate (Exec), in-
+tersection over union (IoU), normalized Chamfer distance
+(CD), and requirement satisfaction (ReqSat). ReqSat mea-
+sures how well checklist conditions are met, including re-
+quested changes and properties to preserve in modification
+tasks. Tasks without CAD output are penalized in these
+scores according to Table 2. To measure generation cost, we
+also report output tokens (OutTok), averaging reasoning and
+answer tokens separately over recorded requests.
+Process.
+We assess six dimensions across modeling strat-
+egy, 2D geometry, and 3D construction, distinguishing re-
+quirement coverage, plan feasibility, and implementation.
+At the modeling strategy stage, intent coverage (Intent)
+checks whether the model’s reasoning and actions cover the
+modeling requirements, while modeling plan (Plan) checks
+whether its proposed construction approach can achieve the
+target. Neither assesses implementation precision. At the 2D
+stage, sketch contour (Contour) checks whether the sketch
+geometry can produce the target shape under the chosen
+operations and placement; equivalent profiles are accepted.
+Sketch parameters (Param) checks whether sketch dimen-
+sions and units meet the requirements, geometric constraints
+are appropriate, and both dimensions and constraints apply
+to the correct geometric elements. At the 3D stage, spatial
+placement (Placement) checks whether reference planes or
+axes, positions, orientations, and sides are correct. Feature
+construction (Feature) checks whether 3D operation types,
+4
+
+
+Table 3. Single-response generation and modification performance. Token counts are in K (1,000 tokens).
+Outcome
+Process
+Input
+Model
+Exec↑
+IoU↑
+CD↓
+ReqSat↑
+OutTok↓
+Intent↑
+Plan↑
+Contour↑
+Param↑
+Placement↑
+Feature↑
+Generation
+Text
+DeepSeek-V4.1-Flash
+72.67
+56.81
+0.2788
+71.15
+38.67/1.98
+88.07
+97.25
+85.32
+82.57
+95.41
+77.98
+Gemini 3.8 Flash
+76.00
+62.35
+0.2442
+75.13
+38.31/1.87
+85.96
+95.61
+91.23
+88.60
+93.86
+78.95
+GLM-5.3-Flash
+63.33
+50.33
+0.3707
+62.09
+31.36/1.71
+92.63
+94.74
+92.63
+85.26
+92.63
+88.42
+GPT-5.6-Sol
+66.00
+54.20
+0.3435
+64.98
+5.90/1.60
+96.97
+98.99
+94.95
+90.91
+94.95
+91.92
+Claude Opus 5
+86.67
+68.04
+0.1392
+85.87
+17.63/3.15
+91.54
+99.23
+88.46
+90.00
+95.38
+84.62
+Qwen3.8-Max
+70.00
+54.61
+0.3055
+68.39
+44.49/1.81
+92.38
+97.14
+88.57
+85.71
+92.38
+82.86
+Kimi K3
+63.33
+48.50
+0.3714
+61.30
+13.01/1.63
+89.47
+92.63
+84.21
+80.00
+91.58
+84.21
+Drawing
+DeepSeek-V4.1-Flash
+77.33
+32.07
+0.2506
+33.75
+50.37/1.25
+8.62
+31.03
+18.97
+5.17
+50.86
+23.28
+Gemini 3.8 Flash
+64.67
+45.69
+0.3602
+49.22
+48.97/1.84
+34.02
+63.92
+44.33
+24.74
+76.29
+44.33
+GLM-5.3-Flash
+60.67
+32.63
+0.4219
+39.85
+56.68/1.47
+16.48
+49.45
+25.27
+16.48
+61.54
+34.07
+GPT-5.6-Sol
+71.33
+49.73
+0.2936
+56.47
+7.76/1.38
+36.45
+58.88
+41.12
+27.10
+77.57
+45.79
+Claude Opus 5
+85.33
+57.87
+0.1554
+62.22
+28.62/2.68
+21.88
+49.22
+39.84
+20.31
+76.56
+39.84
+Qwen3.8-Max
+63.33
+40.00
+0.3980
+46.05
+12.57/1.26
+26.32
+57.89
+40.00
+28.42
+77.89
+43.16
+Kimi K3
+62.67
+34.60
+0.3900
+38.95
+27.24/1.36
+14.89
+44.68
+25.53
+17.02
+60.64
+35.11
+Modification
+Code +
+DeepSeek-V4.1-Flash
+65.00
+60.29
+0.3520
+61.35
+40.53/2.74
+96.15
+100.00
+88.46
+96.15
+96.15
+84.62
+views +
+Gemini 3.8 Flash
+82.50
+78.24
+0.1767
+79.45
+36.88/2.87
+96.97
+100.00
+100.00
+90.91
+96.97
+90.91
+edit text
+GLM-5.3-Flash
+67.50
+65.31
+0.3254
+64.17
+45.92/2.23
+100.00
+100.00
+92.59
+81.48
+96.30
+92.59
+GPT-5.6-Sol
+72.50
+66.15
+0.2772
+65.20
+6.94/2.53
+96.55
+100.00
+86.21
+89.66
+89.66
+89.66
+Claude Opus 5
+92.50
+87.83
+0.0769
+88.34
+24.01/4.37
+91.89
+97.30
+89.19
+91.89
+94.59
+89.19
+Qwen3.8-Max
+57.50
+53.40
+0.4267
+55.19
+19.62/2.77
+95.65
+100.00
+95.65
+86.96
+91.30
+91.30
+Kimi K3
+77.50
+74.98
+0.2254
+74.06
+22.28/2.60
+100.00
+100.00
+87.10
+96.77
+93.55
+93.55
+Rates and IoU are percentages; CD is normalized. Outcomes cover all tasks; process metrics cover CAD outputs. OutTok reports reasoning/answer tokens per
+request.
+parameters, and end conditions are appropriate, whether op-
+erations act on the correct objects, and whether solids are
+combined as required.
+Each dimension is judged on its own evidence and passes
+only if all applicable checks pass. Pass rates cover actual
+builds with CAD geometry, including partial builds. In Fig-
+ure 1(b), comparing the drawing with the program reveals
+misread dimensions and an omitted chamfer requirement,
+tracing the root cause to Intent. These misinterpretations
+lead to Param errors and missing Feature, indicating diffi-
+culty reading dimensions and local details in the engineering
+drawing.
+To quantify error propagation, we report the conditional
+propagation rate Pk→l (Table 2): among outputs failing
+dimension k, the percentage with a recorded direct error-
+propagation link from k to l. Each output counts at most
+once per direct link.
+Revision.
+We track ReqSat over a budget of three builds.
+Requirement satisfaction gain (ReqSatGain) is the mean
+change from the first to the final build or between successive
+steps. When a run ends early, we carry its last score forward.
+Runs with no builds score zero.
+Across consecutive actual builds, the error correction
+rate (Corr) is the fraction of unmet conditions that become
+satisfied. The new error rate (NewErr) is the fraction of
+satisfied conditions that become unmet. The mixed revision
+rate (MixedRev) is the share of build pairs with at least one
+correction and one new error.
+We apply the same transition rates to the pass or fail ver-
+dict for each process dimension k. The denominator for
+Corrk comprises pairs where k failed in the earlier build,
+and that for NewErrk comprises pairs where k passed. Both
+builds in a pair must produce CAD outputs and have pro-
+cess verdicts. A build without CAD output interrupts the
+sequence used for pairing.
+4. Experiments
+We evaluate CAD modeling across outcomes, processes, and
+revisions. Beyond geometric accuracy and requirement satis-
+faction, we use process metrics and error attribution records
+to analyze common modeling errors and their sources across
+models and tasks. We then examine whether agent revisions
+correct these errors or introduce new ones. Finally, we assess
+the reliability of the evaluation agent.
+4.1. Experimental Setup
+We evaluate seven LLMs: DeepSeek-V4.1-Flash, Gemini
+3.8 Flash, GLM-5.3-Flash, GPT-5.6-Sol, Claude Opus 5,
+Qwen3.8-Max, and Kimi K3. Each receives the PySW API
+5
+
+
+Table 4. Conditional error propagation in end-to-end generation (%).
+PContour→Feature
+PPlan→Feature
+PIntent→Contour
+PParam→Feature
+PIntent→Param
+Model
+Text
+Drawing
+Text
+Drawing
+Text
+Drawing
+Text
+Drawing
+Text
+Drawing
+DeepSeek-V4.1-Flash
+12.5
+51.1
+100.0
+57.5
+38.5
+26.4
+5.3
+27.3
+23.1
+18.9
+Gemini 3.8 Flash
+40.0
+37.0
+80.0
+57.1
+6.2
+21.9
+0.0
+23.3
+6.2
+21.9
+GLM-5.3-Flash
+0.0
+35.3
+60.0
+43.5
+42.9
+27.6
+14.3
+21.1
+0.0
+22.4
+GPT-5.6-Sol
+40.0
+38.1
+100.0
+43.2
+33.3
+22.1
+0.0
+24.4
+33.3
+16.2
+Claude Opus 5
+20.0
+40.3
+100.0
+53.8
+36.4
+23.0
+0.0
+15.7
+0.0
+27.0
+Qwen3.8-Max
+16.7
+33.3
+66.7
+52.5
+37.5
+27.1
+0.0
+22.1
+12.5
+21.4
+Kimi K3
+6.7
+40.0
+71.4
+48.1
+50.0
+35.0
+21.1
+24.4
+30.0
+21.2
+Overall
+17.5
+40.2
+76.0
+51.4
+32.4
+26.2
+6.9
+22.6
+13.2
+21.5
+Rates are conditioned on failure in the source dimension; each output counts once per direct link.
+Modeling Strategy
+2D Geometry
+3D Construction
+Intent
+Plan
+Contour
+Param
+Feature
+Placement
+10.0%
+71.4%
+50.0%
+30.0%
+14.3%
+21.1%
+Kimi K3 / Text2CAD
+Modeling Strategy
+2D Geometry
+3D Construction
+Intent
+Plan
+Contour
+Param
+Feature
+Placement
+16.2%
+48.1%
+35.0%
+21.2%
+38.5%
+40.0%
+24.4%
+20.5%
+Kimi K3 / Drawing2CAD
+(b) Circular socket from one revolve
+Modeling Strategy
+2D Geometry
+3D Construction
+Plan
+×
+Contour
+×
+Feature
+×
+Generated
+Reference
+Inner wall
+Axis
+Built · circular
+Target · hexagonal
+≠
+Build OK
+360°
+• Base-Revolve
+• Cut-Extrude1
+“That’s the whole part in
+ONE RevolveBoss.”
+(a) Direct error propagation
+Sets profile
+sweep
+Hex profile missing
+Figure 2. Error propagation in Kimi K3. (a) Direct links on Text2CAD and Drawing2CAD with conditional rates of at least 10%. (b)
+Evidence supporting a Plan→Contour→Feature chain: a single-revolve plan produces a circular rather than hexagonal socket. The drawing,
+model reasoning and code, native sketch, and solid geometry support the attribution.
+documentation and returns a complete program in one re-
+sponse. Generation uses text and engineering drawings of
+the same 150 common mechanical parts; modification uses
+40 tasks on existing parts. Programs execute in SolidWorks.
+Agent generation pairs DeepSeek-V4.1-Flash and GPT-
+5.6-Sol with DeepSeek Harness (v0.1.6-alpha.1) and Codex
+CLI (v0.154.0). All four configurations use the same 40
+Text2CAD tasks, documentation, and PySW inspection tools.
+Each run permits at most three builds, including failed at-
+tempts. Agents revise their own generated outputs; modifi-
+cation tasks instead require editing a supplied part according
+to a user instruction.
+4.2. Main Results
+Table 3 shows that Claude Opus 5 achieves the highest ex-
+ecution success, geometric accuracy, and requirement sat-
+isfaction across text generation, drawing generation, and
+modification. All models achieve lower requirement satisfac-
+tion on drawings than on text, highlighting the challenge of
+recovering design requirements from engineering drawings.
+Successful execution can also leave requirements unmet. For
+example, DeepSeek-V4.1-Flash achieves 77.33% execution
+success but only 33.75% requirement satisfaction on Draw-
+ing2CAD.
+Process metrics reveal task-specific weaknesses. Intent
+6
+
+
+Table 5. Agent outcomes and process changes on Text2CAD tasks. Token counts are in K (1,000 tokens).
+(a) Outcomes and revision behavior
+Final build and task usage
+Revision metrics
+Model
+Harness
+Exec↑
+IoU↑
+CD↓
+ReqSat↑
+Tok↓
+ReqSat1 ↑
+ReqSatGain↑
+Corr↑
+NewErr↓
+MixedRev
+DeepSeek-V4.1-Flash
+DeepSeek Harness
+80.00
+60.37
+.0371
+78.48
+1178.5
+31.49
+46.99
+60.18
+3.94
+8.9
+Codex CLI
+75.00
+59.22
+.0156
+73.34
+2074
+35.83
+37.51
+56.60
+6.28
+14.8
+GPT-5.6-Sol
+DeepSeek Harness
+62.50
+59.64
+.0146
+55.25
+255
+22.01
+33.24
+35.68
+11.69
+12.5
+Codex CLI
+85.00
+62.69
+.0122
+79.60
+663
+37.52
+42.08
+45.87
+3.98
+27.8
+(b) Process changes: Corrk ↑/ NewErrk ↓(%)
+Model
+Harness
+Intent
+Plan
+Contour
+Param
+Placement
+Feature
+DeepSeek-V4.1-Flash
+DeepSeek Harness
+65.0 / 11.1
+75.0 / 0.0
+61.9 / 11.4
+50.0 / 19.4
+73.1 / 30.0
+35.1 / 36.8
+Codex CLI
+53.8 / 8.3
+71.4 / 7.4
+63.6 / 7.7
+40.0 / 19.5
+60.0 / 8.3
+30.2 / 44.4
+GPT-5.6-Sol
+DeepSeek Harness
+25.0 / 35.3
+31.0 / 12.5
+29.0 / 31.8
+17.9 / 28.0
+20.5 / 66.7
+10.6 / 83.3
+Codex CLI
+50.0 / 23.3
+69.2 / 9.8
+45.5 / 18.8
+41.4 / 24.0
+30.8 / 20.0
+22.7 / 40.0
+(a) Rates and IoU are percentages; ReqSatGain is in percentage points. ReqSat1 denotes first-build satisfaction; Corr/NewErr are condition-level rates.
+Tok counts input and output tokens per task, including cached input. All outcome metrics cover 40 tasks. (b) Cells report dimension-level failure-to-pass /
+pass-to-failure rates for consecutive builds with CAD outputs at both endpoints.
+coverage and sketch parameters are the two lowest-scoring
+dimensions for every model on Drawing2CAD. In modifi-
+cation, models score highly on intent coverage and mod-
+eling plan, possibly benefiting from structural similarities
+within part families that allow existing programs to provide
+reusable modeling paths. However, weaknesses in sketch
+contour, sketch parameters, and feature construction show
+that reusing these paths does not ensure accurate local mod-
+ifications. These patterns guide the following analysis of
+common errors, their sources, and their effects on subsequent
+modeling steps.
+4.3. Modeling Process Analysis
+Section 4.2 shows lower requirement satisfaction on Draw-
+ing2CAD, with intent coverage and sketch parameters as
+particular weaknesses. Table 4 connects these failures: all
+models record Intent→Param and Intent→Contour links on
+Drawing2CAD, indicating that some dimensional and con-
+tour errors stem from misinterpreting design requirements.
+Geometric deviations can therefore originate in requirement
+interpretation.
+Errors also propagate from modeling plans and sketch
+contours to feature construction.
+In the aggregate re-
+sults of Table 4, more than half of the outputs failing
+modeling plan record a Plan→Feature link in both tasks;
+Contour→Feature is also prominent on Drawing2CAD. For
+Kimi, Figure 2(a) shows Intent→Contour, Plan→Contour,
+and Contour→Feature links, identifying both upstream
+sources of contour errors and their downstream effects.
+Analyzing feature-level deviations thus requires examining
+earlier requirement interpretation, planning, and sketch
+construction.
+Figure 2(a) summarizes recurring direct links across out-
+puts, while Figure 2(b) shows how errors develop along a
+chain within one output. Although the drawing requires a
+hexagonal socket, Kimi’s reasoning and code adopt a single
+full revolution to construct the entire part. This plan repre-
+sents the hole through an axial half-profile, whose inner wall
+revolves into a cylindrical surface, producing a circular hole
+instead of a hexagonal socket. The program executes suc-
+cessfully, but the chosen plan cannot represent the required
+non-axisymmetric shape; adjusting the hole radius or depth
+alone cannot resolve the error. This example grounds the
+recorded Plan→Contour→Feature chain in a specific model-
+ing decision, showing how process evaluation identifies both
+the final defect and the earlier step that requires revision.
+4.4. Agent Performance
+The preceding analysis identifies weaknesses in modeling
+and how errors propagate. This section evaluates whether
+different model–harness pairings can use tool feedback to
+improve modeling outcomes while preserving correct results.
+Table 5(a) shows that all four configurations improve
+requirement satisfaction, but the better-performing harness
+depends on the model: DeepSeek-V4.1-Flash performs bet-
+ter with DeepSeek Harness, whereas GPT-5.6-Sol performs
+better with Codex CLI. For GPT-5.6-Sol, Codex CLI out-
+performs DeepSeek Harness in both first-build requirement
+satisfaction and revision gain. For DeepSeek-V4.1-Flash,
+DeepSeek Harness starts slightly lower but achieves a better
+final result through larger revision gains. Model–harness
+compatibility thus affects both initial generation and subse-
+quent improvement using feedback. Table 5(b) locates these
+differences within the modeling process. For GPT-5.6-Sol,
+Codex CLI has higher failure-to-pass rates and lower pass-to-
+failure rates across all six dimensions. For DeepSeek-V4.1-
+Flash, DeepSeek Harness more often improves intent cover-
+age, modeling plans, sketch parameters, spatial placement,
+7
+
+
+Table 6. Evaluator reliability on individual conditions. Entries are means ± sample standard deviations over three trials; all metrics except κ
+are percentages.
+Evaluator
+Cov↑
+κ ↑
+Acc↑
+FNR↓
+FPR↓
+(a) Difficulty-stratified sample: 1,642 conditions, 39 violations
+BlenderLLM
+100.00 ± 0.00
+0.736 ± 0.038
+98.74 ± 0.31
+24.79 ± 5.34
+0.69 ± 0.45
+CADTests
+95.82 ± 3.93
+0.145 ± 0.027
+80.67 ± 1.96
+31.62 ± 18.19
+15.03 ± 4.17
+MUSE
+56.07 ± 0.79
+0.311 ± 0.171
+54.47 ± 0.94
+82.91 ± 10.36
+1.23 ± 0.24
+PySWBench
+100.00 ± 0.00
+0.850 ± 0.032
+99.35 ± 0.14
+20.51 ± 2.56
+0.17 ± 0.10
+(b) High-detection-difficulty stress set: 516 conditions, 94 violations
+BlenderLLM
+99.55 ± 0.49
+0.506 ± 0.133
+86.56 ± 2.64
+49.65 ± 13.13
+5.13 ± 0.76
+CADTests
+88.05 ± 0.78
+0.386 ± 0.124
+66.60 ± 4.96
+36.52 ± 13.72
+23.46 ± 4.04
+MUSE
+48.77 ± 0.30
+0.278 ± 0.016
+39.99 ± 0.49
+85.11 ± 2.81
+3.87 ± 0.60
+PySWBench
+100.00 ± 0.00
+0.762 ± 0.005
+93.67 ± 0.11
+31.21 ± 2.21
+0.79 ± 0.55
+and feature construction, while Codex CLI better preserves
+correct spatial placement. Model–harness compatibility thus
+affects both final performance and the balance between cor-
+rection and preservation.
+Some aspects of modeling are harder to correct than oth-
+ers, and revisions can also break previously correct results.
+In Table 5(b), Feature has the lowest failure-to-pass rate in
+all four configurations, identifying feature construction as a
+shared revision difficulty. Sketch parameters can also regress
+during revision: among consecutive-build pairs where Param
+initially passes, at least 19.4% subsequently fail in every
+configuration. Correct dimensions, constraints, and object
+bindings therefore remain vulnerable to revision. MixedRev
+captures such tradeoffs within a single revision: despite its
+low condition-level new error rate, GPT-5.6-Sol with Codex
+CLI both fixes and introduces errors in 27.8% of revisions
+(Table 5(a)). Strong aggregate gains can thus coexist with
+local regressions. Together, Corr, NewErr, MixedRev, and
+dimension-level transitions reveal how often errors are cor-
+rected, whether corrections coincide with new errors, and
+which aspects of modeling improve or regress.
+4.5. Evaluator Validation
+We compare PySWBench with adapted implementations
+of BlenderLLM [7], CADTests [17], and MUSE [3] on
+the same candidates and acceptance checklists. The eval-
+uation includes 84 candidate parts sampled across diffi-
+culty levels, covering 1,642 conditions, and 23 candidates
+with challenging-to-detect errors, covering 516 conditions.
+Each experiment is repeated three times. Evaluator correct-
+ness, misses, and false alarms are assessed against human-
+annotated gold-standard labels.
+For N conditions, let D be those judged to satisfy or
+violate requirements, C those judged correctly, V the ref-
+erence violations, and F those judged to violate require-
+ments. We define coverage as Cov = |D|/N, accuracy as
+Acc = |C|/N, false negative rate as FNR = |V \ F|/|V |,
+and false positive rate as FPR = |F \ V |/(N −|V |). Cov
+measures how often the evaluator reaches a decision; Acc
+measures how often it is correct. FNR and FPR quantify
+undetected violations and incorrectly rejected satisfied con-
+ditions, respectively. Conditions without a definite judgment
+reduce coverage and accuracy, and count as misses when the
+reference indicates a violation. On D, Cohen’s κ measures
+agreement beyond chance:
+κ = po −pe
+1 −pe
+,
+po = |C|
+|D|,
+pe =
+X
+y∈{0,1}
+ryqy, (1)
+where ry and qy are the reference and predicted proportions
+of label y within D, where 0 denotes satisfaction and 1
+denotes violation.
+PySWBench achieves full decision coverage, the highest
+κ and accuracy, and the lowest miss and false-alarm rates
+on both sets. The stress set highlights these advantages:
+CADTests has a relatively similar miss rate but substantially
+more false alarms, partly because fixed test rules fail to locate
+the intended structures and mistake these mismatches for
+requirement violations. MUSE has a lower false-alarm rate
+than CADTests, but also lower coverage and a higher miss
+rate. PySWBench therefore offers a better balance between
+detecting violations and accepting correct results. However,
+its stress-set miss rate remains 31.21%, leaving room to
+improve the verification of complex conditions.
+5. Conclusion
+PySWBench combines native CAD data, tools, and agentic
+evaluation to verify design requirements and analyze model-
+ing errors. Experiments reveal shared weaknesses in drawing
+interpretation and dimension setting, with upstream errors
+affecting later construction. Feedback-based revisions im-
+prove results but can introduce new errors, highlighting the
+need to correct failures while preserving satisfied require-
+ments. Comparisons with human annotations support the
+evaluator’s reliability. By connecting requirement checks
+with evidence from the modeling process, PySWBench iden-
+tifies both final defects and earlier decisions that require
+8
+
+
+revision, supporting more targeted improvements to CAD
+generation. However, complex violations remain difficult to
+detect, leaving room to improve the evaluator’s verification
+capabilities.
+References
+[1] Cheng Chen, Jiacheng Wei, Tianrun Chen, Chi Zhang, Xi-
+aofeng Yang, Shangzhan Zhang, Bingchen Yang, Chuan-
+Sheng Foo, Guosheng Lin, Qixing Huang, et al.
+Cad-
+crafter: Generating computer-aided design models from un-
+constrained images. In 2025 IEEE/CVF Conference on Com-
+puter Vision and Pattern Recognition (CVPR), pages 11073–
+11082. IEEE, 2025. 2
+[2] Xintong Dong, Chuanyang Li, Peng Zheng, Chuqi Han, Ji-
+axin Jing, Hailong Shen, Yanzhi Song, and Zhouwang Yang.
+Histcad: A constraint-aware parametric history-based cad
+representation, dataset, and benchmark with industrial com-
+plexity. arXiv preprint arXiv:2602.19171, 2025. 1, 2
+[3] Xiaoyu Dong, Zeng Chenbo, Zhi Li, and Xiao-Ming Wu.
+Muse: Benchmarking assembly structure and interface geom-
+etry in multi-component text-to-cad generation. eprint arXiv:
+2605.28579, pages arXiv–2605, 2026. 2, 8
+[4] Zihan Dong, Yuanzhe Liu, Zhiyuan Ma, Qishi Zhan, Dehan
+Kong, Guohao Li, and Kaixin Li. Cadworld: Computer-use
+benchmark for long-horizon computer-aided design. arXiv
+preprint arXiv:2609.16251, 2026. 1, 2
+[5] Anna C Doris, Ferdous Alam, Amin Heyrani Nobari, and
+Faez Ahmed. Cad-coder: An open-source vision-language
+model for computer-aided design code generation. Journal of
+Mechanical Design, 148(7):071702, 2026. 1
+[6] Anna C Doris, Jacob Thomas Sony, Ghadi Nehme, Era Syla,
+Amin Heyrani Nobari, and Faez Ahmed. Cadbench: A mul-
+timodal benchmark for ai-assisted cad program generation.
+arXiv preprint arXiv:2605.10873, 2026. 2
+[7] Yuhao Du, Shunian Chen, Wenbo Zan, Peizhao Li, Mingx-
+uan Wang, Dingjie Song, Bo Li, Yan Hu, and Benyou
+Wang.
+Blenderllm: Training large language models for
+computer-aided design with self-improvement. arXiv preprint
+arXiv:2412.14203, 2024. 1, 2, 8
+[8] Yandong Guan, Xilin Wang, Ximing Xing, Jing Zhang, Dong
+Xu, and Qian Yu. Cad-coder: Text-to-cad generation with
+chain-of-thought and geometric reward. Advances in Neural
+Information Processing Systems, 38:59765–59789, 2026. 2
+[9] Tao Hu, Jiaxin Ai, Licheng Wen, Xueheng Li, Shu Zou,
+Siqi Li, Nianchen Deng, Xinyu Cai, Hongbin Zhou, Pin-
+long Cai, et al. Itercad: An iterative multimodal agent for
+visually-grounded cad generation and editing. arXiv preprint
+arXiv:2606.13368, 2026. 2
+[10] Pradeep Kumar Jayaraman, Joseph G Lambourne, Nishkrit
+Desai, Karl DD Willis, Aditya Sanghi, and Nigel JW Morris.
+Solidgen: An autoregressive model for direct b-rep synthesis.
+arXiv preprint arXiv:2203.13944, 2022. 2
+[11] Benjamin Jones, James Noeckel, Milin Kodnongbua, Ilya
+Baran, and Adriana Schulz. B-rep matching for collaborating
+across cad systems. arXiv preprint arXiv:2306.03169, 2023.
+1
+[12] Mohammad Sadil Khan, Elona Dupont, Sk Aziz Ali, Kseniya
+Cherenkova, Anis Kacem, and Djamila Aouada. Cad-signet:
+Cad language inference from point clouds using layer-wise
+sketch instance guided attention. In 2024 IEEE/CVF Confer-
+ence on Computer Vision and Pattern Recognition (CVPR),
+pages 4713–4722. IEEE, 2024. 2
+[13] Mohammad S Khan, Sankalp Sinha, Talha U Sheikh, Didier
+Stricker, Sk A Ali, and Muhammad Z Afzal. Text2cad: Gen-
+erating sequential cad designs from beginner-to-expert level
+text prompts. Advances in Neural Information Processing
+Systems, 37:7552–7579, 2024. 2
+[14] Guanlin Li, Zhichao Huang, Huimu Yu, Yichen Long,
+Hongsen Liu, Linxin Cai, Qiuhe Hong, Zongzhen Li, Wei
+Wang, Xianwen Zhong, et al. Realcadbench: Benchmarking
+parametric cad modeling from industrial design intents. arXiv
+preprint arXiv:2609.03773, 2026. 2
+[15] Shitong Luo and Wei Hu. Diffusion probabilistic models for
+3d point cloud generation. In 2021 IEEE/CVF Conference
+on Computer Vision and Pattern Recognition (CVPR), pages
+2836–2844. IEEE, 2021. 2
+[16] Dimitrios Mallis, Ahmet Serda Karadeniz, Sebastian Cavada,
+Danila Rukhovich, Niki Foteinopoulou, Kseniya Cherenkova,
+Anis Kacem, and Djamila Aouada.
+Cad-assistant: Tool-
+augmented vllms as generic cad task solvers.
+In 2025
+IEEE/CVF International Conference on Computer Vision
+(ICCV), pages 7284–7294. IEEE, 2025. 1
+[17] Dimitrios Mallis, Marco Wang, Ahmet Serdar Karadeniz,
+Elisa Ricci, Anis Kacem, and Djamila Aouada. Text-to-cad
+evaluation with cadtests. arXiv preprint arXiv:2605.07807,
+2026. 1, 2, 8
+[18] Charlie Nash, Yaroslav Ganin, SM Ali Eslami, and Peter
+Battaglia. Polygen: An autoregressive generative model of
+3d meshes. In International conference on machine learning,
+pages 7220–7229. PMLR, 2020. 2
+[19] Michael J Pratt, Bill D Anderson, and Tony Ranger. Towards
+the standardized exchange of parameterized feature-based cad
+models. Computer-Aided Design, 37(12):1251–1265, 2005.
+2
+[20] Danila Rukhovich, Elona Dupont, Dimitrios Mallis, Kseniya
+Cherenkova, Anis Kacem, and Djamila Aouada. Cad-recode:
+Reverse engineering cad code from point clouds. In 2025
+IEEE/CVF International Conference on Computer Vision
+(ICCV), pages 9801–9811. IEEE, 2025. 2
+[21] Yawar Siddiqui, Antonio Alliegro, Alexey Artemov, Tatiana
+Tommasi, Daniele Sirigatti, Vladislav Rosov, Angela Dai, and
+Matthias Nießner. Meshgpt: Generating triangle meshes with
+decoder-only transformers. In 2024 IEEE/CVF Conference
+on Computer Vision and Pattern Recognition (CVPR), pages
+19615–19625. IEEE, 2024. 2
+[22] Harmanjot Singh, Abhra Dubey, and Jorge Alejandro Amador
+Herrera.
+Cadengbench:
+It looks like cad, but does it
+work? evaluating parametric design, assembly reasoning,
+and physics simulation. arXiv preprint arXiv:2608.09296,
+2026. 1, 2
+[23] Liang Wang, Heng Meng, Zekai Xiang, Jin Liu, Pingyi Zhou,
+Litao Chen, and Yongqiang Tang.
+Text2CAD-Bench: A
+benchmark for LLM-based text-to-parametric CAD genera-
+tion. arXiv preprint arXiv:2605.18430, 2026. 2
+9
+
+
+[24] Xilin Wang, Jia Zheng, Yuanchao Hu, Hao Zhu, Qian Yu,
+and Zihan Zhou. From 2d cad drawings to 3d parametric
+models: A vision-language approach. In Proceedings of the
+AAAI Conference on Artificial Intelligence, pages 7961–7969,
+2025. 1
+[25] Karl DD Willis, Yewen Pu, Jieliang Luo, Hang Chu, Tao Du,
+Joseph G Lambourne, Armando Solar-Lezama, and Wojciech
+Matusik. Fusion 360 gallery: A dataset and environment for
+programmatic cad construction from human design sequences.
+ACM Transactions on Graphics (TOG), 40(4):1–24, 2021. 1,
+2
+[26] Rundi Wu, Chang Xiao, and Changxi Zheng. Deepcad: A
+deep generative network for computer-aided design models.
+In 2021 IEEE/CVF International Conference on Computer
+Vision (ICCV), pages 6752–6762. IEEE, 2021. 1, 2
+[27] Haoyang Xie and Feng Ju. Text-to-cadquery: A new paradigm
+for cad generation with scalable large model capabilities.
+arXiv preprint arXiv:2505.06507, 2025. 1, 2
+[28] Xiang Xu, Karl DD Willis, Joseph G Lambourne, Chin-
+Yi Cheng, Pradeep Kumar Jayaraman, and Yasutaka Fu-
+rukawa. Skexgen: Autoregressive generation of cad construc-
+tion sequences with disentangled codebooks. arXiv preprint
+arXiv:2207.04632, 2022. 2
+[29] Xiang Xu, Pradeep Kumar Jayaraman, Joseph G Lambourne,
+Karl DD Willis, and Yasutaka Furukawa. Hierarchical neural
+coding for controllable cad model generation. arXiv preprint
+arXiv:2307.00149, 2023. 2
+[30] Xiang
+Xu,
+Joseph
+Lambourne,
+Pradeep
+Jayaraman,
+Zhengqing Wang, Karl Willis, and Yasutaka Furukawa. Brep-
+gen: A b-rep generative diffusion model with structured latent
+geometry. ACM Transactions on Graphics (TOG), 43(4):1–14,
+2024. 2
+[31] Guandao Yang, Xun Huang, Zekun Hao, Ming-Yu Liu, Serge
+Belongie, and Bharath Hariharan. Pointflow: 3d point cloud
+generation with continuous normalizing flows.
+In 2019
+IEEE/CVF International Conference on Computer Vision
+(ICCV), pages 4540–4549. IEEE, 2019. 2
+[32] Haozhe Zhang, Kaichen Liu, Miaomiao Chen, Lei Li, Shaojie
+Yang, Cheng Peng, and Hanjie Chen. Benchcad: A compre-
+hensive, industry-standard benchmark for programmatic cad.
+arXiv preprint arXiv:2605.10865, 2026. 1, 2
+10
+
+
+A. Benchmark Design
+A.1. PySW Modeling and Inspection
+PySW exposes SolidWorks operations through a Python
+COM interface. Table 7 summarizes its modeling, draw-
+ing, and inspection tools. PySW reads native construction
+records, measures geometry, captures model and edit-mode
+views, and reports rebuild errors. It also exports reference-
+part records as JSON and validates the reference packages.
+Table 7. PySW operations for part modeling, engineering drawings, and native CAD inspection.
+Group
+Category
+Capabilities
+Sketching
+Geometry and editing
+2D and 3D sketch entities, including lines, arcs, conics, and splines. Editing
+tools include projection, trimming, and 2D offsets and patterns.
+Constraints and
+dimensions
+Geometric relations such as coincidence, tangency, symmetry, and fixed
+geometry. Dimensions include linear, projected, and doubled distances,
+radii, diameters, arc lengths, and angles.
+Part features
+Reference geometry
+and curves
+Planes, axes, points, coordinate systems, helices, composite and projected
+curves, curves through 3D points, and split lines
+Solids and surfaces
+Boss and cut features (extrusions, revolutions, sweeps, lofts, and boundary
+features), surface lofts, filled surfaces, and thickening
+Shape modification
+Fillets, chamfers, shells, drafts, domes, ribs, and wraps
+Patterns and mirrors
+Linear and circular patterns and mirroring of features or bodies
+Bodies and derived
+parts
+Boolean combinations and intersections, Move/Copy Body, Delete/Keep
+Body, and Insert Part (derived parts)
+Drawings
+Detailing and export
+Standard and named drawing views, dimensions, notes, and PDF export
+Modeling support
+Documents and state
+SolidWorks sessions, part creation, opening, closing, and saving, and feature
+suppression and unsuppression by configuration
+Topology selection
+Face, edge, and body references by geometric property, feature, or sketch
+profile
+Equations
+Global variables, equations, driving-dimension bindings, equation
+evaluation, and dimension queries
+Model inspection
+Model diagnostics
+Rebuild errors and body faults
+Construction records
+Feature trees, definitions, dependencies, and parameters, plus sketch entities,
+geometric relations, and driving and driven dimensions
+Geometry queries
+Body bounds, volume, surface area, analytic face and edge geometry and its
+parameters, distances, diameters, angles, counts, and derived quantities
+Visual inspection
+Model views, sections, entity highlights, and sketch and feature edit-state
+screenshots
+11
+
+
+A.2. Construction Complexity
+We compute construction complexity from the native
+SolidWorks feature histories of the 150 reference parts
+shared by Text2CAD and Drawing2CAD. The score com-
+bines three counts.
+Solid features (Fi). We count each solid modeling feature
+once, including extrusions, cuts, fillets, and patterns. A
+pattern contributes one feature regardless of the number
+of instances. The count excludes sketches, duplicate tree
+references, and auxiliary entries such as helices, cosmetic
+threads, design tables, weldment and sheet-metal defini-
+tions, and flat patterns.
+Sketch-plane changes (Pi). We compare the support
+planes of consecutive 2D sketches in feature-tree order.
+A change in orientation or a parallel offset counts once.
+Opposite normals on the same plane are equivalent. We
+compare unit normals and signed offsets with tolerances of
+10−5 and 1 µm, respectively. A 3D sketch interrupts the
+sequence.
+Maximum sketch size (Si). We count the lines, arcs, and
+other curve segments in each 2D or 3D sketch and take
+the largest count. Construction geometry and standalone
+points are excluded. For parts without sketches, Si = 0.
+To compute the score, we rank the M = 150 reference
+parts in ascending order for each count, assigning average
+ranks to ties. We combine the normalized ranks on a 0–100
+scale.
+R(xi) = rankavg(xi) −1
+M −1
+,
+x ∈{F, P, S},
+(2)
+Kcomp
+i
+= 100
+
+0.2R(Fi) + 0.4R(Pi) + 0.4R(Si)
+
+. (3)
+We group parts into quintiles and keep tied scores to-
+gether. Table 8 summarizes each quintile. Figure 3 shows
+four parts per quintile.
+Table 8. Construction complexity of 150 reference parts. Each row gives the score range and median factor counts within a quintile.
+Median count
+Group
+Parts
+Complexity range
+F
+P
+S
+Q1
+32
+6.51–31.07
+1
+0
+5.5
+Q2
+29
+31.88–42.21
+3
+1
+8
+Q3
+29
+42.68–55.37
+5
+3
+8
+Q4
+30
+55.70–69.13
+8
+3
+12
+Q5
+30
+71.01–98.26
+14
+7
+24
+Q1
+Q2
+Q3
+Q4
+Q5
+Figure 3. SolidWorks views of four reference parts from each construction complexity quintile, ordered from Q1 (lowest) to Q5 (highest).
+12
+
+
+A.3. Acceptance Checklists
+We group acceptance conditions by feature or part region.
+Each condition has an ID and records the object, property,
+acceptance criterion, and source requirement. Modification
+checklists cover requested edits and properties to preserve.
+Table 9 lists 22 generation checks for the twin-lug support
+across the regions marked in Figure 4.
+Isometric view
+A
+B
+C
+Front view
+52 mm
+22 mm
+C
+Top view
+A
+∅13.856
+6 mm
+B
+Figure 4. Checklist locations on the twin-lug support. Dimen-
+sions are in millimeters. A Body and central bore. B Lug plates.
+C Lug bores and blends.
+Table 9.
+Acceptance checklist for the twin-lug support in
+Text2CAD.
+ID
+Acceptance condition
+A
+Part and annular body
+R01.01
+Twin-lug annular support.
+R01.02
+One connected solid.
+R01.03
+Envelope ≈72 × 32 × 30 mm.
+R02.01
+Frustum-shaped annular body.
+R02.02
+Central through bore.
+R02.03
+Base outside diameter of 30 mm.
+R02.04
+Extrapolated cone ∅26 mm at 14 mm above base.
+R02.05
+Axial body height of 14 mm.
+R02.06
+Central bore diameter of 13.856 mm.
+B
+Lug plates
+R03.01
+Two lugs extend outward and up from opposite sides.
+R03.02
+Lugs mirror about the midplane through the body axis.
+R03.03
+Each lug is 6 mm thick.
+R03.05
+Both straight lug sides are tangent to the R10 head.
+R03.06
+Straight sides join the top and bottom body edges.
+R05.02
+Both lugs are continuously joined to the body.
+C
+Lug heads, bores and blends
+R03.04
+Lug-bore centers are 22 mm above the base.
+R04.01
+Each lug ends in an arc of radius 10 mm.
+R04.02
+Each lug head has one ∅10 mm through bore.
+R04.03
+Lug-bore axes are parallel and distinct.
+R04.04
+Lug bores have a center spacing of 52 mm.
+R05.01
+Central bore axis perpendicular to both lug-bore axes.
+R05.03
+Blend outer lug edges and both rims of each lug bore.
+Figure 5 shows the blind flange modification, which adds
+a coaxial neck and a bore through the neck and flange.
+Table 10 also specifies which geometry to preserve.
+Initial part
+Reference edit
+E
+E
+∅80
+∅90
+20 mm
+D
+F
+Figure 5. Checklist locations on the blind flange before and
+after modification. The axial section shows the reference edit.
+D Added neck and sharp edges. E Closed face and through bore.
+F Sealing groove to preserve.
+Table 10. Acceptance checklist for the blind flange modification.
+Aspect
+Acceptance condition
+D
+Added neck
+Datum
+The neck starts at the original ungrooved rear
+face.
+Alignment
+The neck extends outward, coaxial with the
+original flange.
+Length
+The neck extends 20 mm from the original rear
+face.
+Neck diameter
+The neck has an outside diameter of 90 mm.
+Neck mouth
+The edge at the neck mouth is sharp.
+Junction
+The edge at the junction step is sharp.
+E
+Through bore
+Bore diameter
+The central bore has a diameter of 80 mm.
+Bore extent
+The bore runs through both the flange and the
+neck.
+Removal
+The original face that closed the center is
+absent.
+F
+Retained geometry
+Preservation
+The original geometry outside the requested
+edit is unchanged.
+13
+
+
+B. Evaluator Design and Validation
+B.1. Evaluation Workflow
+Figure 7 shows how the agent selects objects and mea-
+surements for checklist and process judgments. Each
+judgment identifies the objects checked, explains the deci-
+sion, and cites the evidence. The scoring script validates
+the submission.
+For the flanged rod with a side key, Claude Opus 5’s
+Text2CAD output passed 17 of 18 conditions. Figure 6 lo-
+cates the checked regions, and Table 11 links each verdict
+to its evidence.
+Isometric E006
+Front E007
+A
+B
+C
+Checklist groups A–C
+Coaxial flange and rod
+Figure 6. SolidWorks views of the rebuilt flanged rod. Labels A–C locate the regions checked in Table 11.
+Table 11. Checklist verdicts and evidence for the flanged rod generated from text.
+ID
+Acceptance condition
+Verdict
+Evidence IDs
+A Flange and rod
+R01.01
+One connected solid comprising a flange, cylindrical rod, and side key.
+Pass
+E003, E004, E002
+R01.02
+Circular base flange.
+Pass
+E005, E006
+R01.03
+50 mm maximum outside diameter for the flange.
+Pass
+E005
+R01.04
+5 mm flange thickness.
+Pass
+E005, E004
+R01.05
+Upright cylindrical rod above the flange.
+Pass
+E005, E006
+R01.06
+15 mm rod diameter.
+Pass
+E005
+R01.07
+Coaxial rod and flange.
+Pass
+E005
+R01.08
+Rod axis perpendicular to the flange face.
+Pass
+E005
+R01.09
+64.5 mm from the top face of the flange to the rod tip.
+Pass
+E005, E004
+R01.10
+Overall part height of approximately 69.5 mm.
+Pass
+E003, E004
+B Side key
+R02.01
+One side key with rounded ends.
+Pass
+E005, E006
+R02.02
+Continuous joint between the key and one side of the rod.
+Pass
+E005, E003
+R02.03
+5 mm key width.
+Pass
+E005
+R02.04
+25 mm overall key length along the rod axis.
+Fail
+E005, E001, E004
+R02.05
+2.5 mm radius at each end of the key.
+Pass
+E005
+R02.06
+Flat outer face of the key 9.5 mm from the rod axis.
+Pass
+E005
+C Chamfer and connectivity
+R03.01
+0.5 mm × 45◦chamfer on the outer edge of the rod tip.
+Pass
+E005, E004
+R03.02
+Flange, rod, and key form a single connected solid.
+Pass
+E003, E004, E002
+Evidence IDs. E001 source code, E002 run log, E003 build result, E004 feature tree, E005 analytic faces, E006 isometric view, and
+E007 front view.
+The side key passes the width and end-radius checks (R02.03 and R02.05). Figure 8 shows how the evaluator detects the axial length
+violation (R02.04).
+14
+
+
+Task criteria
+Fixed checklist
+Six process dimensions
+Evaluation agent
+Locate objects and
+select measurements
+Inspection tools
+Code, logs, tree, faces, views
+Judgment records
+Checklist verdicts and evidence
+Process findings, links, and groups
+Scoring script
+Validate the record
+Compute scores
+query
+evidence
+Validation errors
+Figure 7. Evaluation agent architecture. Validation errors return to the agent for resubmission. Accepted records are used to compute scores.
+Figure 8 shows that the submission passed validation on Turn 6 with the verdict from Turn 3.
+R02.04
+Side-key length along the rod axis
+25 mm required
+1
+2
+3–6
+Build records
+Native measurements
+Verdict and validation
+E001 PySW source
+30
+98
+99
+100
+101
+102
+103
+key_total_length = 25 * mm
+...
+key_sketch.StraightSlot(
+(key_bottom_z, 0),
+(key_top_z, 0),
+key_width,
+full_length=True,
+)
+E002 SolidWorks run log
+25
+[side_key_extrusion]
+Feature created successfully
+E003
+"force_rebuild_ok": true
+E004
+"name": "side_key_extrusion"
+E006 Isometric view
+E005 Faces 6 and 8
+SolidWorks right view
+Side key
+25 mm between arc centers
+30 mm end to end
+zmax −zmin = (0.05225 −0.02225) m
+Axial length
+Required
+25 mm
+Measured
+30 mm
+Deviation
++5 mm
+Turn 6 Accepted verdict
+"status": "FAIL",
+"decision_basis": "observed_violation",
+"evidence_ids": ["E005", "E001", "E004"]
+3 Inconsistent score
+4 JSON parse error
+5 Missing fields
+6 Accepted
+Process attribution
+Shared evidence
+Dimensions fail
+E001, E005
+25 mm used as center spacing
+Sketch and combination pass
+E003–E006
+Rounded, joined key
+Figure 8. Side-key length error. The sketch uses the required 25 mm length as the arc-center spacing. Two 2.5 mm end radii increase the
+overall length to 30 mm. See evidence excerpts.
+15
+
+
+Side-key length verification. The feature tree (E004) identi-
+fies the side-key extrusion. The axial bounds of rounded faces
+6 and 8 (E005) span 30 mm, and the source (E001) places the
+arc centers 25 mm apart.
+The R02.04 verdict cites all three records. The five-field pro-
+cess record for this example attributes the error to dimensions
+and parameters. Section B.3 uses the six-dimension rubric.
+Turn 1 Code and build records
+Generator model
+JSON
+"model": "anthropic/claude-opus-5"
+E001 PySW source
+Python
+30
+key_total_length = 25 * mm
+...
+98
+key_sketch.StraightSlot(
+99
+(key_bottom_z, 0),
+100
+(key_top_z, 0),
+101
+key_width,
+102
+full_length=True,
+103
+)
+E002 Execution log
+Log
+25
+[side_key_extrusion] Feature created successfully
+E003 Build result
+JSON
+"status": "executed",
+"body_count": 1,
+"force_rebuild_ok": true
+E004 Native feature tree
+JSON
+"tree_index": 24,
+"name": "side_key_extrusion",
+"type": "Boss"
+Turn 2 Native geometry
+E005 Analytic face records
+JSON
+"face_index": 6,
+"origin_m": [0.0095, 0.0, 0.024749999999999998],
+"radius_m": 0.0025,
+"bbox_m": [
+0.006918124148940556, -0.0025, 0.02225,
+0.0095, 0.0025, 0.024749999999999998
+]
+...
+"face_index": 8,
+"origin_m": [0.0095, 0.0, 0.04975],
+"radius_m": 0.0025,
+"bbox_m": [
+0.006918124148940555, -0.0025, 0.04975,
+0.0095, 0.0025, 0.052250000000000005
+]
+Turn 6 Accepted verdict
+JSON
+"id": "R02.04",
+"status": "FAIL",
+"attempt": "attempted",
+"realization": "executed_binding",
+"evidence_ids": ["E005", "E001", "E004"],
+"decision_basis": "observed_violation"
+In this example, the evaluator applies tolerances of 0.01 mm to nominal lengths, 0.1◦to nominal angles, and 3% to approximate envelopes.
+Its decision basis distinguishes observed violations, incomplete coverage, and insufficient evidence.
+B.2. Requirement Evaluator Comparison
+All evaluators in Table 6 of the main paper use the same
+acceptance checklist per candidate across three trials. An
+undecided verdict reduces coverage and counts as a miss
+when the reference indicates a violation.
+Figure 9 compares the four evaluators. MUSE renders
+views with hidden edges in CadQuery and reuses a rubric
+derived from the reference drawings. CADTests refines
+tests on transformed and edited reference solids. Its read-
+only fallback uses saved SolidWorks measurements for
+supported queries. Figure 7 details the PySWBench inspec-
+tion loop.
+(a) BlenderLLM
+(b) MUSE
+(c) CADTests
+(d) PySWBench
+PySW script and
+four rendered views
+Checklist
+Multimodal judge
+Checklist and
+reference drawings
+Derive a part rubric
+Reference and
+candidate views
+Compare views
+against the rubric
+Checklist and
+reference solid
+Generate tests
+Run on reference
+and modified solids
+Run fixed tests on
+candidate STEP
+refine
+Native part, PySW script,
+and build logs
+Agent selects objects
+and measurements
+Query geometry, feature
+tree, and views
+Judge checklist conditions
+Checklist verdicts
+Checklist verdicts
+Checklist verdicts
+Verdicts with evidence IDs
+Figure 9. Requirement evaluation in SolidWorks. PySWBench selects candidate-specific measurements and cites evidence for each verdict.
+16
+
+
+B.3. Process Validation
+We randomly sampled 84 outputs from seven models,
+42 per modality (Text2CAD and Drawing2CAD), and eval-
+uated them in three independent runs with fixed inputs and
+settings. For each output and dimension, the reference
+label is pass if evidence confirms all applicable checks, fail
+if it establishes an error, and unresolved otherwise.
+For 467 output–dimension pairs, the requirement evalu-
+ation provides enough evidence for experts to determine
+whether the dimension passes or fails. The process evalua-
+tor agrees with their judgments in 90.36% of these cases
+on average across runs. Counting the remaining 37 incon-
+clusive cases as having no confirmed error gives 88.49%
+agreement on error status across all 504 pairs (Table 12).
+Across 84 modeling traces, we found evidence of error
+propagation in 20 outputs and confirmed 35 propagation
+links across those outputs. A link counts as recovered when
+the evaluator identifies the same upstream and downstream
+dimensions in the same output. Mean recall across the
+three runs was 79.05%.
+Table 12. Agreement on six process dimensions for 84 generation outputs. Rates are percentages, reported as means and sample standard
+deviations across three independent runs.
+Dimension
+Definite labels
+Accuracy on definite labels
+Error agreement on all outputs
+Intent coverage
+74
+88.29 ± 1.56
+88.10 ± 2.06
+Modeling plan
+84
+93.25 ± 1.82
+93.25 ± 1.82
+Sketch contour
+79
+85.23 ± 1.93
+83.73 ± 1.82
+Sketch parameters
+76
+96.05 ± 1.32
+92.86 ± 1.19
+Spatial placement
+75
+94.22 ± 3.36
+88.89 ± 2.75
+Feature construction
+79
+85.23 ± 4.45
+84.13 ± 3.64
+Overall
+467
+90.36 ± 1.34
+88.49 ± 1.37
+Directional recall on 35 reference links in 20 outputs: (79.05 ± 7.19)%.
+B.4. Reference Annotation
+A CAD expert assigned the requirement labels using ev-
+idence from source code, execution records, and rebuilt
+geometry. GPT-5.6-Sol in Codex helped locate the evi-
+dence. The expert inspected native SolidWorks parts as
+needed and left inconclusive checks unresolved. We fi-
+nalized the labels before comparing them with evaluator
+predictions. Figure 10(a) illustrates how the expert assigns
+a requirement label. Panels (b) and (c) illustrate process
+annotation.
+(a) Through-hole verification
+Text2CAD / R03.03
+The central hole must pass through both hexagonal bosses and the middle body.
+part-A/code.py
+part-A/log.log
+part-A/native.json
+Isometric and top views of the rebuilt part
+Cut definition
+code.py (lines 143, 146–147)
+central hole = part.Features.ExtrudeCut(
+...
+end condition="through all both",
+feature name="central through hole",
+log.log, line 30, confirms the cut. In native.json, cylindrical face b0:f25 spans the two end planes along the common boss
+axis.
+Expert verdict. Pass. The bore opens through both bosses and the middle body.
+Native model. review-models/part-A/output.SLDPRT. Section the bore along its axis to inspect both openings.
+Figure 10. Reference annotation examples. (a) The expert verifies that the bore passes through both bosses and the middle body.
+17
+
+
+(b) Missing rollers
+Drawing2CAD / Feature
+The chain requires two rows of rollers, with each roller coaxial with its pin.
+part-B/source.py
+part-B/native.json
+part-B/reviews/A,B
+Rebuilt chain candidate
+Pin construction
+source.py, E004, lines 196–201, sketches and extrudes the pins as one set.
+sk pins.Circle(points[i],
+diameter=pin diameter, ...)
+... feature name="pin set"
+The tree in native.json lists plates and pins. The recorded cylindrical faces
+belong to the pins.
+Independent reviews
+Of the two DeepSeek reviews in reviews/A,B, one traced the pin extrusion and found no roller solid. The other found only pin
+surfaces in the cylinder catalogue.
+Reference verdict. Feature fails because the roller bodies are missing. The pins occupy the required axes. All three saved evaluator
+judgments agree.
+Native model. review-models/part-B/output.SLDPRT. Inspect a pin along its axis for a separate coaxial roller.
+(c) Intent-to-Param propagation
+In part-C/source.py, line 23 assigns the misread cover width to tongue w. Lines 108 and 119 use +tongue w/2 and
+−tongue w/2 to place the two trim boundaries, linking the misread dimension to the incorrect trim parameters.
+Figure 10. Reference annotation examples (continued). (b) Missing rollers. (c) Intent-to-Param propagation.
+B.5. Transfer to FreeCAD
+We repeated the PySWBench requirement evaluation
+in FreeCAD using the same candidates, checklists, and
+human annotations as the SolidWorks evaluation in Table 6
+of the main paper.
+We translated each candidate’s sketches and modeling
+operations into a program that builds a native FreeCAD
+document. The evaluator reads the program, execution
+log, feature tree, and views, and queries native geometry
+to verify through-holes, measure faces, and compare fea-
+tures along a specified axis. Both platforms use the same
+evaluation prompt, model settings, and tool-call budget.
+The regular set contains 84 candidates and 1,642 con-
+ditions. The stress set contains 23 candidates and 516
+conditions. For each candidate, we ran three independent
+sessions per platform and compared each verdict with its
+human annotation.
+Table 13 compares the two platforms. Both reached a
+verdict on every condition in all three trials.
+Table 13. Evaluator reliability in SolidWorks and FreeCAD on the regular and stress sets. Entries are means and sample standard deviations
+across three trials.
+Set
+Platform
+Cohen’s κ
+Acc (%)
+FNR (%)
+FPR (%)
+Regular
+SolidWorks
+0.850 ± 0.032
+99.35 ± 0.14
+20.51 ± 2.56
+0.17 ± 0.10
+FreeCAD
+0.830 ± 0.017
+99.23 ± 0.04
+17.95 ± 6.78
+0.35 ± 0.13
+Stress
+SolidWorks
+0.762 ± 0.005
+93.67 ± 0.11
+31.21 ± 2.21
+0.79 ± 0.55
+FreeCAD
+0.732 ± 0.041
+93.09 ± 0.78
+35.82 ± 6.41
+0.47 ± 0.47
+On FreeCAD, the evaluator’s accuracy was only 0.12
+percentage points lower than on SolidWorks on the reg-
+ular set and 0.58 points lower on the stress set, showing
+that the requirement evaluation transfers to FreeCAD with
+comparable per-condition accuracy. Building on this re-
+sult, we will adapt the full PySWBench benchmark to
+FreeCAD and release it alongside the SolidWorks version.
+The release will include modeling and evaluation prompts
+tailored to FreeCAD, a reproducible runtime environment,
+and native inspection tools so that researchers without a
+SolidWorks license can use PySWBench to evaluate the
+CAD modeling capabilities of large language models.
+18
+
+
+C. Generation Performance by Complexity
+C.1. Performance Across Complexity Quintiles
+Figure 11 compares execution success and requirement
+satisfaction (ReqSat) for seven models on the 150 parts
+grouped in Section A.2. ReqSat assigns zero to tasks with-
+out CAD output. On Text2CAD, mean execution success
+and mean ReqSat decline with complexity and differ by at
+most two percentage points in each quintile.
+On Drawing2CAD, ReqSat trails execution success by
+about 19 percentage points in Q1 and 25 in Q5. This gap
+is consistent with misread dimensions and omitted features
+documented in the main paper.
+0
+50
+100
+DeepSeek-V4.1-Flash
+Gemini 3.8 Flash
+GLM-5.3-Flash
+GPT-5.6-Sol
+Q1
+Q2
+Q3
+Q4
+Q5
+0
+50
+100
+Claude Opus 5
+Q1
+Q2
+Q3
+Q4
+Q5
+Qwen3.8-Max
+Q1
+Q2
+Q3
+Q4
+Q5
+Kimi K3
+Q1
+Q2
+Q3
+Q4
+Q5
+Overall
+Score (%)
+Construction complexity quintile
+Text2CAD   Requirement satisfaction
+Text2CAD   Execution success
+Drawing2CAD   Requirement satisfaction
+Drawing2CAD   Execution success
+Figure 11. Execution success and requirement satisfaction across construction complexity quintiles from Q1 (lowest) to Q5 (highest). The
+Overall panel averages the seven models within each quintile and input modality.
+C.2. Construction Factors and ReqSat
+Figure 12 groups the 150 parts by each construction fac-
+tor. Because the factors can covary, Table 14 reports each
+factor’s partial Spearman correlation with ReqSat after
+adjustment for the other two.
+On Text2CAD, mean ReqSat falls with more sketch-
+plane changes, with a weaker trend for maximum sketch
+size. The partial correlation for plane changes has the
+largest magnitude among the three factors and remains
+modest.
+On Drawing2CAD, ReqSat falls with both solid feature
+count and sketch-plane changes. These counts are strongly
+correlated across the reference parts (Spearman ρ = 0.87).
+After adjustment, the correlation with plane changes is
+close to zero. Solid feature count and maximum sketch
+size retain negative correlations.
+Table 14. Partial Spearman correlations between construction factors and ReqSat. Each coefficient adjusts for the other two factors. We
+compute correlations over 150 parts per model and average across seven models.
+Construction factor
+Text2CAD
+Drawing2CAD
+Solid features
+−0.08
+−0.21
+Sketch-plane changes
+−0.14
+−0.04
+Maximum sketch size
+−0.04
+−0.19
+19
+
+
+Q1
+Q2
+Q3
+Q4
+Q5
+0
+50
+100
+Text2CAD
+Models
+Overall complexity
+1–2
+3–4
+5–6
+7–10
+11–54
+Solid features
+0
+1–2
+3
+4–5
+6–34
+Sketch-plane changes
+1–5
+6–8
+9–12
+13–24
+25–404
+Maximum sketch size
+Q1
+Q2
+Q3
+Q4
+Q5
+0
+50
+100
+Text2CAD
+Mean
+1–2
+3–4
+5–6
+7–10
+11–54
+0
+1–2
+3
+4–5
+6–34
+1–5
+6–8
+9–12
+13–24
+25–404
+Q1
+Q2
+Q3
+Q4
+Q5
+0
+50
+100
+Drawing2CAD
+Models
+1–2
+3–4
+5–6
+7–10
+11–54
+0
+1–2
+3
+4–5
+6–34
+1–5
+6–8
+9–12
+13–24
+25–404
+Q1
+Q2
+Q3
+Q4
+Q5
+0
+50
+100
+Drawing2CAD
+Mean
+1–2
+3–4
+5–6
+7–10
+11–54
+0
+1–2
+3
+4–5
+6–34
+1–5
+6–8
+9–12
+13–24
+25–404
+Requirement satisfaction (%)
+Shading spans the lowest to highest model mean in each group.
+DeepSeek-V4.1-Flash
+Gemini 3.8 Flash
+GLM-5.3-Flash
+GPT-5.6-Sol
+Claude Opus 5
+Qwen3.8-Max
+Kimi K3
+Figure 12. Requirement satisfaction by construction complexity and by individual factor. For each modality, the upper row shows individual
+models and the lower row shows their mean. Shading spans the lowest to highest model score in each group.
+D. Experimental Configuration
+D.1. Reasoning Effort and Build Budgets
+All seven models in the single-response comparison in Ta-
+ble 3 of the main paper used high reasoning effort. Each
+received the task inputs and PySW documentation and re-
+turned one program. For the agent comparison in Table 5
+of the main paper, models used low reasoning effort per
+call and could revise their programs over multiple interac-
+tions. DeepSeek Harness (v0.1.6-alpha.1) and Codex CLI
+(v0.154.0) allowed up to three builds per task, including
+failed attempts. PySWBench used low reasoning effort for
+both requirement and process evaluation.
+D.2. Token Limits and Retries
+Context windows and output limits varied by model and
+API. For single-response generation, we accessed Gemini
+3.8 Flash, GPT-5.6-Sol, and Claude Opus 5 through Open-
+Router, using the maximum output lengths it listed at the
+time: 65,536, 128,000, and 128,000 tokens, respectively.
+Qwen3.8-Max used Alibaba Cloud’s DashScope API with
+a 131,072-token output limit. Standard requests speci-
+fied up to 128,000 output tokens for Kimi K3 through the
+Moonshot AI API and 150,000 for DeepSeek-V4.1-Flash
+and GLM-5.3-Flash through the DeepSeek and Volcengine
+Ark APIs, respectively. Reasoning tokens counted toward
+these limits. Across the Text2CAD and Drawing2CAD
+tasks, only Gemini 3.8 Flash reached the output limit part-
+way through writing a program. This affected 9 of its 300
+outputs (3.0%): 6 of 150 in Text2CAD and 3 of 150 in
+Drawing2CAD.
+When a network failure interrupted a request, we re-
+tried with the same inputs and settings until we received
+a response. If generation reached the context limit or the
+output was truncated, the attempt ended.
+20

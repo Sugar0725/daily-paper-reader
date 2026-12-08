@@ -1,0 +1,1630 @@
+FORMALGEN: AGENTIC FORMALIZATION AND VERIFICATION OF
+PHYSICAL MECHANISMS FOR COMPOSITIONAL DESIGN
+Lee Marom1
+Markus J. Buehler1,2,3,∗
+1Department of Civil and Environmental Engineering,
+2Department of Mechanical Engineering,
+3Center for Computational Science and Engineering,
+Schwarzman College of Computing,
+Massachusetts Institute of Technology, Cambridge, MA 02139, USA
+∗Corresponding author: mbuehler@mit.edu
+ABSTRACT
+Artificial intelligence (AI) is undergoing a transition from open-ended to formal mathematical
+reasoning. Can a similar transition be achieved in the physical sciences, where discovery also
+requires constructing, composing and testing representations of physical reality? Here we introduce
+FormalGen, a multi-agent framework that brings this paradigm to physics-driven design, applied to
+multiscale materials. Agents formalize published mechanisms as category-theoretic models, propose
+mutations with genetic operators, and use Lean to check behavioral claims before finite-element
+testing. In one mutation, agents couple sunflower phototropism to bamboo graded-wall mechanics
+through bending-induced fiber reorientation. The model predicts a 2.46-fold increase in flexural
+rigidity, and simulations yield 2.45-fold between prescribed orientations. Ranking by interface and
+domain compatibility finds 100 verified connections with 97% fewer candidates than connectivity-
+based ranking. From 8 to 32 mechanisms, proofs of individual laws increase fourfold while two-
+mechanism chains certified by proof reuse increase 27-fold, a basis for cumulative discovery.
+Introduction
+Artificial intelligence (AI) is undergoing a fundamental transition from open-ended reasoning to formal mathematical
+reasoning, while developing emerging capabilities in solving complex scientific problems [1–10]. The recent AI-assisted
+proof of the Riemann hypothesis [11, 12], independently verified in Lean [13], demonstrates the extraordinary potential
+of combining generative exploration with formal mathematical systems. Can a similar transition be achieved in the
+physical sciences, where discovery requires not only establishing mathematical correctness but also constructing,
+composing and testing representations of physical reality?
+To illustrate the complexity of scientific discovery, consider this example. In a cloud, water molecules assemble into a
+branching snow crystal [14]. Below, meltwater seeps through soil pores and rises through trees before returning to the
+air [15, 16]. Rooted in that soil, a young plant bends toward light as cells on its shaded side elongate faster [17]. Across
+these systems, the response of the whole depends on how local processes interact. A multiscale model seeks to explain
+how those interactions give rise to an observed response [18–20]. Design poses the corresponding question in reverse.
+Given a desired response, which processes should be connected, and how should they interact across scales?
+AI agents can extract relations from scientific papers, propose hypotheses, and coordinate computational tools [1–6]. In
+mechanics, agents have coupled this reasoning to code generation and numerical solution [21]. Knowledge graphs can
+identify relationships among mechanisms described in different sources [2, 3, 22, 23], but this reasoning is open-ended.
+It ranges across disciplines and proposes connections by analogy, and it leaves open whether a proposed connection
+holds. To use a proposed connection in a calculation, we need to know which physical quantity passes between the laws
+and under what conditions the connection is valid.
+arXiv:2611.41809v1  [cs.AI]  30 Nov 2026
+
+
+Formal libraries make machine-checked definitions and results available for reuse [7]. Examples span mathematics and
+physics, from discrete geometry and number theory to nonlinear dynamics and chemical physics [24–27]. We bring this
+approach to physical design by formalizing published mechanisms together with the assumptions under which their
+predictions hold.
+Category theory provides a language for composing physical models through their inputs and outputs [28–30]. In a
+string diagram, boxes represent laws and wires identify the quantities passed between them [31, 32]. Related approaches
+have been used to compose models of circuits and reaction networks, describe material hierarchies, and translate
+biological mechanisms into engineered systems [20, 33–38]. A connected group of laws can be treated as a single
+component with its own inputs and outputs. For example, proofs that each law supplies valid inputs to the next can be
+combined to establish a domain guarantee for the assembly. A later model can use that guarantee directly once its own
+inputs are shown to satisfy the assembly’s assumptions.
+Here we introduce FormalGen, an autonomous multi-agent framework that brings this paradigm to scientific discovery
+and engineering design. Agents autoformalize published mechanisms by translating their governing laws, interfaces,
+and assumptions into mathematical models. They apply genetic operators to propose mutations that add, replace, or
+transfer laws. Lean [13] checks whether a claimed response follows from the resulting composition. The workflow
+advances accepted mutations to numerical testing and can use discrepancies to guide revision.
+We evaluate FormalGen across 32 mechanisms. Ranking candidate connections by their physical interfaces and
+admissible domains recovers 100 connections with verified feasible states after examining 97% fewer candidates on
+average than ranking by graph connectivity alone. We follow one accepted mutation through finite-element testing. The
+design brief asked how sunflower phototropism and the graded wall mechanics of bamboo could be combined in a stem
+whose rigidity changes as it bends toward light. Drawing on published models of sunflower bending [17] and bamboo
+stem rigidity [39], the agents proposed that light-induced bending could reorient reinforcing fibers toward the stem axis.
+A search of the 2,225 papers in our corpora found no report of this coupling sequence. The composed model predicted
+a 2.46-fold increase in flexural rigidity with fiber alignment, and finite-element simulations gave a 2.45-fold increase
+between the two prescribed orientations.
+The workflow also operated in the forward direction. For the other mutations, the agents began with existing mechanisms,
+proposed changes to their composition without a specified target response, and derived and checked the consequences
+of each change. Together, these results show how composition and formal verification extend AI-assisted, physics-
+grounded design. Agents can search for a coupling that produces a desired response or discover what a new composition
+predicts. In either direction, the prediction can be traced to the governing laws and checked under the assumptions that
+connect them. The proof-reuse benchmark illustrates how such work can accumulate. As the registry grew from 8 to 32
+mechanisms, the number of individual law proofs grew fourfold, while the number of two-mechanism chains certified
+using those proofs grew 27-fold. This gives compositional design a basis for cumulative discovery. A mechanism
+derived in one investigation can become a building block for the next, which can use its verified properties to derive
+further testable predictions wherever its assumptions hold.
+Results
+Agentic Algorithm
+FormalGen takes a description of a mechanism or a desired response and works through four stages: corpus, compose,
+discover, and test (Fig. 1a). The computational stages can run autonomously once the objective and test protocol are
+specified. A separate supervisory agent monitors the progress of each run and helps resolve problems as they arise.
+Researchers can intervene by supplying sources, revising the objective, proposing a missing coupling, or refining the
+test protocol.
+In the corpus stage, an agent selects source papers from passages retrieved in two indexed collections. In this study, the
+bioinspired corpus contains 1,362 papers on biological and bioinspired structures, and the stimulus-responsive materials
+and mechanics corpus contains 863 papers. Researchers can also provide papers directly.
+In the compose stage, a reconstruction agent records the governing laws, variables, assumptions, and evidence from the
+selected papers. A source-review agent checks whether the record covers the physics and scales required by the query.
+If a law is missing, the algorithm can search the corpus again. The mathematical reference specifies the allowed inputs
+and the response predicted by the source model. A composition agent assembles the laws into a candidate diagram that
+can be checked against this reference.
+Figure 1b shows how the composition agent assembles laws. Each wire represents an interface, or categorical object,
+and each box represents a law, or morphism. An interface specifies the quantities it carries, such as a scalar, a spatial
+2
+
+
+field, or a signal that varies over time, and the values those quantities can take. Formally, an interface consists of typed
+quantities X and a domain of allowed values DX ⊆X. A law f : (X, DX) →(Y, DY ) is defined for every input in
+DX and satisfies
+f(DX) ⊆DY .
+(1)
+If the next law g: (Y, DY ) →(Z, DZ) satisfies g(DY ) ⊆DZ, the two domain proofs give (g ◦f)(DX) ⊆DZ. The
+first law’s output guarantee supplies the condition needed to apply the second. When two paths between the same
+interfaces are intended to give the same result, as in the two routes in Fig. 1b, commutativity expresses that claim as
+g ◦f = h ◦k.
+Acceptance requires both source review and a certificate checked by Lean. When a proof fails, a repair agent uses
+Lean’s diagnostics to revise it while keeping the definitions, assumptions, and theorem statement fixed. FormalGen
+stores accepted models with their diagrams, equations, assumptions, source evidence, and certificates.
+In the discover stage, an agent modifies verified models using genetic operators such as addition, substitution, and
+crossover. It records which laws each candidate retains or changes. The same source review and Lean verification
+determine which candidates advance to testing.
+In the test stage, FormalGen evaluates predictions of the accepted design using numerical simulation, implemented here
+with finite-element models. Simulation results can guide experimental validation. Results from either form of testing
+can be recorded in the corpus as evidence for future runs or returned to the compose stage to revise laws, parameters, or
+couplings.
+laws
+diagram
+design
+data
+corpus
+test
+verify
+a
+FormalGen pipeline
+compose
+discover
+b
+Compositional structure
+Objects and morphisms
+A
+B
+Composition and commutation
+Identity
+A
+A
+Associativity
+f
+f
+g
+h
+k
+id
+f
+g
+h
+f
+g
+h
+Figure 1: Overview of FormalGen. a, The pipeline is a cycle of four stages around a verification stage. The corpus of published
+papers supplies physical laws. The compose stage writes each law as a morphism between typed objects and composes the morphisms
+into a string diagram. The discover stage applies mutation operators to verified diagrams and returns candidate designs. The test
+stage evaluates a design by finite-element simulation or by fabrication and measurement. The dashed arrow marks the return of test
+data to the corpus. Double arrows show that composed diagrams and candidate designs both pass through verification. The three
+verification symbols denote source review (quotation mark), language-model generation and proof repair (agent) and proof checking
+by the Lean kernel (⊢). b, The compose stage uses the structure of a category. A morphism f maps an object A to an object B. Two
+morphisms compose when the codomain of the first is the domain of the second, and a diagram commutes when its two composites
+are equal, g ◦f = h ◦k. The identity morphism id maps an object A to itself and leaves every composite unchanged. Composition
+is associative, (h ◦g) ◦f = h ◦(g ◦f). Boxes denote morphisms, wires denote objects, and open circles mark the objects shared by
+two composites.
+Formalization and Verification
+To compose physical mechanisms drawn from different papers, agents need a common language for specifying what
+each law requires and what it produces. A candidate connection must agree on the physical quantity being exchanged,
+its units, and whether it is a single value or varies in space or time. The output also has to satisfy the conditions under
+3
+
+
+which the receiving law applies. A symbolic mathematical representation makes these requirements explicit and lets
+agents state compatibility and predictions as claims that Lean can check.
+Category theory provides rules for compositional hierarchical design. Interfaces are represented as objects, and laws
+as morphisms between them. A composite has the same kind of input and output interface as an individual law, so
+a group of laws can serve as a component in a larger model. The interfaces also show where a new coupling law is
+needed to supply a quantity the receiving law requires. Lean checks whether the output of each law lies in the next
+law’s admissible domain (Eq. (1)) and whether the claimed response follows from the assembled laws under the stated
+assumptions.
+The agents formalized and verified 32 mechanisms. Sunflower phototropism and bamboo mechanics illustrate how the
+same representation captures distinct dependencies across scales (Fig. 2a,b). Both models are reused in the combined
+design that follows.
+The agents formalized a sunflower phototropism mechanism described in the literature [17] as the string diagram in
+Fig. 2a. Growth accumulates the effects of auxin asymmetry over time, so the diagram passes the time-varying signal at
+each position to the growth law. The tip position and orientation feed back into light sensing. A dedicated Lean proof
+establishes that the composed model and the encoded source equations impose the same conditions on trajectories under
+the stated assumptions.
+The agents formalized a separate model of bamboo mechanics [39] as the string diagram in Fig. 2b. The diagram
+supplies the same radial modulus profile to the inner- and outer-wall calculations and combines their contributions to
+bending rigidity. Lean checks that the intermediate quantities meet the required conditions, including positive moduli,
+and that the assembled laws yield the stated bending stiffnesses and the rigidity ratio relative to a uniform wall of the
+same mean modulus. Supplementary Methods, section 1, gives the governing equations and assumptions for both
+models.
+Figure 2c shows six further multiscale or hierarchical systems, with three examples from each corpus. These include
+Bouligand crack twisting, gecko adhesion, cellulose cell wall mechanics, a fluidic paper actuator, a thermally responsive
+hydrogel bilayer, and a liquid crystal elastomer (LCE) rotor. These examples expose the intermediate relations through
+which local properties determine a larger-scale response.
+These representations follow established diagrammatic conventions for sequential and parallel composition and explicit
+copying of shared inputs [29, 31]. Sequential connections expose the dependence of one calculation on another,
+branches identify quantities reused by several components, and converging paths in these models identify responses
+entering a common balance or geometric relation. Parallel subcompositions can retain shared parameters and joint
+constraints, which must be preserved when the model is modified. For hierarchical design, a connected subcomposition
+can be treated through its external interfaces [40], while retaining access to its internal laws and assumptions. Multiscale
+reuse therefore depends on retaining the relations that connect the constituent response to the observable at the larger
+scale.
+The registry makes a verified constitutive law or a connected group of relations available as a design building block with
+explicit conditions for reuse. Replacing such a block requires compatibility with the receiving interfaces and preservation
+or revision of the affected coupling relations. Changes to the assembled response require renewed verification of the
+corresponding claims.
+Mutations and Discovery
+We use verified compositional building blocks to formulate material design hypotheses through operations inspired by
+genetic algorithms [41]. These operations, termed mutations, edit the laws or connections in a diagram. The retained
+laws, admissible interfaces, and source evidence constrain how the edited model can be assembled. A reused proof
+applies wherever its assumptions still hold. The new connections and the claimed response of the assembled model
+require verification.
+Figure 3a shows three mutations generated by agents in automated runs, each illustrating a single operator. Addition
+extends a model with a component and the maps that couple it to the retained laws. In the bone-inspired scaffold [42], a
+Maxwell ligament is added in parallel. The two branches share the imposed strain, and an assembly map sums their
+axial forces. The added branch increases dissipation per cycle at fixed strain and frequency, with additional material.
+Substitution replaces a law or group of laws within an existing input–output boundary. In the bamboo-inspired
+composite [39, 43], the agents substitute a radial profile that moves reinforcement outward while holding total fiber
+volume fixed. The replacement supplies the same type of profile to the retained section calculation, which yields greater
+flexural rigidity under the stated assumptions.
+4
+
+
+a
+Sunflower phototropism
+c
+Automated composition examples
+Light sensing
+Auxin transport
+Differential growth
+Organ bending
+R
+z
+x
+θ
+Gecko adhesion
+Cellulose cell wall
+Fluidic paper actuator
+pNIPAM thermal bilayer
+Liquid crystal elastomer rotor
+Object
+Morphism
+Composition 
+Tensor product 
+Diagonal 
+rtp
+r
+g
+p
+c
+e
+s
+g
+d
+o
+r
+g
+x
+g
+z
+g
+L
+π
+m
+o
+e
+g
+g
+0
+b
+R
+0
+θ
+q
+b
+κ
+θ
+x
+z
+y
+)t(
+e
+e
+d
+q
+Ji
+Jo
+J
+s
+ℓ, c2
+Sg, Sh
+χ
+O
+b
+Bamboo radial gradient
+Culm wall
+Fiber gradient
+Graded modulus
+Bending stiffness
+r
+ri
+ro
+r
+E
+F
+ℓ
+gE
+gi
+go
+gΣ
+gsec
+gS
+gχ
+πout
+Bouligand crack twisting
+Figure 2: Verified formalizations of published mechanisms. a, Schematics (top) and string diagram (bottom) of sunflower
+phototropism [17]. Transport ptr maps the light-direction signal e to the auxin asymmetry coefficient q. The growth, section, and rod
+maps pgr, gsec, and grod yield the growth coefficient b, intrinsic curvature κ, and tangent angle θ, given initial value b0, stem radius
+R, and base angle θ0. The projection πL returns tip inclination y, gx and gz give centerline coordinates x and z, and ggeom updates
+the feedback signal e(t). b, Schematics and string diagram of bamboo’s radial modulus gradient [39]. The profile map gE maps the
+wall radii and endpoint Young’s moduli in d to the coefficients q of E(r) on [ri, ro]. The integrals gi and go yield modulus-weighted
+radial moments Ji and Jo, which gΣ sums to J. The section map gsec returns the pair s of graded and homogeneous sections with
+equal mean modulus. The bending test gS gives stiffnesses Sg and Sh for length ℓ, end-condition coefficient c2, and load F. The
+map gχ gives the rigidity ratio χ (gradient factor), and πout returns O. c, Six mechanisms use sequential composition, parallel
+composition (tensor product), and shared-input copying (diagonal). Boxes denote morphisms or relations, and wires denote interface
+objects. Open ports mark parameters, filled circles mark readouts, and green shading shows composition order.
+Crossover transfers a connected subdiagram from one model to another. Entry and exit maps connect the transferred
+laws to the recipient’s interfaces. In the poly(N-isopropylacrylamide) (pNIPAM) bilayer, these maps express a liquid
+crystal elastomer (LCE) strain law relative to the bilayer’s reference state while retaining its section mechanics [44, 45].
+The transferred law reverses the predicted bending direction at the specified temperature. Lean verifies all three response
+changes under their respective assumptions.
+Figure 3b shows a design generated through several compositional edits in response to a user query. The user asked
+FormalGen to couple sunflower phototropism with the graded-wall mechanics of bamboo. The sunflower model
+supplies a bend angle, and the bamboo model requires a radial modulus profile. The researcher set aside one verified
+candidate because it left the bamboo wall unchanged. A later candidate passed Lean and failed the simulation test, with
+rigidity at 53◦above the prediction by 53.8% and 12.3% at two design points. The agents traced the error to the wall
+law, which treated each fiber layer as free, and replaced it with the law of a bonded laminate from the corpus. The
+revised composition was accepted on the fourth pass and passed the same test (Supplementary Methods, section 2).
+The accepted composition retains the bend-angle output of the sunflower model and the section and beam calculations
+of the bamboo model. Between them, the agents assembled a chain of laws in which bending pulls two sliding fibers by
+different amounts. A transmission uses the difference in travel to turn the reinforcing fibers toward the stem axis. A
+bonded-laminate law converts the new fiber orientation into the wall modulus profile used by the bamboo model. Under
+the stated assumptions, including matched Poisson coupling, Lean checks that the higher axial modulus of the aligned
+fiber layer produces greater flexural rigidity and bending stiffness. For the reference design, rotating the fibers from 53◦
+to 0◦raises the predicted rigidity from 6,049 to 14,882 N m2, a factor of 2.46 (Supplementary Methods, section 3).
+5
+
+
+a
+Representative mutation operators and examples
+b
+Light-driven reorganization of a stem wall into a bamboo architecture
+Retained parent
+Donor transfer
+Added or modified
+Addition
+Hierarchical bone with a parallel Maxwell ligament
+Substitution
+Radial reinforcement in a bamboo-inspired composite
+Crossover
+LCE strain law in a pNIPAM bilayer
+Light-induced bend
+Differential fiber sliding
+Wall fiber reorientation
+Bamboo-graded wall
+Δq
+ΘA
+a
+y
+ΘA
+Δq
+Bg
+cD̄
+QD
+cĀ
+QA
+Eo
+Sg, χ
+O
+a
+η, lu
+Q11, Q12, Q22, Q66
+Em, νm, Vo
+ri, rw, ro
+ℓ, c2
+πΘ
+gfib
+gunit̄
+Q̄
+Q
+glam
+gB
+gS
+πout
+Figure 3: Mutation of verified compositions. a, Agent-generated examples of individual mutation operators. Each row shows the
+operator (left) and its verified composition (right). Addition extends the hierarchical bone composition with a parallel Maxwell
+ligament and a force-summing assembly map. Substitution replaces the radial reinforcement map of the bamboo-inspired composite
+at fixed domain and codomain. Crossover transfers the constitutive subdiagram of a liquid crystal elastomer (LCE) into a poly(N-
+isopropylacrylamide) (pNIPAM) bilayer through entry and exit maps. b, A user-guided design combines sunflower phototropism [17]
+with the bamboo radial gradient [39]. The schematics (top) and string diagram (bottom) show how light-driven bending reorients
+the wall fibers and increases the predicted stem rigidity. The maps convert the bend angle to fiber sliding and rotation (πΘ, gfib,
+gunit), fiber orientation to wall modulus ( ¯Q, glam), and wall modulus to stem rigidity and bending stiffness (gB, gS). Supplementary
+Methods, section 2, defines the map parameters. Symbols follow Fig. 2, and terminal bars discard a wire.
+The resulting design predicts that light-driven bending can stiffen the same stem by reorienting its wall fibers. A text
+screen of the 2,225 papers in the two corpora found no report of this coupling sequence, supporting the novelty of the
+proposed mechanism (Supplementary Methods, section 2). By composing the verified models with the intervening
+laws, the agents derived a testable prediction and identified conditions for realizing it, including the work and clearance
+needed to turn the fibers.
+Testing Predictions from Accepted Designs
+FormalGen passes an accepted formalized mutated composition to the next stage for in silico testing. For the stem
+design, the agent ran finite-element simulations to test whether light-induced bending produces the predicted fiber travel,
+6
+
+
+how fiber alignment changes load transfer in the wall, and how much the stem stiffens between the two prescribed
+orientations (Fig. 4).
+Tip deflection depends on where the light falls (Fig. 4a). Across 25 illumination patterns and light levels, patterns with
+the same mean strain difference between the two sides produce different tip deflections. At a difference of about 2.0%,
+simulated tip deflections are 11.7 mm with the light near the tip, 30.5 mm with uniform light on one side, and 49.2 mm
+with the light near the base. The sliding law gfib uses rotation at the anchors, so it can be tested across illumination
+patterns even as the overall deflection changes. An initial test using a plane fitted to the tip section missed the acceptance
+criteria. In 12 held-out cases using rotation at the fiber anchors, the simulated sliding displacement agreed with 2aΘA
+within 1.0% in ten cases and within 0.01 mm in the two cases with near-zero rotation.
+Resolving the individual fiber bundles shows why alignment changes load transfer (Fig. 4b). The tube with explicit
+bundles and the continuum wall agree in tip stiffness to within 0.2% at both fiber angles. The axial strain in the plotted
+straight bundle falls approximately linearly along the tube. In the helical bundle, strain alternates in sign as it crosses
+between tension and compression. The largest bundle strain magnitude at the clamp was 221 × 10−6 for aligned fibers
+and 149 × 10−6 for helical fibers.
+The agent compared the predicted rigidities with the continuum simulation results and tested how the change in wall
+properties affects deflection of the complete member (Fig. 4c). For the reference design, the simulated flexural rigidity
+is 6,090 N m2 with fibers at 53◦and 14,903 N m2 at 0◦, within 0.7% and 0.2% of the model predictions, and their ratio
+is 2.447 against 2.460. Under a 100 N transverse load applied at the junction of the graded base and the light-responsive
+segment, the simulated deflection at that junction was 2.85 mm at 53◦and 1.18 mm at 0◦, a stiffness ratio of 2.41.
+The whole-member values are from a 11,520-element mesh (Supplementary Methods, section 3). Across 24 designs
+sampled over the declared domain, the simulated rigidity is within 1.8% of the composition in both states, while the
+ratio ranges from 1.7 to 4.5.
+For the longer cantilevers, the bamboo-inspired gradient increased stiffness relative to a uniform wall with the same
+mean modulus. At 0◦, the graded tube was 1.143 times as stiff as the uniform tube at 800 mm and 1.157 times at twice
+that length, compared with a predicted factor of 1.167. The closer agreement for the longer tube is consistent with a
+smaller contribution from shear deformation. At a length of five outer radii, the stiffness ratio between the two fiber
+orientations fell to 1.95, and the aligned graded tube was slightly less stiff than its uniform comparator. The stiffness
+simulations prescribe the fiber angle of each state. In a separate finite-strain test of a bonded strip, the twelve fiber units
+ended at angles of 16◦to 18◦with 0◦as the target, and the matrix exceeded the specified strength limit. These results
+motivate a wall that releases the fibers during rotation. With the fibers prescribed at 16.2◦and 18.1◦in an intact wall,
+the simulated flexural rigidity of the reference design is 2.18 and 2.12 times its value at 53◦, or 89% and 87% of the
+aligned value (Supplementary Fig. 1). Together, the simulations support the predicted stiffening between prescribed
+orientations and guide experimental design. An experiment can measure how far the fibers rotate under illumination
+and how much that rotation changes the flexural rigidity of the stem.
+Benchmarking compositional graph representations
+How many connections suggested by a knowledge graph can actually supply the inputs of another physical law? We
+compared two representations of the same 32 mechanisms and 295 objects. The baseline knowledge graph proposes
+connections when two quantities share a name or have a recorded relationship. The compositional graph uses the
+underlying model records to ask whether an output can supply a specific input and whether the joined models can share
+a state. Using the same mechanisms in both graphs lets us measure what the composition rules add to the search.
+The first check asks whether quantities can be passed directly from one law to the next (Fig. 5a,b). The output must
+represent the same physical quantity, have the same SI dimensions, and have the mathematical form the next law expects.
+A single temperature in kelvin, for example, cannot by itself supply a temperature as a function of time. We refer to this
+comparison as interface typing. It retains 7,379 of 33,631 directed object pairs. These pairs have a starting point for
+direct transfer, since the donor can supply at least one of the recipient’s fields.
+At the level of individual fields, 36,120 of 418,793 proposals pass this check, a 91.4% reduction. Much of this reduction
+comes from proposals involving related quantities that would require a law to convert one into the other. Among the
+41,885 proposals that already share a quantity label, checking dimensions and mathematical form removes 13.8%.
+Direction matters because an output from one model can supply an input to the other even when the reverse transfer is
+impossible. The knowledge graph proposes 1,144 field connections from sunflower to other mechanisms, including 44
+to bamboo. None can be passed directly. The sunflower and bamboo mechanisms therefore need an explicit coupling
+law, as the design example illustrates.
+7
+
+
+Fibers at 53°
+Fibers at 0°
+100 N
+0
+6
+12
+Axial Young's modulus, E (GPa)
+0
+2
+4
+6
+Transverse deflection, ux (mm)
+0
+4
+8
+12
+Flexural rigidity, fibers at 53°, BD (kN m²)
+1
+2
+3
+4
+5
+Rigidity ratio of the fiber states, BA/BD
+record design
+0.2
+0.4
+0.6
+Outer fiber volume fraction, Vo
+0.0
+1.5
+3.0
+4.5
+Light-induced axial contraction (%)
+−4
+−2
+0
+2
+4
+Light strain difference, Δ̄ε (%)
+−60
+−30
+0
+30
+60
+Tip deflection, utip (mm)
+Fibers at 53°
+Fibers at 0°
+0
+50
+100
+150
+200
+250
+Fiber axial strain magnitude, |εf| (10−6)
+0
+200
+400
+600
+800
+Axial position, z (mm)
+−50
+0
+50
+100
+150
+200
+Fiber axial strain, εf (10−6)
+Fibers at
+53°
+0°
+40 mm
+200 mm
+c
+a
+100 mm
+40 mm
+b
+Figure 4: Finite-element simulations of the light-driven stem with reorientable wall fibers. a, Light-responsive segment under
+eight illumination patterns, coloured by light-induced axial contraction (left), and tip deflection utip against the mean light strain
+difference of the two sides, ∆¯ε, for 25 patterns and light levels (right). b, Tube wall with its fibers resolved as 137 bundles at 53◦
+and 0◦under a 100 N tip load, coloured by axial strain magnitude (left), and axial strain εf along one outer bundle in each state
+(right). c, Whole member under a 100 N transverse load with fibers at 53◦and 0◦, coloured by transverse deflection ux, with wall
+sections coloured by axial Young’s modulus E (left), and rigidity ratio of the two fiber states, BA/BD, against BD for 24 designs
+and the record design, with each marker a wall section coloured by outer fiber volume fraction Vo (right).
+Of the 7,379 pairs with a matching field, 6,146 leave at least one required input unfilled. The next check asks whether
+the values required by the remaining 1,233 pairs can occur together. Of these pairs, 136 fail bounds on individual
+quantities and 38 lack a recorded domain. Joint linear constraints exclude 46 more pairs that pass the separate bounds.
+The remaining 1,013 pairs, 3.0% of the original proposals, form the compositional knowledge graph. The screen can
+omit nonlinear conditions, which are checked in the subsequent state search. The 46 additional exclusions show why
+compatible ranges must be checked together: the values may fit each range separately and still be impossible to realize
+in the same state.
+The number of knowledge-graph links between two objects gives little indication of whether they pass these checks
+(Fig. 5c). Of the top 100 and 1,000 pairs ranked by that score, 5.0% (95% interval 0 to 11%) and 3.2% (0.7 to 5.7%)
+8
+
+
+pass, respectively, against a base rate of 3.0%. Ranking by matching fields after typing raises those percentages to 22%
+(6 to 42%) and 18% (11 to 27%). Typed matches therefore give a more informative ranking for the feasibility screen.
+We searched the 1,013 pairs that passed the direct-connection screen and found feasible states for 220. The Lean kernel
+checked 203 states, and interval arithmetic verified the other 17. To compare the rankings, we measured how many
+candidates each had to examine to recover 100 of the 220 verified direct connections. The average count reached 100
+at rank 455 when pairs in the compositional graph came first, compared with rank 3,148 for typed matches and rank
+15,166 for knowledge-graph connectivity alone (Fig. 5d). Couplings that require an additional input or a new law are
+separate design candidates whose interfaces and physical conditions must be checked for the resulting composition.
+We introduced faults into models from 5 mutations across 4 parent mechanisms. These diagnostics used sampled
+numerical evaluations alongside the separate Lean checks of the encoded models. The connectivity screen missed all 30
+faulty variants. Dimension checks caught 5, and checks of the retained laws and their domains caught 28. All screens
+accepted the original models and their algebraically equivalent rewrites. The remaining defects failed subsequent
+physical checks. The 4 controls with the added feature disabled passed those checks and failed on the design objective.
+Checking the retained laws catches faults that survive dimensional checks. The disabled-feature controls show why the
+requested response also needs its own check.
+We also tested whether the proof for a complete path can be assembled directly from proofs for its constituent maps
+(Supplementary Methods, section 4). Across 31 certificates, Lean accepted the assembled domain-preservation proof
+for all 794 chains of at least two maps without proof search. When given the same end-to-end statements without the
+local proofs, the default tactics proved 268 under the specified search budget. The existing map proofs came from the
+full proof-repair workflow. The result demonstrates proof reuse: once individual maps have been verified, their domain
+guarantees can be carried through a larger calculation mechanically.
+When a new mechanism connects to one already in the registry, proofs from both mechanisms can be combined to
+certify the resulting chain of laws. We measured how the number of chains that could be certified in this way grew with
+the registry (Fig. 5e). Registries of eight mechanisms held a median of 58 proofs for individual laws and supported
+a median of 175 chains spanning two mechanisms. With all 32 mechanisms, the number of individual proofs grew
+roughly fourfold to 234, while the number of two-mechanism chains grew 27-fold to 4,766. The same registry supported
+a further 14,872 chains spanning three mechanisms and 40,015 spanning four. For all 59,653 chains, we assembled the
+domain-preservation proof from existing proofs without further proof search. A law proved once can therefore carry its
+guarantee into an expanding range of designs, provided the conditions at each connection are met.
+The graph serialization control reconstructs the model from graph records and reproduces the connection and mutation
+checks described in Supplementary Methods, section 4. A graph that encodes the same maps and interfaces can support
+the same operations. The operational advantage comes from equipping a connection with a rule for composing both the
+physical maps and their proofs. This lets a verified chain serve as a unit of construction in a new design.
+Discussion
+FormalGen demonstrates a transition from open-ended reasoning to formalism in AI-driven design, in which AI-
+generated material design hypotheses are made composable and formally verifiable. Agents construct hypotheses from
+literature-derived mechanisms, modify their component laws and connections, and submit claims about the resulting
+behavior to Lean. A verified design therefore carries an explicit mathematical account of how its response follows from
+its governing laws and assumptions. This connects generative hypothesis formation to physical reasoning that can be
+inspected, modified, and checked. Verification becomes part of constructing a design hypothesis and deciding which
+proposed changes are mathematically justified.
+Governing equations become reusable design components when their inputs, admissible domains, and coupling
+conditions are specified. FormalGen organizes this information around objects, morphisms, and their compositions,
+giving explicit meaning to both a proposed connection and a change to the model. The representation determines what
+must remain consistent when components are added or replaced and which response claims require renewed verification.
+In the benchmarks, checking interfaces and joint conditions brought feasible direct connections earlier in the search.
+Combining the proofs for individual laws established the domain guarantees of larger assemblies. Together, these
+results show how a formal representation helps agents find candidate connections and build on verified work.
+This representation opens a design space that includes both component behavior and mechanism architecture. A design
+can change the distribution of material properties, introduce a new interaction, or transfer a sequence of physical
+processes between systems. The coupled sunflower–bamboo model illustrates how an engineered material could stiffen
+as it bends toward light. Reorienting the wall fibers connects the light-driven bend to the change in rigidity. Such a
+hypothesis can be assessed through the laws that connect these processes and the response they produce together. A
+9
+
+
+a
+Candidate connectivity
+Knowledge graph
+33,631 directed object pairs
+Compositional knowledge graph
+1,013 directed object pairs
+b
+Connection retention
+Donor ↓   Recipient →
+Field pairs retained by typing (%)
+c
+Ranking precision
+d
+Verification yield
+e
+Proof reuse
+1
+2
+3
+4
+5
+6
+7
+8
+9
+10
+11
+12
+13
+14
+15
+16
+17
+18
+19
+20
+21
+22
+23
+24
+25
+26
+27
+28
+29
+30
+31 32
+1
+2
+3
+4
+5
+6
+7
+8
+9
+10
+11
+12
+13
+14
+15
+16
+17
+18
+19
+20
+21
+22
+23
+24
+25
+26
+27
+28
+29
+30
+31 32
+1
+2
+3
+4
+5
+6
+7
+8
+9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32
+1  Bamboo
+2  Bone
+3  Bouligand
+4  Cellulose
+5  Gecko
+6  Healing
+7  IPMC
+8  PVDF
+9  Spider peeling
+10  Suture
+11  Tape
+12  Turtle
+13  Salvinia
+14  Wet paper
+15  Slip flow
+16  Humidity
+17  LCE rotor
+18  Thermal cell
+19  pNIPAM
+20  LCE sheet
+21  LCE tracker
+22  Photo fiber
+23  Phototropism
+24  DE balloon
+25  ES muscle
+26  Gold
+27  MEMS mirror
+28  Peltier
+29  Rheostat
+30  MR damper
+31  Microswimmer
+32  Terfenol-D
+0
+10
+20
+30
+40
+100
+1,000
+10,000
+Top-ranked links, k
+0
+10
+20
+30
+40
+50
+60
+Precision at k (%)
+Knowledge graph
+Knowledge graph with typing
+10
+100
+1,000
+10,000
+Candidate links tested
+0
+50
+100
+150
+200
+Verified compositions
+Knowledge graph
+Knowledge graph
+with typing
+Compositional
+knowledge graph
+1
+8
+16
+24
+32
+Mechanisms in the registry
+10
+100
+1,000
+10,000
+Verified chains of laws
+Mechanisms in a chain
+2
+3
+4
+Single laws
+Figure 5: Compositional knowledge graph benchmarking. a, Directed object pairs linked in the knowledge graph (top) and in
+the compositional knowledge graph (bottom) for 32 source compositions with 295 objects. Dots are objects, and numbers are
+the mechanisms in b. The knowledge graph links an output field to an input field whose quantities are the same or related. The
+compositional knowledge graph keeps object pairs that supply every recipient input with a matching quantity, SI dimension, and
+mathematical form and pass the joint linear feasibility screen. b, Percentage of knowledge-graph field pairs that pass typing, for
+each mechanism pair (donor in row, recipient in column). Typing retains 36,120 of 418,793 field pairs. Gray cells are self-pairs
+or pairs without a link. c, Precision at k, the percentage of the k highest-scoring knowledge-graph object pairs that belong to the
+compositional knowledge graph. An object pair is scored by its number of linked field pairs (knowledge graph) or of typed field pairs
+(knowledge graph with typing). The base rate is 3.0% (1,013 of 33,631). The knowledge-graph score stays at the base rate, and the
+typed score gives about 20%. Shaded bands are 95% bootstrap intervals. d, Cumulative count of direct connections with a verified
+feasible state against candidate rank, averaged over random orderings of ties. Each ranking is scored against the states verified among
+pairs that passed the direct-connection screen. With the compositional knowledge graph first, the average count reaches 100 at rank
+455, compared with rank 15,166 by knowledge-graph score. e, Proof reuse as the registry grows. Curves show counts of individual
+laws with verified domain-preservation proofs and of chains spanning two, three or four distinct mechanisms. Each counted chain
+has a Lean-checked proof assembled from its constituent law proofs, a stated output domain and at least one input satisfying the
+domain conditions throughout the chain. Counts are medians over 1,000 random orderings of the 32 mechanisms.
+verified subcomposition can subsequently serve as a composite morphism in another model, provided its assumptions
+10
+
+
+remain satisfied. This creates a basis for cumulative design in which an established mechanism becomes a building
+block for further hypotheses.
+The simulations support the predicted stiffening between prescribed fiber orientations. A physical realization must
+establish whether light-driven bending can rotate the fibers far enough and whether the wall can hold them in place. The
+composed model makes these requirements explicit, giving experiments specific conditions and responses to measure.
+The broader opportunity is an AI-driven design process that accumulates reusable physical knowledge as it explores.
+An expanding registry could allow agents to search across mechanisms from different sources, construct candidate
+architectures toward a specified response, and use verified claims or violated constraints to guide subsequent mutations.
+A next computational step is to measure how this mathematical structure and verification feedback affect proposal
+quality across independently assessed design tasks. A corresponding physical step is to test selected hypotheses and
+attach the measured responses and operating conditions to their model records. Each evaluated design could then
+expand the mechanisms and evidence available to later searches, supporting physics-driven hypothesis generation that
+becomes more informed through continued use.
+Although we demonstrate FormalGen in materials design, the approach could extend to other fields in which mechanisms
+can be connected through shared quantities and explicit assumptions. In a chemical reaction network, for example, a
+relation derived for one set of coupled reactions could serve as a component in a larger network once the conditions for
+its use are established. A researcher could then use that relation to derive and test a prediction about the larger system.
+This is the broader prospect for cumulative discovery. A mechanism developed to answer one scientific question can
+become a building block for the next, carrying with it a precise account of what has been proved and under which
+conditions. Formal verification lets each connection, once proposed, be checked, tested, and built upon, extending to
+physical design the transition now under way in mathematics.
+Methods
+Corpus acquisition
+We assembled two literature corpora from the Web of Science Core Collection. The bioinspired search used the All
+Fields query biological material mechanical hierarchical structure, restricted to English and records
+indexed through 23 March 2026. The retained bioinspired collection contained 1,362 full-text papers. The stimulus-
+responsive materials and mechanics search combined terms for material classes, physical mechanisms, mathematical
+models, and experimental evidence. The searches for the stimulus-responsive materials and mechanics corpus covered
+all publication years and were run on 11 August 2026. The retained collection contained 863 full-text papers. The full
+search queries are provided with the code.
+Agents received the full PDFs directly. Text extracted with pdftotext -layout served as a page-labeled quotation
+index for checking cited evidence against the sources.
+Models and software libraries
+We used gpt-6-astra for reconstruction, composition, source review, proof repair and supervision of each run. Lean
+checked each candidate certificate. When a check failed, the proof-repair agent used the compiler diagnostics to revise
+the proof. Certificate acceptance required a successful Lean check. The supervisory agent restarted runs that stopped,
+repaired defects in the workflow code and prompts, and corrected a model record when a loop stopped without an
+accepted result. Of the 21 runs with complete records, 8 needed no change to code, record, or proof.
+Custom Python code coordinated model calls through the OpenAI Python SDK and Responses API. The notebooks
+specified Python 3.11. Recorded calls within the loops used maximum reasoning effort, JSON-object output and a limit
+of 128,000 output tokens per call. Lean 4.12.0 and mathlib provided the proof environment [7, 13]. Prompts, responses,
+settings and compiler diagnostics were saved as JSON. SHA-256 hashes linked accepted model records to their source
+documents and certificates.
+PDF-to-composition algorithm
+From the supplied sources and goal, the workflow automatically generated a physical reference recording the supported
+equations and assumptions. It then generated a mathematical reference with variables, shared parameters, allowed
+inputs, and formulas for the reference response.
+The composition agent received the PDFs, physical reference, and the input and output specifications from the
+mathematical reference. The direct reference formulas were withheld. It proposed the individual laws, their order of
+11
+
+
+evaluation, and which paths should agree. A source-review agent assessed the resulting model before seeing the Lean
+verdict. Acceptance required both source reviews and a checked certificate. Failed reviews prompted revision of the
+model record, and failed proof attempts could be sent for proof repair. Acceptance came at the first composition attempt
+for 11 of the 21 mechanisms with complete run records, at the second for 8, and at the third for 2, and the researchers
+edited no model record, proof, or code.
+The compiler assembled each proposed path by matching successive source and target objects.
+def compose(path, morphisms, source_object):
+expression, current_object = "x", source_object
+for name in path:
+morphism = morphisms[name]
+assert morphism["src"] == current_object
+expression = apply(name, expression)
+current_object = morphism["dst"]
+return expression, current_object
+This pseudocode uses x for the input and apply for a symbolic function call with shared parameters.
+Formal verification
+For supported algebraic and finite-dimensional dynamical models, the compiler generated Lean definitions and theorem
+statements from the model records (Supplementary Methods, section 5). For each candidate morphism, every input
+allowed by the source object had to produce an output allowed by the target object. The claims also checked physical
+dimensions and restrictions needed to evaluate the expressions, such as nonzero denominators. These restrictions were
+extracted before simplifying the expressions.
+Lean also checked that the composed response matched the mathematical reference and that alternative paths declared
+equal gave the same outputs. These claims applied to all inputs and parameters within the stated conditions. Each object
+also required at least one allowed state and parameter choice. For finite-dimensional dynamical models, further proofs
+checked that morphisms transformed differentiable solutions of the source model into solutions of the target model.
+Fixed definitions and proof templates encoded composition, identity, and associativity. When the templates did not
+resolve a proof, an AI agent used Lean’s error messages to repair it while the generated definitions, assumptions, and
+theorem statements remained fixed. A certificate was accepted only after successful Lean compilation and an audit
+excluding unfinished proofs and additional axioms. The registry stored each verified composition with its interfaces,
+equations, source evidence, assumptions, and Lean certificate.
+Mutation
+A mutation request described the parent composition types and the response to establish. Supplementary Methods,
+section 5, gives the mathematical forms of addition, substitution, and crossover and the conditions checked at their
+interfaces. The workflow passed each candidate through the same reference-generation, source-review, composition,
+and Lean stages used for the source mechanisms. Its record labels every law as printed in a source, derived, standard, or
+assumed, and keeps the parent maps that are retained without change. In the light-driven stem design, the researcher
+set aside one candidate after it passed source review and Lean. The agents screened the remaining candidates through
+source review, proof checking, and simulation as applicable. One candidate that passed Lean failed the simulation test,
+and the agents replaced its wall law before the accepted pass. Supplementary Methods, section 2, lists the passes and
+their outcomes.
+Graph construction and comparison
+We compared candidate connections among the same 32 mechanisms and 295 objects in both graph representations.
+The knowledge graph linked objects to their fields and quantity labels, with directed relations extracted from equa-
+tion dependencies and declared physical relations. The compositional graph retained the corresponding equations,
+parameters, domain conditions, and proof references.
+We standardized capitalization and punctuation in quantity labels and applied a fixed alias rule. Each field retained its
+original label, units, and mathematical type. The knowledge graph proposed connections between mechanisms when
+the output and input labels matched or were linked by one recorded directed relation. For each field x, we defined the
+12
+
+
+comparison signature
+s(x) =
+
+N(ℓx)
+| {z }
+quantity label
+,
+dx
+|{z}
+SI dimensions
+,
+cx
+|{z}
+mathematical type
+
+.
+Here N standardizes the recorded label ℓx, dx contains the powers of the SI base units, and cx is the declared
+mathematical type. Direct-transfer candidates required matching signatures, s(x) = s(y). An object pair was retained
+when at least one field pair passed the rule.
+When an output object could supply every required input and both objects had recorded domains, Z3 5.1.0 checked
+whether one assignment to the shared quantities could satisfy their linear constraints together. Omitted nonlinear
+constraints were recorded. The pairs that passed formed the compositional knowledge graph.
+The two baseline rankings scored each object pair by the number of linked field pairs in the knowledge graph or the
+number of field pairs that passed typing. For these rankings, precision at k was the share of the top k pairs that belonged
+to the compositional knowledge graph. Precision was averaged over 20 random tie orderings. The 95% intervals
+were calculated from 400 bootstrap resamples of the 32 mechanisms, with each pair weighted by the product of the
+resampling counts of its donor and recipient mechanisms.
+For the recovery benchmark, a third ranking placed pairs that passed the joint screen first, followed by other pairs with a
+typed match for every required recipient input, then all remaining pairs. Within each group, pairs were ranked by the
+fraction of required recipient inputs with a typed match. A search over the 1,013 pairs that passed the joint screen found
+220 feasible states, using exact rational arithmetic and rigorous intervals for transcendental functions. Lean checked the
+bounds and conditions at 203 states, and interval arithmetic verified the other 17. All three rankings were scored against
+the same 220 verified connections. At each rank, the cumulative count was averaged over 50 random orderings of ties.
+The reported rank is the first at which that mean reached 100.
+We used these 220 verified connections to enumerate chains of laws spanning two, three or four distinct mechanisms
+(Fig. 5e). Each transfer bound donor output fields to the inputs read by the recipient. Within each intermediate
+mechanism, a sequence of recorded laws had to lead from the object that received one transfer to the object that supplied
+the next. We combined the domain-preservation proofs of the constituent laws in composition order, without further
+proof search. Lean checked that the final state lay in its stated domain whenever the parameters and source state were
+admissible and each transferred state satisfied the receiving object’s domain conditions. We counted a chain when
+Lean accepted this proof, the final object had a stated domain condition, and we found at least one state satisfying the
+hypotheses throughout the chain. To measure how proof reuse varied with registry size, we sampled 1,000 random
+orderings of the 32 mechanisms. For each registry size n, we report the median counts of individual law proofs and
+qualifying chains among the first n mechanisms.
+Finite-element simulation
+The agent used CalculiX 2.23 [46] for the Fig. 4 simulations, with reduced-integration 20-node hexahedra for the
+solid meshes. A separate finite-strain model implemented in JAX tested whether fibers bonded to the matrix could
+rotate into alignment (Supplementary Methods, section 3). The agent used scripts to read stiffness predictions from
+the accepted model record, generate finite-element inputs, and compare the simulation results with the predictions.
+The agent specified the readouts and acceptance criteria before the corresponding solves or, for analyses of existing
+solutions, before extracting the readouts. Supplementary Methods, section 3, reports the initial failures and the results
+of the follow-up tests.
+The wall model used a tube with radii of 20, 30, and 40 mm and four, six, or eight radial layers of alternating fiber angle.
+The material tensor of each layer combined the rotated lamina and matrix stiffnesses at the recorded fiber fraction at
+the layer midpoint. Fiber orientations of 53◦and 0◦were prescribed. Flexural rigidity was calculated as B = ML/ϕ,
+using the moment M at an end rotation ϕ = 0.01 rad for a tube of length L = 400 mm. The mesh study used three
+resolutions up to 30,720 elements. To test robustness across the declared domain, the agent generated 24 designs by
+Latin hypercube sampling over seven inputs. The fiber-resolved model used 137 chains of two-node truss elements tied
+to the solid elements in the wall, with the solid stiffness reduced by the stiffness assigned to the trusses.
+The light-responsive tip was a 400 mm tube of inner radius 20 mm and outer radius 40 mm, with a Young’s modulus of
+9 MPa and a Poisson’s ratio of 0.45. The base was clamped and geometric nonlinearity was included. Illumination
+was modeled as axial contraction with a nominal amplitude of 1.0% to 5.4%, scaled by side and axial position over
+eight bands. Relative fiber travel was measured from the difference in arc-length changes between channels 30 mm to
+either side of the neutral axis. The whole-stem model joined the light-responsive tip to an 800 mm graded base, with
+a rigid cap anchoring the sliding fibers. A 100 N transverse load was applied at the junction of the tip and base. For
+the cantilever comparisons, a 100 N transverse tip load was applied to the graded tube and to a uniform tube of equal
+13
+
+
+area-mean modulus. Supplementary Methods, section 3, gives the loading directions, mesh limits, and displacement
+and stiffness measurements.
+Code and data availability
+Code and data are available through the GitHub repository at https://github.com/lamm-mit/FormalGen.
+Funding
+This work was funded by DARPA (COSMIC) and the MIT Generative AI Consortium (MGAIC). Part of this work was
+supported by the U.S. Department of Energy, Office of Science, Office of Advanced Scientific Computing Research
+and Office of Basic Energy Sciences, Scientific Discovery through Advanced Computing (SciDAC) program under the
+FORUM-AI project.
+Author contributions
+L.M. and M.J.B. jointly conceived the study. L.M. developed the framework, implemented the software, and performed
+the formalization and computational analyses. Both authors interpreted the results. L.M. prepared the figures and
+drafted the manuscript. M.J.B. supervised the research and revised the manuscript.
+Competing interests
+The authors declare no competing financial interests or personal relationships that could have influenced this work.
+References
+[1] Wang, H. et al. Scientific discovery in the age of artificial intelligence. Nature 620, 47–60 (2023).
+[2] Buehler, M. J. Accelerating scientific discovery with generative knowledge extraction, graph-based representation,
+and multimodal intelligent graph reasoning. Mach. Learn.: Sci. Technol. 5, 035083 (2024).
+[3] Ghafarollahi, A. & Buehler, M. J. SciAgents: automating scientific discovery through bioinspired multi-agent
+intelligent graph reasoning. Adv. Mater. 37, 2413523 (2025).
+[4] Boiko, D. A., MacKnight, R., Kline, B. & Gomes, G. Autonomous chemical research with large language models.
+Nature 624, 570–578 (2023).
+[5] Gottweis, J. et al. Accelerating scientific discovery with Co-Scientist. Nature 655, 487–496 (2026).
+[6] Miao, J., Davis, J. R., Zhang, Y., Pritchard, J. K. & Zou, J. Reimagining research papers as interactive and reliable
+AI agents. Nature 658, 1272–1280 (2026).
+[7] The mathlib Community. The Lean mathematical library. In Proceedings of the 9th ACM SIGPLAN International
+Conference on Certified Programs and Proofs, 367–381 (ACM, 2020).
+[8] Loo, L. & Braga-Neto, U. An Agentic AI Scientific Community for Automated Neural Operator Discovery (2026).
+URL http://arxiv.org/abs/2607.12122. ArXiv:2607.12122 [cs.LG].
+[9] Huang, X. et al. CASCADE: Cumulative Agentic Skill Creation through Autonomous Development and Evolution
+(2025). URL http://arxiv.org/abs/2512.23880. ArXiv:2512.23880 [cs].
+[10] Song, K., Trotter, A. & Chen, J. Y. LLM Agent Swarm for Hypothesis-Driven Drug Discovery (2025). URL
+http://arxiv.org/abs/2504.17967. ArXiv:2504.17967 [cs.AI].
+[11] Alpöge, L. Remark (2026). URL https://alpo.ge/remark.pdf. Announcement of a Lean formalization of
+the Riemann hypothesis, developed with Claude, 20 November 2026.
+[12] Lean FRO & Mathlib Initiative. Lean verification of the Riemann Hypothesis. Lean community blog, 21 November
+2026 (2026). URL https://leanprover-community.github.io/blog/posts/riemann-hypothesis/.
+[13] de Moura, L. & Ullrich, S. The Lean 4 theorem prover and programming language. In Platzer, A. & Sutcliffe, G.
+(eds.) Automated Deduction – CADE 28, vol. 12699 of Lecture Notes in Computer Science, 625–635 (Springer,
+2021).
+14
+
+
+[14] Libbrecht, K. G. Physical dynamics of ice crystal growth. Annual Review of Materials Research 47, 271–295
+(2017).
+[15] Savage, V. M. et al. Hydraulic trade-offs and space filling enable better predictions of vascular structure and
+function in plants. Proceedings of the National Academy of Sciences 107, 22722–22727 (2010).
+[16] Stroock, A. D., Pagay, V. V., Zwieniecki, M. A. & Holbrook, N. M. The physicochemical hydrodynamics of
+vascular plants. Annual Review of Fluid Mechanics 46, 615–642 (2014).
+[17] Moulton, D. E., Oliveri, H. & Goriely, A. Multiscale integration of environmental stimuli in plant tropism produces
+complex behaviors. Proc. Natl. Acad. Sci. U.S.A. 117, 32226–32237 (2020).
+[18] Wegst, U. G. K., Bai, H., Saiz, E., Tomsia, A. P. & Ritchie, R. O. Bioinspired structural materials. Nat. Mater. 14,
+23–36 (2015).
+[19] Marom, L. & Buehler, M. J. Frontiers of biological material intelligence. MRS Bull. 50, 1492–1504 (2025).
+[20] Marom, L., Tibbits, S., Zardini, G. & Buehler, M. J. A category-theoretic framework from biological mechanics
+to engineered stimulus-response systems. J. Mech. Phys. Solids 216, 106780 (2026).
+[21] Ni, B. & Buehler, M. J. MechAgents: large language model multi-agent collaborations can solve mechanics
+problems, generate new data, and integrate knowledge. Extreme Mech. Lett. 67, 102131 (2024).
+[22] Hogan, A. et al. Knowledge graphs. ACM Comput. Surv. 54, 71:1–71:37 (2021).
+[23] Yang, H. & Buehler, M. J. Prospector: learning a compact graph traversal policy for scientific reasoning. arXiv
+preprint arXiv:2610.37121 (2026).
+[24] Hales, T. et al. A formal proof of the Kepler conjecture. Forum Math. Pi 5, e2 (2017).
+[25] Anthropic.
+Formalizing
+Fermat’s
+Last
+Theorem.
+https://www.anthropic.com/research/
+formalizing-fermats-last-theorem (2026).
+[26] Immler, F. A verified ODE solver and the Lorenz attractor. Journal of Automated Reasoning 61, 73–111 (2018).
+[27] Bobbin, M. P. et al. Formalizing chemical physics using the Lean theorem prover. Digit. Discov. 3, 264–280
+(2024).
+[28] Spivak, D. I. Category Theory for the Sciences (MIT Press, 2014).
+[29] Fong, B. & Spivak, D. I. An Invitation to Applied Category Theory: Seven Sketches in Compositionality
+(Cambridge Univ. Press, 2019).
+[30] Censi, A., Lorand, J. & Zardini, G. Applied Compositional Thinking for Engineering (2024). Work-in-progress
+book.
+[31] Selinger, P. A survey of graphical languages for monoidal categories. In Coecke, B. (ed.) New Structures for
+Physics, vol. 813 of Lecture Notes in Physics, 289–355 (Springer, Berlin, Heidelberg, 2010).
+[32] Coecke, B. & Kissinger, A. Picturing Quantum Processes: A First Course in Quantum Theory and Diagrammatic
+Reasoning (Cambridge Univ. Press, 2017).
+[33] Baez, J. C. & Fong, B. A compositional framework for passive linear networks. Theory Appl. Categ. 33,
+1158–1222 (2018).
+[34] Baez, J. C. & Pollard, B. S. A compositional framework for reaction networks. Rev. Math. Phys. 29, 1750028
+(2017).
+[35] Spivak, D. I., Giesa, T., Wood, E. & Buehler, M. J. Category theoretic analysis of hierarchical protein materials
+and social networks. PLoS ONE 6, e23911 (2011).
+[36] Giesa, T., Spivak, D. I. & Buehler, M. J. Category theory based solution for the building block replacement
+problem in materials design. Adv. Eng. Mater. 14, 810–817 (2012).
+[37] Giesa, T., Jagadeesan, R., Spivak, D. I. & Buehler, M. J. Matriarch: a Python library for materials architecture.
+ACS Biomater. Sci. Eng. 1, 1009–1015 (2015).
+[38] Brommer, D. B., Giesa, T., Spivak, D. I. & Buehler, M. J. Categorical prototyping: incorporating molecular
+mechanisms into 3D printing. Nanotechnology 27, 024002 (2016).
+[39] Wegst, U. G. K. Bending efficiency through property gradients in bamboo, palm, and wood-based composites.
+Journal of the Mechanical Behavior of Biomedical Materials 4, 744–755 (2011).
+[40] Vagner, D., Spivak, D. I. & Lerman, E. Algebras of open dynamical systems on the operad of wiring diagrams.
+Theory Appl. Categ. 30, 1793–1822 (2015).
+15
+
+
+[41] Holland, J. H. Adaptation in Natural and Artificial Systems: An Introductory Analysis with Applications to Biology,
+Control, and Artificial Intelligence (University of Michigan Press, Ann Arbor, MI, 1975).
+[42] Zhang, P. & To, A. C. Highly enhanced damping figure of merit in biomimetic hierarchical staggered composites.
+J. Appl. Mech. 81, 051015 (2014).
+[43] Sato, M., Inoue, A. & Shima, H. Bamboo-inspired optimal design for functionally graded hollow cylinders. PLOS
+ONE 12, e0175029 (2017).
+[44] Yarali, E. et al. Two-photon polymerization based 4D printing of poly(N-isopropylacrylamide) hydrogel microar-
+chitectures for reversible shape morphing. Sci. Rep. 15, 21549 (2025).
+[45] Zhang, W. et al. Mechanical design of stimuli-responsive flexible rotary joint using liquid crystal elastomers.
+Appl. Math. Mech. 46, 2221–2240 (2025).
+[46] Dhondt, G. The Finite Element Method for Three-Dimensional Thermomechanical Applications (Wiley, Chichester,
+2004).
+16
+
+
+FORMALGEN: AGENTIC AUTOFORMALIZATION AND
+VERIFICATION IN COMPOSITIONAL DESIGN
+SUPPLEMENTARY INFORMATION
+Lee Marom1
+Markus J. Buehler1,2,3,∗
+1Department of Civil and Environmental Engineering,
+2Department of Mechanical Engineering,
+3Center for Computational Science and Engineering,
+Schwarzman College of Computing,
+Massachusetts Institute of Technology, Cambridge, MA 02139, USA
+∗Corresponding author: mbuehler@mit.edu
+Supplementary Methods
+1
+Equations for reconstructed mechanisms
+1.1
+Sunflower phototropism
+For axial position s ∈[0, L] and time t, the retained relations are [1]
+τ(s) = (L −s)/U,
+q(s, t) = ηe−Qτ(s)e(t −τ(s)),
+b(s, t) = b0(s) + β
+∫︂t
+0
+q(s, ξ) dξ,
+κ(s, t) = b(s, t),
+θ(s, t) = θ0 +
+∫︂s
+0
+κ(z, t) dz,
+X(s, t) =
+∫︂s
+0
+sin θ(z, t) dz,
+Z(s, t) =
+∫︂s
+0
+cos θ(z, t) dz,
+e(t) = (px −XL) cos θL −(pz −ZL) sin θL
+√︁
+(px −XL)2 + (pz −ZL)2
+,
+y(t) = θL(t).
+(1)
+Here U > 0 is transport speed, Q ≥0 is turnover rate, η ≥0 scales the signal, and β > 0 converts auxin asymmetry
+to growth rate. The initial growth-gradient field is b0, the base angle is θ0, and subscript L denotes the tip. The light
+position (px, pz), stem length L, and radius R are fixed. The history extends to −L/U, with prehistory fixed by initial
+geometry and light position. Admissibility includes continuity, positive stiffness, nonzero tip-to-light distance, |e| ≤1,
+and |b|R < 1 in unloaded planar mechanics without autotropic straightening.
+1.2
+Bamboo radial gradient
+For wall radii 0 < ri < rw < ro and Young’s moduli 0 < Ei ≤Eo at the inner and outer surfaces, set ∆= Eo −Ei
+and h = ro −ri. The retained relations are [2]
+E(r) =
+⎧
+⎪
+⎪
+⎪
+⎨
+⎪
+⎪
+⎪
+⎩
+Ei + ∆(r −ri)2
+(rw −ri) h ,
+ri ≤r ≤rw,
+Eo −∆(ro −r)2
+(ro −rw) h ,
+rw ≤r ≤ro,
+J1 =
+∫︂ro
+ri
+E(r) r dr,
+J3 =
+∫︂ro
+ri
+E(r) r3 dr,
+
+
+Bg = πJ3,
+¯E =
+2J1
+r2o −r2
+i
+,
+Bh = π
+2 (r2
+o + r2
+i ) J1,
+χ = Bg
+Bh
+,
+Sg = c2Bg
+ℓ3 ,
+Sh = c2Bh
+ℓ3
+.
+(2)
+For a circular annulus, Bg =
+∫︁
+A E(r)y2 dA = πJ3, since y = r sin ϕ and
+∫︁2π
+0
+sin2 ϕ dϕ = π. This uses the integral
+definition in Eq. 22 of Ref. [2] and recovers Bg = Eπ(r4
+o −r4
+i )/4 for constant E. The homogeneous comparison uses
+the same section and area-mean modulus ¯E. The stiffnesses Sg, Sh assume small-strain slender-beam bending, with
+c2 = 3 for a cantilever under a transverse tip load.
+2
+Light-driven reorientation of wall fibers
+The coupling in Fig. 3b assumes that differential travel in two sliding fibers can rotate the wall reinforcement.
+Bend angle and available travel.
+At time t⋆, the tip rotates through ΘA = θ(L, t⋆) −θ(0, t⋆) =
+∫︁L
+0 κ ds relative to
+the base. Two taut, inextensible fibers are anchored at the tip and slide at the base in channels at offsets ±a. In planar
+bending the channel arc elements are (1 ∓aκ) ds, giving differential travel ∆q [3]. For transmission ratio ηt > 0 and
+reinforcing unit length lu,
+∆q = 2a ΘA,
+x = ηt |∆q|,
+∆LR = lu (1 −cD) = 2
+5 lu.
+(3)
+Here x is the available axial travel and ∆LR is the increase in axial projection required for alignment. In the oblique
+state D, the reinforcement angle is 53.13◦from the stem axis, with (cD, sD) = (3/5, 4/5). In the aligned state A,
+(cA, sA) = (1, 0). Reaching A requires x ≥∆LR. Both states have the same fiber count, length, cross-section and
+radial distribution.
+Wall law.
+For a plane-stress orthotropic layer, rotation of the in-plane stiffness tensor into the stem axes gives the
+reduced stiffnesses below, with c = cos θ and s = sin θ for reinforcement angle θ [4].
+¯Q11 = Q11c4 + 2(Q12 + 2Q66)s2c2 + Q22s4,
+¯Q22 = Q11s4 + 2(Q12 + 2Q66)s2c2 + Q22c4,
+¯Q12 = (Q11 + Q22 −4Q66)s2c2 + Q12(s4 + c4).
+(4)
+The tensor rotation gives the sum Q12(s4 + c4) in ¯Q12, restoring the addition sign omitted in Eq. 3 of Ref. [4]. The
+fibers form two families at opposite angles, so the extension-shear terms ¯Q16 and ¯Q26 cancel in the wall. The matrix is
+isotropic with M11 = M22 = Em/(1 −ν2
+m) and M12 = νmEm/(1 −ν2
+m). For fiber volume fraction V the bonded
+wall has in-plane stiffnesses Ajk = (1 −V )Mjk + V ¯Qjk(c). Under axial load the hoop stress resultant is zero, which
+gives the axial modulus
+E(V, c) = A11 −A2
+12
+A22
+.
+(5)
+Matched coupling.
+The design chooses a fiber layer whose Poisson coupling equals that of the matrix in both states,
+Q12 = νmQ22,
+¯Q12(cD) = νm ¯Q22(cD).
+(6)
+Then A12 = νmA22 for every V , and the wall modulus is affine in the fiber fraction,
+E(V, c) = Em + V
+(︁
+EL(c) −Em
+)︁
+,
+EL(c) = ¯Q11(c) −ν2
+m ¯Q22(c).
+(7)
+Set V (r) = Vog(r), where g(r) = (r −ri)2/[(rw −ri)h] in the inner wall and g(r) = 1 −(ro −r)2/[(ro −rw)h] in
+the outer wall. Substitution gives the bamboo profile of Supplementary Equation (2) in both states, with
+Ei = Em,
+Eo(c) = Em + Vo
+(︁
+EL(c) −Em
+)︁
+.
+(8)
+Supplementary Equation (2) then gives Bg and Sg at each orientation.
+Conditions and certified claims.
+The declared domain requires 0 < ri < rw < ro, Em > 0, 0 < νm <
+1
+2,
+Q11, Q22, Q66 > 0, Q11Q22 > Q2
+12, 0 < Vo < 1, ℓ> 0, c2 > 0, and the two equalities of matched coupling. It also
+requires EL(cD) ≥Em, so that the fibers at 53◦do not soften the wall, and the stiffening inequality EL(cA) > EL(cD).
+The model assumes that the available force and work exceed the requirements for rotation and that neighboring fibers
+maintain positive clearance. On this domain Lean certifies
+Eo(cA) > Eo(cD),
+Bg,A > Bg,D,
+Sg,A > Sg,D,
+(9)
+together with the dimensions, definedness, and domain preservation of every map.
+2
+
+
+Reference design.
+The reference design has ri = 20 mm, rw = 30 mm, ro = 40 mm, Em = 1.5 GPa, νm = 0.3, and
+Vo = 0.5. Its fiber layer has Q11 = 20.37 GPa, Q12 = 1.222 GPa, Q22 = 4.073 GPa, and Q66 = 2.888 GPa, which
+correspond to E1 = 20 GPa, E2 = 4 GPa, and ν12 = 0.3. These constants are a chosen target for a continuous flax-fiber
+layer that satisfies matched coupling, and they are not measured properties. The outer-wall moduli are Eo = 3.97 GPa
+at 53◦and 10.75 GPa at 0◦. For ℓ= 800 mm and c2 = 3 the stiffnesses are Sg = 35.44 and 87.20 N mm−1.
+Design search.
+None of the 44 proposed graph links directly coupled the parent mechanisms (Supplementary Table 1).
+Pass
+Design task or candidate
+Outcome
+1
+Direct connection between parents
+Source review stopped 13 attempts for a missing coupling and one
+at a quotation check.
+2
+Bistable folded element in series with the stem
+Passed source review and Lean. The researcher set it aside because
+the bamboo wall retained its original stiffness.
+3
+Free off-axis layers
+Passed Lean. At the first design point the simulated rigidity ratio
+was 0.90 against a predicted 1.35.
+4
+Bonded laminate with matched coupling
+Passed Lean (246 theorems) and the wall-rigidity test (Supplemen-
+tary Table 2).
+Supplementary Table 1: Passes of the loop for the sunflower and bamboo child.
+Corpus screen.
+The screen of 21 November 2026 required the full sequence in one indexed paper: light-induced
+bending, reorientation of reinforcement, and a resulting change in member stiffness. The matching rule was fixed before
+the search.
+3
+Simulation tests
+3.1
+Tests and outcomes
+Supplementary Table 2 gives the acceptance criteria and outcomes for the simulations described in the main Methods.
+The tip-plane and anchor-rotation tests used 13 and 12 illumination cases, respectively, with ∆q defined as the change
+in arc length at −a minus that at +a. The whole-member mesh contained 11,520 elements. The JAX bonded-strip
+model used four-node plane-stress quadrilaterals and twelve pinned fiber units in a matrix with Em = 44.7 MPa.
+For the aligned cantilevers, a shear-deformation estimate predicted stiffness shortfalls of 27%, 9%, 2% and 0.6% with
+increasing length. Supplementary Table 3 gives the simulated stiffness ratios.
+In the light tests, all 25 cases are within 0.37 mm of 2aΘA when ΘA is taken from beam theory for an axial contraction
+on one half of the tube. In the whole-member run the sliding displacement is 13.73 mm after the light step and 12.90 mm
+at a fiber tension of 20 N, which gives x = 2.15 mm against the 2 mm that the record requires for the aligned state. The
+condition holds for fiber tensions up to 41.7 N at this light level.
+3.2
+Scope of the stiffness prediction
+The wall, bundle and whole-member models prescribed the reinforcement angle. The whole-member test applied a
+transverse load perpendicular to the plane of the sliding fibers. For an in-plane load, a beam estimate gives a change in
+∆q of 0.32 mm against a 0.90 mm margin. The finer whole-member mesh and the doubled bundle count at 53◦did not
+complete. Doubling the bundle count at 0◦changed stiffness by 0.002%.
+The bonded-strip test failed both the alignment and matrix-strength criteria (Supplementary Table 2). The agent then
+prescribed intermediate angles in an intact graded wall (Supplementary Fig. 1).
+At 16.2◦and 18.1◦the simulated rigidity is 13,262 and 12,893 N m2, which is 2.18 and 2.12 times the value at 53◦and
+89% and 87% of the value at 0◦. The wall law E(V, c) = A11 −A2
+12/A22 of Section 2 agrees with all 11 solves within
+0.53%. Matched coupling, and with it the affine modulus, holds only at the two fiber states. The intermediate-angle
+sweep was exploratory.
+3
+
+
+Test
+Pass rule
+Result
+Outcome
+Wall rigidity
+Rigidity and ratio within 10%,
+mesh change below 1%
+BD = 6,090 against 6,049 N m2 (+0.68%),
+BA = 14,903 against 14,882 (+0.14%), ratio
+2.447 against 2.460, mesh change 0.19%
+Pass
+Radial modulus profile
+Each layer within 3% of the pro-
+file
+Exact to four digits at 0◦, within 1.6% at 53◦
+Pass
+Design domain
+Rigidity and ratio within 5%,
+BA > BD
+Largest error 1.77% at 53◦, 0.49% at 0◦, 1.73%
+on the ratio. Ratio from 1.66 to 4.54
+Pass
+Cantilever stiffness
+Stiffness within 5% at ℓ/ro =
+20 and 2% at 40. χ within 2%
+at 40
+Supplementary Table 3
+Pass
+Sliding displacement (tip-
+plane fit)
+Relative error at most 2%, or
+absolute error at most 0.1 mm
+for |ΘA| < 0.02 rad
+Relative errors of 2.5%, 5.4%, and 6.0% in three
+cases and an absolute error of 0.143 mm in one
+near-zero case. The lit tip section warps
+Fail
+Sliding displacement (an-
+chor rotation)
+As above
+The ratio was 1.0035–1.0095 in 10 cases. In
+the 2 cases with near-zero rotation, the absolute
+difference was below 0.01 mm
+Pass
+Whole member (fixed-
+direction tension)
+Criteria for ∆q, its change with
+fiber tension, and the stiffness
+in both states
+Change of ∆q with tension +0.0014 against
+−0.0424 mm N−1. The fixed direction gives
+the load a lever arm on the bent tip
+Fail
+Whole member (channel-
+aligned tension)
+As above
+∆q/(2aΘA) = 1.0067.
+Change with ten-
+sion −0.0415 against −0.0424 mm N−1. Stiff-
+ness 35.12 against 35.44 N mm−1. Ratio 2.413
+against 2.460
+Pass
+Fiber bundle stiffness
+Stiffness and ratio within 2%
+of the continuum wall. Change
+below 1% on doubling bundle
+count
+35.28
+against
+35.30
+and
+84.91
+against
+85.06 N mm−1.
+Ratio 2.407 against 2.410.
+Refinement complete at 0◦
+Partial
+Bonded-strip rotation
+Final angle within 2◦of align-
+ment and matrix stress within
+the 7.9 MPa strength limit
+Final angles 16.2◦–18.1◦.
+Matrix stress ex-
+ceeded the limit
+Fail
+Supplementary Table 2: Tests of the light-driven stem. Revised protocols for anchor rotation and channel-aligned tension were
+specified before the follow-up solves.
+ℓ/ro
+S/Spred, 53◦
+S/Spred, 0◦
+χ, 53◦
+χ, 0◦
+SA/SD
+5
+0.917
+0.725
+1.145
+0.958
+1.946
+10
+0.981
+0.912
+1.113
+1.094
+2.287
+20
+0.996
+0.975
+1.104
+1.143
+2.410
+40
+0.998
+0.992
+1.101
+1.157
+2.446
+Composition
+1
+1
+1.104
+1.167
+2.460
+Supplementary Table 3: Cantilever test of the reference design under a transverse tip load of 100 N. S is the simulated stiffness of
+the graded tube, and χ is its ratio to the simulated stiffness of a uniform tube of equal mean modulus.
+4
+Benchmark methods
+4.1
+Screening direct connections
+A direct connection requires a compatible donor field for every recipient input. To match field labels, quantity
+normalization removes the prefix other:
+, converts letters to lowercase, replaces consecutive nonalphanumeric
+characters with an underscore, and trims boundary underscores. The explicit alias rule assigns current_density
+to “other: current density” and “other: polarization rate, current density”. Dependencies are read from nonidentity
+assignments, and declared relations link each recorded read field to each written field as relation membership. Five
+registered mutations contribute relations, while candidate endpoints remain restricted to the 32 source compositions.
+For donor and recipient linear domain predicates LA, LB, recipient inputs IB, and type-compatible donor fields Mb,
+the joint query is
+∃x, y, pA, pB,
+LA(pA, x) ∧LB(pB, y) ∧
+⋀︂
+b∈IB
+⋁︂
+a∈Mb
+(xa = yb).
+(10)
+Fixed parameter equalities are substituted first. The scalar comparison uses exact rational outer intervals with open
+endpoints retained. The screen excluded 26,252 pairs without a matching field signature and 6,146 with unbound
+4
+
+
+Supplementary Fig. 1: Flexural rigidity of the reference design against fiber angle. Flexural rigidity B of the graded wall with the
+fibers prescribed at angle θ from the stem axis (left axis), and its ratio to the rigidity of the composition at 53◦, BD = 6,049 N m2
+(right axis). Points are finite-element solutions of the wall model at 11 angles on the 12,960-element mesh. The line is the wall
+law of Section 2 integrated over the section. The grey band spans the final angles of the twelve fiber units in the finite-strain strip
+simulation, 16.2◦to 18.1◦.
+recipient inputs. Among fully bound pairs, individual bounds excluded 136, joint constraints excluded 46, and 38
+lacked a declared domain.
+The subsequent full-domain search found a feasible state for 220 links across two runs. One Lean check used an
+additional rational bound for
+√
+2. The search returned no state for 793 links, making 220 a lower bound.
+4.2
+Fault detection in agent-generated designs
+To test which checks detect errors, we applied a scripted benchmark to five agent-generated designs: a loaded LCE rotor,
+Kelvin–Voigt additions to bone and suture, a Maxwell addition to bone, and an LCE-to-bilayer crossover. For each
+design, the script retained the original, made an algebraically equivalent rewrite, and introduced six faults separately.
+The faults changed the dimensions, a retained parent law, an assembly balance, a constitutive sign, the parameter value
+that recovers the parent response, or a context or response expression. Four additional controls disabled the added
+feature, giving 44 cases overall.
+The script screened each case at nine input values and evaluated it at 101. Independent calculations checked rotor torque
+from energy derivatives, harmonic cycle work by integrating force times end velocity, and bilayer curvature from section
+force and moment balance. To test graph serialization, we required exact recovery of each model record from its graph
+and repeated the checks. The sampling grids, tolerances and integration rules are given in mutation_benchmark.py.
+4.3
+Effect of changing one law
+Of the 32 source compositions, 24 encode their laws as static algebraic maps. For each of 195 maps, we multiplied its
+computed outputs by 1.01 and recompiled its certificate in Lean. Seven further maps only copied values. Lean rejected
+the changed map’s domain-preservation proof in 190 runs. Across 1,581 ordered pairs of distinct maps in the same
+certificate, changing one map caused the other’s proof to fail in 12 cases. All 12 involved a proof that used a theorem
+from a parallel path.
+We tested the sunflower–bamboo design separately. Each of its 11 changes caused the corresponding map’s proof to fail.
+All other map proofs continued to pass.
+4.4
+Reusing proofs across maps and mechanisms
+Within a certificate, we compared proofs assembled from previously verified maps with proofs attempted from scratch.
+The default tactics had a budget of 400,000 heartbeats per claim and proved 122 of the 233 individual map claims. The
+assembled proofs reused the work of the earlier proof-repair runs.
+5
+
+
+Across certificates, Lean accepted 5,920 assembled proofs spanning two mechanisms, 26,930 spanning three and 98,127
+spanning four. The proof-reuse plot counts 59,653 chains with a stated final-domain condition and a feasible state
+throughout the chain. For 46,180, Lean separately checked domain membership at the precomputed values. For the
+other 13,473, the feasibility calculation verified a state that included values unavailable to Lean as exact rationals.
+5
+Categorical composition and verification in Lean
+5.1
+Interfaces and maps
+For algebraic compositions, the compiler generates a Lean record for the shared parameters p and a record for the fields
+at each interface. Write V (p) for the shared parameter assumptions and DA(p, x) for the constraints on a record x at
+interface A. A map fp : A →B assigns an expression to each field of the output record. The compiler generates a
+domain-preservation theorem,
+∀p, x,
+V (p) ∧DA(p, x) =⇒DB(p, fp(x)).
+(11)
+For compatible maps fp : A →B and gp : B →C, the proof for fp supplies DB(p, fp(x)) to the proof for gp,
+establishing DC(p, gp(fp(x))).
+5.2
+Category laws and equality of paths
+For fixed admissible parameters p, the algebraic certificate turns an interface A into the Lean subtype ˆAp = {x : A |
+DA(p, x)}. An admissible arrow ˆ︁fp : ˆAp →ˆBp returns a pair consisting of the output record and its domain proof.
+The compiler emits a proof that the identity preserves the domain of each object. For composable admissible arrows
+ˆ︁fp, ˆ︁gp,ˆ︁hp, the identity and associativity laws are
+ˆ︁fp ◦id ˆ
+Ap = ˆ︁fp = id ˆ
+Bp ◦ˆ︁fp,
+(12)
+(ˆ︁hp ◦ˆ︁gp) ◦ˆ︁fp = ˆ︁hp ◦(ˆ︁gp ◦ˆ︁fp).
+(13)
+Lean proves both laws by definitional reduction (rfl). For finite-dimensional dynamical morphisms, equality reduces
+to equality of the state and input maps. The dynamical library also proves interchange for parallel composition.
+The compiler checks equality to the reference response and equality of declared parallel paths field by field.
+5.3
+Mutation operators
+In the operator formulas, A, B, . . . denote admissible interfaces at fixed parameters. Write C[−] for a diagram with a
+slot of type A →B.
+Addition.
+Given f : A →B and a new branch g: A →C, an assembly map m: B × C →Y couples their outputs.
+m ◦(f × g) ◦∆A : A →Y,
+∆A : A →A × A,
+x ↦→(x, x).
+(14)
+The assembly map and the new branch each require a domain proof.
+Substitution.
+A replacement f ′ : A →B gives C[f ′] and must satisfy the output domain for each admissible input.
+Crossover.
+A donor path d: U →W can fill the slot through explicit entry and exit maps:
+C[f]
+↦−→
+C[b ◦d ◦a],
+a: A →U,
+b: W →B.
+(15)
+The entry map a must satisfy the donor input domain, and b must return an admissible recipient output. The donor
+proof applies wherever its assumptions hold after parameter binding and application of a.
+5.4
+Dynamical morphisms
+An object S = (X, E, f) of Dyn has state space X, environment space E, and dynamics ˙x = f(x, e) [5]. FormalGen
+uses finite-dimensional real coordinate spaces and declares an admissible state domain DS ⊆X. For T = (Y, F, g),
+a morphism (α, αE): S →T has a state map α: X →Y and an environment map αE : E →F. Lean checks
+α(DS) ⊆DT , differentiability of α at each admissible state, and the simulation condition
+dαx
+(︁
+f(x, e)
+)︁
+= g
+(︁
+α(x), αE(e)
+)︁
+,
+x ∈DS,
+e ∈E.
+(16)
+The identity is (idX, idE). For a second morphism (β, βF ): T →U, the composite is (β ◦α, βF ◦αE). The chain
+rule gives the simulation condition for the composite.
+6
+
+
+Supplementary References
+[1] Moulton, D. E., Oliveri, H. & Goriely, A. Multiscale integration of environmental stimuli in plant tropism produces
+complex behaviors. Proc. Natl. Acad. Sci. U.S.A. 117, 32226–32237 (2020).
+[2] Wegst, U. G. K. Bending efficiency through property gradients in bamboo, palm, and wood-based composites.
+Journal of the Mechanical Behavior of Biomedical Materials 4, 744–755 (2011).
+[3] Gravagne, I. A. & Walker, I. D. On the kinematics of remotely-actuated continuum robots. In Proceedings of the
+2000 IEEE International Conference on Robotics and Automation, 2544–2550 (2000).
+[4] Her, S.-C. & Lin, C.-S. Deflection of cross-ply composite laminates induced by piezoelectric actuators. Sensors 10,
+719–733 (2010).
+[5] Marom, L., Tibbits, S., Zardini, G. & Buehler, M. J. A category-theoretic framework from biological mechanics to
+engineered stimulus-response systems. J. Mech. Phys. Solids 216, 106780 (2026).
+7

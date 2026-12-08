@@ -1,0 +1,1356 @@
+DUPLEX: A Dual-Plane Architecture for Monitored and Staged
+Repo-Level Code Repair
+Yinuo Deng*
+UNSW Sydney, Australia
+yinuo.deng1@unsw.edu.au
+Kaiyu Deng*
+University of Technology Sydney, Australia
+kaiyu.deng@student.uts.edu.au
+Hanchen Wang
+University of Technology Sydney, Australia
+hanchen.wang@uts.edu.au
+Longbin Lai
+Alibaba Group, China
+longbin.lailb@alibaba-inc.com
+Shiqi Yang
+Independent Researcher
+17shiqiyang@gmail.com
+Ying Zhang
+University of Technology Sydney, Australia
+ying.zhang@uts.edu.au
+Abstract
+Recent advances in large language model
+(LLM)-driven agents have significantly im-
+proved software repair automation. While state-
+of-the-art LLMs achieve strong results, main-
+stream LLMs are more affordable but often
+struggle with repo-level repair due to limited
+controllability and weak long-horizon progress
+management. We introduce DUPLEX, an end-
+to-end repo-level repair agent with a two-plane
+architecture: a Monitor Plane for stagnation
+detection and context backoff, and a Worker
+Plane for staged repair under independent con-
+texts with controlled communication. On SWE-
+bench Verified, DUPLEX improves repair ac-
+curacy by 10.0% over baseline methods with
+open-source models.
+These results demon-
+strate that agent architecture can substantially
+improve repo-level repair performance across
+open-source models of different scales.
+1
+Introduction
+Software repair is increasingly critical as codebases
+grow in scale and complexity. Typically, a bug is
+reported as an issue with a description. Upon re-
+producing, developers fix it through one or more
+commits and submit a pull request (Liu et al., 2019;
+Bludau and Pretschner, 2022). Manual debugging
+and repair are time-consuming (Hirsch, 2020; Li
+and Coblenz, 2026), and bug resolution is often
+fragmented and inefficient due to ambiguous natu-
+ral language communication (Al Hasan et al., 2025)
+and limited human resources.
+Recent advances in large language models
+(LLMs) (Achiam et al., 2023; Guo et al., 2025)
+have enabled automated software repair by inter-
+preting bug descriptions and generating fixes (Xia
+*These authors contributed equally to this work.
+and Zhang, 2024). While LLMs can reduce manual
+effort, they remain limited on complex, multi-step
+tasks that require environment interaction. Agentic
+coding uses LLMs within a structured framework
+to autonomously manage software repair, includ-
+ing code generation, context management, task ex-
+ecution, and decision-making (Yang et al., 2024;
+Zhang et al., 2024; Ma et al., 2024).
+Agentic coding allows an LLM to work on
+software engineering tasks similarly to a human
+(Jimenez et al., 2023). The LLM generates code
+and instructions, while the agent executes them
+and returns feedback in an agentic loop (Yao et al.,
+2022). Despite their promise, existing agentic sys-
+tems often suffer from coarse-grained context man-
+agement and overreliance on the underlying LLM
+for decision-making. In practice, context is often
+propagated across stages without relevance-aware
+selection, weakening its effectiveness, and the
+agent’s trajectory is largely shaped by the LLM’s
+step-by-step reasoning, making the system sensi-
+tive to model limitations and randomness.
+Repo-level tasks present more challenges than
+generating code snippets (Xia et al., 2025). We
+identify the following practical challenges: (1) Fo-
+cus loss. As the agent proceeds through a complex
+repair task, it may lose track of earlier requirements
+(Liu et al., 2024; Wang et al., 2025). Different
+stages also have different objectives, shifting the
+agent’s focus. (2) Progress stagnation. When
+an operation fails, the agent may repeat unproduc-
+tive attempts, adding irrelevant context that hinders
+progress on the core task. (3) Context relevance
+imbalance. Not all context is equally important.
+High-level strategies, such as plans, are critical, but
+low-level details from editing and testing are only
+arXiv:2611.40186v1  [cs.SE]  30 Nov 2026
+
+
+weakly relevant and can dilute decision-making
+focus. (4) Lack of post-process quality assur-
+ance. During execution, the agent may generate
+temporary files, such as scripts (Lee et al., 2025),
+and produce code that leaves room for structural im-
+provements (Dong, 2025; Sun et al., 2025). Current
+agents lack a post-repair process for cleanup and
+quality assurance, resulting in unnecessary com-
+plexity in the output (Wadhwa et al., 2024).
+To address these challenges, we propose DU-
+PLEX1, an end-to-end framework for repo-level
+repair that regulates agent behavior and improves
+long-horizon progress. DUPLEX features a two-
+plane architecture: a Monitor Plane and a Worker
+Plane. The Monitor Plane tracks repair progress,
+detects stagnation, and triggers context backoff
+when necessary. The Worker Plane has three stages:
+Reproduction, Implementation, and Quality Assur-
+ance, each with independent contexts to preserve
+stage-specific focus and limit irrelevant history
+carryover. It also uses a controlled communica-
+tion protocol that delegates low-level actions to a
+lightweight sub-agent, reducing context pollution,
+and supports cross-stage querying and consensus.
+The contributions of our work are as follows:
+• We analyze trajectories of widely used soft-
+ware engineering agents to identify weak-
+nesses in task understanding and behavior con-
+trol, providing insights for improvement.
+• We propose DUPLEX, an end-to-end repo-
+level repair agent with a two-plane architec-
+ture: a Monitor Plane for stagnation detection
+and context backoff, and a Worker Plane for
+staged repair under independent contexts with
+controlled communication.
+• We evaluate DUPLEX on SWE-bench Ver-
+ified (Jimenez et al., 2023) and demonstrate
+improved end-to-end performance.
+2
+Trajectory Analysis
+Example 1: Stagnation (django__django-11400)
+{
+"role": "assistant",
+"content": "THOUGHT: There are still issues
+with the formatting. Let me try to fix the
+indentation and line break manually:\n\n```
+bash\nsed -i '482s/foo.*/bar/' some/path.py
+```"
+} ... (repeats 99 times)
+In this section, we analyze trajectories from the
+public SWE-bench evaluation records2 to iden-
+1https://github.com/dynos01/duplex.
+2https://github.com/SWE-bench/experiments
+tify recurring failure patterns in repo-level repair.
+We focus on runs produced by mini-swe-agent
+with Qwen3-Coder-480B-A35B-Instruct as the
+model. According to the published records, this
+run resolves 277 out of 500 instances (55.4%). Our
+analysis focuses on these unresolved ones. Rather
+than treating failure as merely an outcome, we
+examine the dominant behaviors that repeatedly
+appear before failure. The analysis reveals three
+common issues: stagnation in local loops, degra-
+dation of prompt compliance over long horizons,
+and final patches that are not review-ready. These
+observations directly motivate our design.
+Finding 1: Agent trapped in long local loops (Ex-
+ample 1).
+Among the 223 unresolved instances,
+211 (94.6%) exhibit clear repeated local behavior,
+with 205 (91.9%) showing particularly persistent
+patterns of repetition across multiple steps. These
+loops typically include repeated edits to the same
+file or code region, repeated execution of similar
+commands, repeated local testing, or prolonged
+fixation on a narrow part of the repository. Such be-
+havior indicates that the agent can remain trapped
+in a local area for a long time without generating
+new evidence or making substantial progress to-
+ward a validated fix.
+Example 2: Rule Violation (django__django-11276)
+{
+"content": "... DO NOT MODIFY: Tests,
+configuration files (pyproject.toml, setup.
+cfg, etc.) ..."
+},
+{
+"content": "THOUGHT: I need to update line
+30 in the test file to expect `&#x27`
+instead of `&#39`. Let me make that change:\
+n\n```bash\nsed -i '30s/&#39;/\\&#x27;/' ./
+tests/utils_tests/test_html.py\n```"
+}
+Finding 2: Prompt compliance degrades (Exam-
+ple 2).
+We identify 113 failed instances (50.7%
+of unresolved cases) whose first explicit rule viola-
+tion occurs near the beginning. 61 cases produce
+multiple bash blocks despite a one-block require-
+ment, 19 omit the required bash block, 1 omits
+the required THOUGHT field, and 32 modify repos-
+itory test files despite explicit instructions not to
+do so. This pattern suggests that prompt-following
+failures are not only caused by poor initial under-
+standing, but also by gradual control loss as the
+context grows and high-level constraints become
+diluted by accumulated interaction history.
+
+
+Reproduction Stage
+Independent
+Context #1
+Task:
+Reproduce &
+Define Baseline
+Issue
+Description
+Independent
+Context #2
+Task:
+Generate &
+Verify
+Implementation Stage
+Independent
+Context #3
+Task:
+Cleanup &
+Refactor
+Quality Assurance Stage
+Artifact
+Reproducing &
+Eval. Report
+Patch
+Artifact
+Draft Patch &
+Impl. Report
+Worker Plane
+Monitor Plane
+Stagnation
+Detection
+Backoff
+Executor
+On Stagnation
+On Progression
+Trajectory Stash
+Source Code (Git)
+LLM Context
+Store
+Load
+Code
+Context
+Check
+Backoff
+Live Env.
+Figure 1: The architecture of DUPLEX.
+Example 3: Bad Patch (sphinx-doc__sphinx-9229)
+{
+"submission": "diff --git a/_build/html/.
+doctrees/CONTRIBUTING.doctree b/_build/html
+/.doctrees/CONTRIBUTING.doctree\nnew file
+mode 100644\nindex 000000000..089ce55f7\
+nBinary files /dev/null and b/_build/html/.
+doctrees/CONTRIBUTING.doctree differ..."
+}
+(1,136 changes, 367 binaries, len = 15,271,127)
+Finding 3: Patches are often not review-ready
+(Example 3).
+Among the 223 unresolved cases,
+202 (90.6%) have a patch, and 162 of these patches
+(80.2%) contain non-essential artifacts. Common
+examples include temporary debugging scripts,
+generated files, and other auxiliary outputs that
+should not appear in a final submission. This pat-
+tern indicates that producing a candidate fix is not
+sufficient on its own: a practical repair agent also
+needs a dedicated post-repair process for cleanup,
+consolidation, and patch-quality improvement.
+Implication for our design.
+These findings sug-
+gest that a practical repo-level repair agent needs
+explicit trajectory monitoring to detect stagnation,
+context management that prevents long, noisy histo-
+ries from overwhelming the model, and a dedicated
+post-repair stage that cleans temporary artifacts
+and improves patch quality. These observations
+directly motivate the Monitor Plane and the three-
+stage Worker Plane of DUPLEX.
+3
+The DUPLEX Architecture
+In this section, we present DUPLEX to address the
+challenges identified in Section 2. Figure 1 shows
+the architecture of DUPLEX, which consists of
+two logical planes: a Monitor Plane and a Worker
+Plane. The two planes interact in an interleaved
+manner: after each LLM invocation in the Worker
+Plane, the Monitor Plane inspects the current con-
+text and may edit it before the next step.
+3.1
+Design Rationale
+DUPLEX is motivated by real-world software de-
+velopment workflows involving both supervision
+and execution. Developers typically first repro-
+duce and understand the issue, then implement a
+fix, and finally validate the patch for integration
+(Vyas et al., 2014; Li and Coblenz, 2026). Effec-
+tive repair also depends on a higher-level process
+that monitors progress and decides when to revise
+direction. These responsibilities are distinct and
+require different forms of reasoning.
+This motivates our two-plane architecture. The
+Worker Plane handles execution and is divided into
+three stages (Reproduction, Implementation, and
+Quality Assurance) that reflect the natural phases of
+debugging and patch development. Each stage op-
+erates in an independent context to maintain focus
+and reduce interference from irrelevant details accu-
+mulated elsewhere. In contrast, the Monitor Plane
+oversees the long-horizon repair trajectory, detects
+stagnation, and triggers context backoff when nec-
+essary. Inspired by collaborative engineering prac-
+tice, DUPLEX allows stages to delegate low-level
+editing and verification to a lightweight sub-agent,
+and enables later stages to query or challenge key
+conclusions from earlier stages before advancing.
+Together, these choices align the agent with real
+software repair workflows and improve focus, con-
+trollability, and robustness in repo-level tasks.
+3.2
+Monitor Plane
+The Monitor Plane provides trajectory-level control
+of the repair process. Its main purpose is to detect
+
+
+stagnation, where the agent stays stuck in a lo-
+cal problem area for too long and repeatedly makes
+attempts without substantial progress. Here, stagna-
+tion does not simply mean the bug remains unfixed;
+rather, it refers to a recent trajectory that fails to
+generate new evidence, improve understanding of
+the fault, or move the repair process closer to a vali-
+dated patch. This behavior is common in repo-level
+repair, where repeated edits, command executions,
+and verification attempts can quickly accumulate
+as noise and weaken later decision-making.
+To address this issue, the Monitor Plane period-
+ically evaluates recent progress while remaining
+interleaved with the Worker Plane. Specifically,
+it is invoked every m Worker Plane steps. For
+periodic progress assessment, the Monitor Plane
+uses two parameters: an inspection interval m
+(default m = 5), which specifies how often to
+check progress, and a lookback window n (de-
+fault n = 15), which specifies how many recent
+steps to consider. At each inspection point, the
+Monitor Plane evaluates the most recent n steps
+through a dedicated evaluation LLM call to de-
+termine whether they contain substantial progress.
+When stagnation is detected, the Monitor Plane
+triggers a backoff operation. The evaluator defaults
+to keeping the current trajectory and considers roll-
+back only for strict repeated error loops, sustained
+task drift, or unrecovered source corruption. Ordi-
+nary command failures or strategy changes alone
+do not trigger rollback. When rollback is selected,
+it chooses a valid step-aligned checkpoint and pro-
+vides recovery advice, while invalid targets or mal-
+formed judgments default to keeping the current
+state.
+A backoff operation restores the agent to an ear-
+lier checkpoint containing both the context state
+and the source-code state. The context state is
+recovered by truncating the interaction history to
+the target step, removing recent low-value reason-
+ing and execution noise. The source-code state is
+recovered using git: each agent step produces a
+commit, and the Monitor Plane tracks the mapping
+from trajectory steps to commits. When backoff
+is triggered, the repository is reset to the selected
+step using git, while the context is rolled back to
+the same point. By jointly reverting context and
+code, the Monitor Plane lets the agent resume ex-
+ploration from a clean state and prevents ineffective
+local attempts from dominating future decisions.
+3.3
+Worker Plane
+The Worker Plane handles the execution side of
+repo-level repair. It organizes repair into three
+stages: Reproduction, Implementation, and Quality
+Assurance. These stages have distinct objectives
+and therefore use dedicated contexts rather than
+a shared one. Compared with monolithic agent
+designs, this decomposition reduces interference
+from irrelevant history and provides a clear scheme
+for artifact handoff and controlled communication.
+Each stage in the Worker Plane uses an indepen-
+dent context rather than inheriting the full history
+from previous stages. This design reflects that the
+three stages pursue different objectives and there-
+fore require different working memories. A context
+useful for constructing a reproduction script may be
+far less relevant when implementing the fix, while
+implementation-specific reasoning may be unnec-
+essary or even distracting during quality assurance.
+Therefore, when a new stage begins, its context is
+reset and initialized with a stage-specific prompt to
+re-anchor the agent to the current objective.
+To transfer knowledge across stages without car-
+rying over the full context, DUPLEX adopts a
+structured handoff mechanism. At the end of each
+stage, the agent stores outputs such as scripts and
+reports in designated locations. These condensed
+artifacts serve as task-relevant knowledge that al-
+lows the next stage to quickly recover the problem
+and begin substantive work in a clean context.
+The three stages are as follows:
+• Reproduction Stage bridges the gap between the
+natural-language issue description and a machine-
+verifiable specification. After interpreting the
+issue and exploring the repository, it produces a
+test script as the canonical reproduction baseline,
+along with a report that reformulates the issue in
+a more technical and operational manner.
+• Implementation Stage produces a fix that satis-
+fies the reproduction baseline. Before modifying
+the codebase, it reviews the test script and re-
+production report to confirm the repair direction,
+and may request clarification or locally refine its
+working interpretation of these artifacts if fur-
+ther auditing is needed. It concludes once the
+candidate patch passes the reproduction script.
+• Quality Assurance Stage refines the candidate
+fix into a high-quality final patch. The repair
+process may leave behind temporary scripts, un-
+used code, auxiliary files, or other artifacts that
+should not appear in the final submission. More-
+
+
+over, LLM-generated code may be functionally
+correct but structurally non-idiomatic. This stage
+performs cleanup and refactoring, including re-
+moving unnecessary files such as binaries.
+While this decomposition improves focus, a
+purely static workflow would oversimplify real
+workloads. Practically, later phases may need to
+revisit earlier interpretations, and high-level rea-
+soning requires low-level execution support. A
+strict pipeline risks losing flexibility. Therefore,
+DUPLEX incorporates a communication mech-
+anism in the Worker Plane, which serves two
+purposes: controlled later-to-earlier stage con-
+sultation when clarification or reconciliation is
+needed, and low-level operation delegation to a
+lightweight sub-agent so that the main stage agent
+remains focused on high-level reasoning rather than
+tool-specific parameters.
+(a) Cross-Stage Consultation
+Reproduction
+Stage
+Implementation
+Stage
+Quality Assurance
+Stage
+Query
+Query
+(b) Lightweight Sub-Agent Delegation
+Env.
+(Sys. Shell)
+Low-level Op
+Sub-Agent
+Patch Gen.
+Exec. & Eval.
+Stage Agent
+Low-level
+Op
+Shell
+Command
+Execution
+Result
+On-demand
+Spawn &
+Request in NL
+Exec. Result
+Summary
+Query
+Figure 2: Communication mechanism of DUPLEX.
+Cross-stage consultation.
+Although stages in
+DUPLEX run in separate contexts, later stages
+may still need to query or challenge earlier con-
+clusions. For example, later stages may question
+the issue interpretation, and therefore need a way
+to query or challenge the previous stages before
+proceeding.
+To support this, we retain a com-
+pleted stage as a consultable reasoning unit after
+execution ends. When such a query arises, the
+system provides the LLM with the preserved con-
+text, a question-answering prompt, and the query.
+From the agent’s perspective, the previous stages
+remain available only in a query-only role: they
+no longer interact with the environment or execute
+commands, and only answer questions about their
+earlier reasoning. This process is shown in the up-
+per part of Figure 2. This design preserves context
+isolation across stages while allowing later stages
+to recover missing rationale and reconcile interpre-
+tations before proceeding.
+Lightweight sub-agent delegation.
+In conven-
+tional ReAct-style agents, code editing, command
+Table 1: Main stage agent state machine.
+State
+Allowed actions
+Transition
+Normal
+shell; consult earlier
+stage;
+spawn child;
+submit
+spawn →Waiting;
+submit →Submitted
+Waiting
+review child report; re-
+ply queries
+accept →Reflect;
+discard/rework
+→
+Waiting
+Reflect
+state update
+done →Normal
+Submitted reply queries only
+no further exec.
+execution, and result verification are typically per-
+formed in the same context as exploration and rea-
+soning. However, in repo-level repair, these low-
+level operations are often only instrumental to a
+higher-level goal, such as testing whether a fix
+works. Moreover, because LLM-generated edit-
+ing instructions are not always precise on the first
+attempt, editing and verification may require mul-
+tiple retries, causing low-value operational details
+to accumulate in the main context. To reduce this
+interference, DUPLEX introduces a lightweight
+sub-agent for source-code editing and validation.
+As shown in the lower part of Figure 2, when a
+stage needs to modify a file and check the outcome,
+the main stage agent communicates the intended
+edit and the validation procedure to the sub-agent
+in natural language. The sub-agent then carries out
+low-level operations, such as applying edits, run-
+ning commands, and collecting outputs, and reports
+the result to the main stage agent. The parent agent
+may accept the result, discard it, or request rework,
+while the sub-agent may also ask the parent stage
+for clarification. When a proposed modification
+is accepted, the parent stage records a brief state
+update before continuing, summarizing the current
+project status, the immediate goal, and whether
+the current repair direction may be drifting. The
+sub-agent is invoked on demand and terminated
+once the result has been resolved. This design sep-
+arates high-level reasoning from low-level action
+realization, allowing the main stage agent to remain
+focused on diagnosis, decision-making, and repair
+strategy while reducing context pollution from re-
+peated operational attempts.
+State-machine enforcement.
+To make commu-
+nication controlled rather than free-form, DU-
+PLEX constrains both the main stage agent and
+the lightweight sub-agent with explicit finite-state
+interaction rules. Tables 1 and 2 summarize the
+allowed actions and transitions for the two roles.
+This design keeps inter-stage consultation and dele-
+
+
+Table 2: Lightweight sub-agent state machine.
+State
+Allowed actions
+Transition
+Active
+shell;
+ask/challenge
+parent; report
+report →Reported
+Reported
+await parent decision
+accept/discard
+→
+Terminated; rework
+→Active
+Terminated none
+end
+gated low-level execution focused, reviewable, and
+resistant to unnecessary context growth.
+Taken together, these design choices make the
+Worker Plane a controlled yet flexible execution
+framework for repo-level repair. Stage decompo-
+sition and independent contexts preserve phase-
+specific focus, structured handoff artifacts transfer
+condensed knowledge, and controlled communica-
+tion restores the flexibility missing in a strictly lin-
+ear pipeline. As a result, the Worker Plane supports
+not only issue reproduction and fix implementation,
+but also the refinement of the final patch into a
+more maintainable form. Overall, the Worker Plane
+and Monitor Plane together establish two comple-
+mentary loops. They realize an implementation-
+evaluation loop by coupling staged repair and exe-
+cutable verification with trajectory-level progress
+control, and a correctness-maintainability loop by
+coupling validated fixing with controlled refine-
+ment into review-ready patches.
+4
+Evaluation
+In this section, we conduct extensive experiments
+on the dataset of SWE-bench Verified to evaluate
+the performance of DUPLEX. We aim to answer
+the following research questions:
+RQ1. How effective is DUPLEX?
+RQ2. How compact are DUPLEX patches?
+RQ3. How does each component of DUPLEX
+affect the end-to-end results?
+4.1
+Experimental Setup
+Dataset.
+We evaluate DUPLEX using the SWE-
+bench Verified (Jimenez et al., 2023) dataset, which
+is widely used across various works, thus providing
+a fair comparison base. This dataset is a human-
+validated subset of the original SWE-bench and
+contains 500 Python test cases across 12 repos.
+These test cases are generated from real-world
+GitHub issues and corresponding pull requests.
+Baseline.
+We compare DUPLEX against the
+original
+mini-swe-agent,
+SWE-agent
+(Yang
+et al., 2024), AutoCodeRover (Zhang et al.,
+2024), and OpenHands (Wang et al., 2024b).
+We use three open-source models in our ex-
+periments: Qwen3-Coder-480B-A35B-Instruct
+(Team, 2025), gpt-oss-120b (Agarwal et al.,
+2025), and GLM-4.7-Flash (Team et al., 2025).
+For SWE-agent, we employ the bash-only profile,
+whereas for all other agents, the default prompt or
+profile is retained. Each agent is allotted a maxi-
+mum of 100 steps per task. We use default model
+parameters across all experiments.
+Artifact Use.
+All existing and created artifacts
+are used or released for research evaluation and
+reproduction under their applicable public terms.
+4.2
+RQ1: Effectiveness
+In this subsection, we present the end-to-end perfor-
+mance of DUPLEX and comparable code-repair
+agents to discuss the effectiveness of our work.
+Table 3 summarizes the overall performance of
+each agent-model combination on the SWE-bench
+Verified dataset. Overall, DUPLEX achieves the
+highest end-to-end success rate under all three
+open-source models considered in this study.
+With Qwen3-Coder-480B-A35B-Instruct as
+the
+backbone
+model,
+DUPLEX
+reaches
+a
+65.4% end-to-end task success rate, exceeding
+mini-swe-agent (55.4%), SWE-agent (44.2%),
+AutoCodeRover (44.2%), and OpenHands (52.4%).
+The margin over the strongest baseline is 10.0 per-
+centage points. At the repository level, it ranks
+first or tied first on 11 of the 12 repos, with no-
+table results on pytest (84.2%), sklearn (84.4%),
+sphinx (54.5%), and sympy (66.7%).
+This pattern also holds for the two rela-
+tively lightweight open-source models.
+With
+gpt-oss-120b, DUPLEX achieves 38.0%, com-
+pared with 26.0% for mini-swe-agent, 20.8%
+for SWE-agent, and 12.6% for AutoCodeRover;
+it ranks first or tied first on all 12 repos. With
+GLM-4.7-Flash, DUPLEX reaches 51.6%, higher
+than 46.2% for mini-swe-agent, 47.8% for
+SWE-agent, and 29.4% for AutoCodeRover; it
+ranks first or tied first on 9 of the 12 repos, in-
+cluding pytest (73.7%) and sympy (50.7%).
+Therefore, we conclude that the results indi-
+cate that the overall advantage of DUPLEX is
+consistent across open-source backbones of dif-
+ferent scales.
+We will discuss how DUPLEX
+achieves this performance in the following sub-
+sections. Across the three backbone settings, DU-
+PLEX improves the resolved rate by 3.8-12.0 per-
+centage points over the strongest baseline, with a
+
+
+Table 3: Per-repository evaluation results of RQ1 on SWE-bench Verified. Each cell reports the success rate.
+Qwen = Qwen3-Coder-480B-A35B-Instruct, GPT = gpt-oss-120b, and GLM = GLM-4.7-Flash. MSA =
+mini-swe-agent. SWA = SWE-agent. ACR = AutoCodeRover. OH = OpenHands. OURS = DUPLEX.
+Model Agent astropy django matplotlib mwaskom pallets
+psf
+pydata pylint pytest sklearn sphinx sympy TOTAL
+(22)
+(231)
+(34)
+(2)
+(1)
+(8)
+(22)
+(10)
+(19)
+(32)
+(44)
+(75)
+(500)
+Qwen
+MSA
+45.5% 58.0%
+58.8%
+0.0%
+100.0% 50.0% 68.2% 10.0% 47.4% 68.8% 36.4% 60.0% 55.4%
+SWA
+27.3% 48.5%
+32.4%
+0.0%
+100.0% 12.5% 40.9% 10.0% 57.9% 68.8% 20.5% 50.7% 44.2%
+ACR
+22.7% 50.2%
+35.3%
+0.0%
+100.0% 37.5% 50.0% 20.0% 42.1% 53.1% 25.0% 46.7% 44.2%
+OH†
+13.6% 65.8%
+50.0%
+0.0%
+100.0% 0.0% 81.8% 20.0% 57.9% 81.2% 0.0% 42.7% 52.4%
+OURS 45.5% 66.7%
+58.8%
+0.0%
+100.0% 75.0% 77.3% 20.0% 84.2% 84.4% 54.5% 66.7% 65.4%
+GPT
+MSA
+18.2% 29.0%
+29.4%
+0.0%
+0.0%
+50.0% 27.3% 10.0% 42.1% 28.1% 11.4% 21.3% 26.0%
+SWA
+9.1% 22.1%
+11.8%
+0.0%
+0.0%
+25.0% 40.9% 10.0% 31.6% 34.4% 4.5% 21.3% 20.8%
+ACR
+0.0% 22.1%
+5.9%
+0.0%
+0.0%
+0.0% 18.2% 0.0%
+0.0%
+6.2%
+0.0%
+5.3%
+12.6%
+OURS 36.4% 39.0%
+35.3%
+0.0%
+0.0% 62.5% 40.9% 20.0% 47.4% 37.5% 20.5% 45.3% 38.0%
+GLM
+MSA
+40.9% 48.1%
+35.3%
+0.0%
+100.0% 50.0% 54.5% 20.0% 63.2% 65.6% 43.2% 37.3% 46.2%
+SWA
+40.9% 51.5%
+23.5%
+0.0%
+0.0%
+50.0% 63.6% 20.0% 68.4% 71.9% 27.3% 46.7% 47.8%
+ACR
+27.3% 31.6%
+29.4%
+0.0%
+100.0% 37.5% 36.4% 30.0% 15.8% 59.4% 11.4% 21.3% 29.4%
+OURS 36.4% 51.1%
+47.1%
+0.0%
+100.0% 62.5% 63.6% 30.0% 73.7% 71.9% 40.9% 50.7% 51.6%
+† OpenHands is a complex framework with sophisticated control flows. With lightweight models, we observe repeated parsing
+failures and very limited progress. Therefore, OpenHands is only reported with Qwen3-Coder-480B-A35B-Instruct.
+mean framework-recorded inference cost of $1.014
+per attempted task.
+4.3
+RQ2: Patch Compactness
+In software development, overly long pull requests
+can reduce reviewers’ willingness to perform thor-
+ough code reviews. Patch compactness is therefore
+a relevant practical property, particularly because
+LLM-generated patches may contain redundant
+components (Abbassi et al., 2025; Santa Molison
+et al., 2025). However, byte size captures only com-
+pactness; it does not directly measure correctness,
+maintainability, security, or human review effort.
+We report the mean, median, and 90th percentile
+of patch sizes, measured in bytes, for successful
+cases under each agent-model combination. Be-
+cause different agents may solve different subsets
+of instances, these conditional statistics can reflect
+both patch-generation behavior and task mix. We
+therefore treat them as a descriptive comparison
+of successful-patch compactness rather than a con-
+trolled estimate of patch quality.
+Table 4 shows that the successful patches pro-
+duced by DUPLEX generally have lower median
+and 90th-percentile sizes than those produced by
+mini-swe-agent and SWE-agent across the three
+backbones. AutoCodeRover remains more com-
+pact on most reported statistics, so DUPLEX
+does not consistently produce the smallest patches.
+These results should be read alongside the repair
+rates in RQ1 as two separate properties of the evalu-
+ated systems. They show that successful DUPLEX
+patches are generally compact, but do not establish
+Table 4: Patch-size statistics for successful repairs, in
+bytes.
+Model
+Agent
+Mean
+Median
+P90
+Qwen
+MSA
+78,026
+6,723
+84,076
+SWA
+72,033
+16,753
+119,421
+ACR
+1,283
+934
+2,532
+OH†
+10,273
+3,052
+23,463
+OURS
+2,231
+996
+3,607
+GPT
+MSA
+212,466
+2,261
+23,778
+SWA
+220,956
+2,884
+21,897
+ACR
+1,518
+1,389
+2,331
+OURS
+53,614
+1,127
+4,494
+GLM
+MSA
+5,822
+1,242
+13,431
+SWA
+61,411
+19,607
+105,168
+ACR
+1,095
+814
+1,992
+OURS
+1,374
+837
+2560
+† OpenHands is reported only with Qwen; see Table 3.
+review readiness or isolate the causal effect of the
+QA stage.
+4.4
+RQ3: Ablation Study
+To understand the contribution of each com-
+ponent
+in
+DUPLEX,
+we
+conduct
+an
+ab-
+lation
+study
+on
+SWE-bench
+Verified
+using
+Qwen3-Coder-480B-A35B-Instruct.
+We pro-
+gressively remove key components from the full
+system, including the Worker Plane stage decompo-
+sition, the Monitor Plane, and the controlled com-
+munication mechanism, and report the end-to-end
+repair performance in Figure 3.
+Figure 3 shows that the full DUPLEX system
+achieves the strongest performance, solving 327
+instances (65.4%). Removing individual compo-
+nents consistently reduces performance. Without
+Worker Plane stages, the score drops to 317 solved
+
+
+260
+280
+300
+320
+340
+Solved Instances
+Full
+No Stages
+No Comm.
++ No MP
+No MP
+No Comm.
+No Stages
++ No MP
+No Stages
++ No Comm.
+Original
+mini-swe-agent
+327
+(65.4%)
+317
+(63.4%)
+315
+(63.0%)
+315
+(63.0%)
+313
+(62.6%)
+308
+(61.6%)
+284
+(56.8%)
+276
+(55.2%)
+Figure
+3:
+Ablation
+study
+of
+DUPLEX
+with
+Qwen3-Coder-480B-A35B-Instruct on SWE-bench
+Verified. "Comm." and "MP" denote Communication
+Mechanism, and Monitor Plane, respectively.
+instances (63.4%), indicating that stage decompo-
+sition helps preserve phase-specific focus across re-
+production, implementation, and quality assurance.
+Removing the Monitor Plane reduces the result
+to 315 instances (63.0%), a 2.4-percentage-point
+decrease under the default configuration (m = 5,
+n = 15). Removing the communication mecha-
+nism leads to 313 solved instances (62.6%), the
+largest single-component drop, showing the impor-
+tance of controlled cross-stage consultation and
+delegated low-level execution.
+The combined ablations further highlight the in-
+teraction among the components. Removing both
+the communication mechanism and the Monitor
+Plane solves 315 instances (63.0%), while remov-
+ing the stages and the Monitor Plane solves 308
+instances (61.6%). The largest degradation occurs
+when both stage decomposition and communica-
+tion are removed, where performance drops to
+284 instances (56.8%), approaching the original
+mini-swe-agent baseline. Overall, these results
+show that the gain of DUPLEX does not come
+from a single component, but from the combined
+effect of staged repair, trajectory monitoring, and
+controlled communication.
+5
+Related Works
+Recent progress in software engineering has led
+to a broad range of approaches for software repair,
+ranging from traditional analysis-based methods
+to recent LLM-driven systems. In this section, we
+briefly review the lines of research relevant to our
+work, including traditional software repair, agentic
+software repair, and agentless repair methods.
+Traditional Automatic Software Repair.
+Tra-
+ditional automatic software repair bases on rule-
+based transformations, search-based mutation, and
+program analysis to generate patches (Le Goues
+et al., 2011; Nguyen et al., 2013; Mechtaev et al.,
+2016). However, these methods are usually de-
+signed for narrow bug classes or constrained set-
+tings, making them less effective for complex repo-
+level issues described in natural language.
+Agentic Software Repair.
+With the rise of LLMs
+and ReAct-style agent structures (Yao et al., 2022),
+software repair has increasingly shifted toward in-
+teractive agents that interleave reasoning and ac-
+tion on real repositories. Representative works
+include multi-agent systems such as MAGIS (Tao
+et al., 2024) and AutoCodeRover (Zhang et al.,
+2024), simple ReAct-style agents such as SWE-
+agent and mini-swe-agent (Yang et al., 2024), and
+inference-scaled agents such as DARS (Aggarwal
+et al., 2025). Industrial efforts include Alibaba
+LingmaAgent (Ma et al., 2025) and Trae (Gao
+et al., 2025). Our work DUPLEX belongs to this
+category. Related agentic platforms include Open-
+Hands (Wang et al., 2024b) and Refact.ai3.
+Some works focus on specific stages of issue
+resolution rather than end-to-end repair. For is-
+sue localization, BLAZE (Chakraborty et al., 2025)
+uses dynamic code segmentation and Meta-RAG
+(Tawosi et al., 2025) uses multi-agent retrieval.
+AEGIS (Wang et al., 2024a) focuses on issue under-
+standing and script generation. To improve reposi-
+tory understanding and source code indexing, some
+agentic systems adopt graph-based representations
+that model relations among code elements, such as
+function calls, inheritance, and control flow. Al-
+ibaba LingmaAgent (Ma et al., 2025), Codexgraph
+(Liu et al., 2025), and RepoGraph (Ouyang et al.,
+2024) all use graphs to support repository under-
+standing at different levels. Some industrial sys-
+tems, such as Claude Code4, do not explicitly orga-
+nize codes, but rely on command-line tools.
+Unlike prior systems that address individual
+aspects of agentic repair, DUPLEX integrates
+trajectory-level monitoring, step-aligned context
+and code restoration, stage-isolated execution,
+structured artifact handoff, controlled cross-stage
+communication, and dedicated quality assurance
+into a unified repair workflow. While Agentless
+adopts predefined repair stages, MAGIS uses role-
+based collaboration, AutoCodeRover separates re-
+trieval and patch generation, and OpenHands sup-
+ports delegated tool execution, DUPLEX connects
+these mechanisms through a unified control path
+3https://refact.ai/
+4https://claude.ai/
+
+
+that coordinates monitoring, repair, and post-repair
+refinement.
+Agentless Methods.
+In contrast to agentic ap-
+proaches, agentless methods resolve issues without
+interactive agent execution. For example, Agent-
+less (Xia et al., 2025) decomposes issue resolu-
+tion into a sequence of predefined phases, while
+SWE-Fixer (Xie et al., 2025) trains lightweight
+open-source LLMs for software engineering with
+dedicated file retrieval and code editing modules.
+To improve source code indexing, existing methods
+also adopt tree-based representations that summa-
+rize repository structure and provide LLMs with
+layout information. Agentless (Xia et al., 2025)
+uses such a tree-based representation, an approach
+later adopted by many agentless works.
+6
+Conclusion
+In this paper, we introduced DUPLEX, an end-
+to-end repo-level code repair agent with a two-
+plane architecture for improved controllability in
+long-horizon repair. The Monitor Plane provides
+trajectory-level progress control through stagnation
+detection and context backoff, while the Worker
+Plane organizes repair into independent stages with
+controlled communication. Experiments show that
+DUPLEX consistently improves end-to-end repair
+performance across multiple open-source backbone
+models and outperforms strong baselines by a clear
+margin. Overall, the results suggest that effective
+repo-level repair depends not only on model ca-
+pability, but also on agent architectures that better
+manage focus, progress, and patch quality.
+7
+Limitations
+Although DUPLEX improves repo-level code re-
+pair across multiple open-source backbone models,
+it still has several limitations. First, our evaluation
+is conducted on SWE-bench Verified, which mainly
+consists of Python repositories and benchmark-
+style issue resolutions. Therefore, the results may
+not fully reflect performance on other programming
+languages, larger industrial codebases, or tasks that
+require complex non-code changes. Second, DU-
+PLEX relies on executable feedback, such as repro-
+duction scripts and tests. When the available tests
+are incomplete or when the issue cannot be reliably
+reproduced, the agent may still produce patches
+that appear correct under the benchmark protocol
+but fail to address the underlying problem. Third,
+the Monitor Plane and staged Worker Plane intro-
+duce additional LLM calls and control overhead,
+which may increase cost and latency compared
+with simpler agents.
+As DUPLEX executes commands and modifies
+repositories, practical deployments should use a
+least-privilege sandbox, such as bubblewrap5, ex-
+posing only the task repository and required tools.
+Separately, because model-generated patches may
+be incorrect or insecure even when they pass avail-
+able tests, they should undergo human review be-
+fore merging.
+References
+Altaf Allah Abbassi, Leuson Da Silva, Amin Nikanjam,
+and Foutse Khomh. 2025. A taxonomy of inefficien-
+cies in llm-generated python code. In 2025 IEEE
+International Conference on Software Maintenance
+and Evolution (ICSME), pages 393–404. IEEE.
+Josh Achiam, Steven Adler, Sandhini Agarwal, Lama
+Ahmad, Ilge Akkaya, Florencia Leoni Aleman,
+Diogo Almeida, Janko Altenschmidt, Sam Altman,
+Shyamal Anadkat, and 1 others. 2023. Gpt-4 techni-
+cal report. arXiv preprint arXiv:2303.08774.
+Sandhini Agarwal, Lama Ahmad, Jason Ai, Sam Alt-
+man, Andy Applebaum, Edwin Arbus, Rahul K
+Arora, Yu Bai, Bowen Baker, Haiming Bao, and 1
+others. 2025. gpt-oss-120b & gpt-oss-20b model
+card. arXiv preprint arXiv:2508.10925.
+Vaibhav Aggarwal, Ojasv Kamal, Abhinav Japesh, Zhi-
+jing Jin, and Bernhard Schölkopf. 2025. Dars: Dy-
+namic action re-sampling to enhance coding agent
+performance by adaptive tree traversal. In Proceed-
+ings of the 63rd Annual Meeting of the Association
+for Computational Linguistics (Volume 1: Long Pa-
+pers), pages 19808–19855.
+Alif Al Hasan, Subarna Saha, Mia Mohammad Imran,
+and Tarannum Shaila Zaman. 2025. Llput: Investigat-
+ing large language models for bug report-based input
+generation. In Proceedings of the 33rd ACM Inter-
+national Conference on the Foundations of Software
+Engineering, pages 1652–1659.
+Peter Bludau and Alexander Pretschner. 2022. Pr-szz:
+How pull requests can support the tracing of de-
+fects in software repositories. In 2022 IEEE interna-
+tional conference on software analysis, evolution and
+reengineering (SANER), pages 1–12. IEEE.
+Partha Chakraborty, Mahmoud Alfadel, and Meiyap-
+pan Nagappan. 2025. Blaze: Cross-language and
+cross-project bug localization via dynamic chunking
+and hard example learning. IEEE Transactions on
+Software Engineering.
+Qingqing Dong. 2025. Code quality of open-source llm:
+A code smell analysis.
+5https://github.com/containers/bubblewrap
+
+
+Pengfei Gao, Zhao Tian, Xiangxin Meng, Xinchen
+Wang, Ruida Hu, Yuanan Xiao, Yizhou Liu, Zhao
+Zhang, Junjie Chen, Cuiyun Gao, and 1 others. 2025.
+Trae agent: An llm-based agent for software en-
+gineering with test-time scaling.
+arXiv preprint
+arXiv:2507.23370.
+Daya Guo, Dejian Yang, Haowei Zhang, Junxiao
+Song, Peiyi Wang, Qihao Zhu, Runxin Xu, Ruoyu
+Zhang, Shirong Ma, Xiao Bi, and 1 others. 2025.
+Deepseek-r1: Incentivizing reasoning capability in
+llms via reinforcement learning.
+arXiv preprint
+arXiv:2501.12948.
+Thomas Hirsch. 2020. A fault localization and debug-
+ging support framework driven by bug tracking data.
+In 2020 IEEE International Symposium on Software
+Reliability Engineering Workshops (ISSREW), pages
+139–142. IEEE.
+Carlos E Jimenez, John Yang, Alexander Wettig,
+Shunyu Yao, Kexin Pei, Ofir Press, and Karthik
+Narasimhan. 2023. Swe-bench: Can language mod-
+els resolve real-world github issues? arXiv preprint
+arXiv:2310.06770.
+Claire Le Goues, ThanhVu Nguyen, Stephanie Forrest,
+and Westley Weimer. 2011. Genprog: A generic
+method for automatic software repair. Ieee transac-
+tions on software engineering, 38(1):54–72.
+Hwiwon Lee, Ziqi Zhang, Hanxiao Lu, and Lingming
+Zhang. 2025. Sec-bench: Automated benchmarking
+of llm agents on real-world software security tasks.
+arXiv preprint arXiv:2506.11791.
+Haolin Li and Michael Coblenz. 2026. A grounded
+theory of debugging in professional software engi-
+neering practice. arXiv preprint arXiv:2602.11435.
+Nelson F Liu, Kevin Lin, John Hewitt, Ashwin Paran-
+jape, Michele Bevilacqua, Fabio Petroni, and Percy
+Liang. 2024. Lost in the middle: How language mod-
+els use long contexts. Transactions of the association
+for computational linguistics, 12:157–173.
+Xiangyan Liu, Bo Lan, Zhiyuan Hu, Yang Liu,
+Zhicheng Zhang, Fei Wang, Michael Qizhe Shieh,
+and Wenmeng Zhou. 2025. Codexgraph: Bridging
+large language models and code repositories via code
+graph databases. In Proceedings of the 2025 Confer-
+ence of the Nations of the Americas Chapter of the
+Association for Computational Linguistics: Human
+Language Technologies (Volume 1: Long Papers),
+pages 142–160.
+Zhongxin Liu, Xin Xia, Christoph Treude, David Lo,
+and Shanping Li. 2019. Automatic generation of
+pull request descriptions. In 2019 34th IEEE/ACM
+International Conference on Automated Software En-
+gineering (ASE), pages 176–188. IEEE.
+Yingwei Ma, Qingping Yang, Rongyu Cao, Binhua
+Li, Fei Huang, and Yongbin Li. 2024. How to un-
+derstand whole software repository. arXiv preprint
+arXiv:2406.01422.
+Yingwei Ma, Qingping Yang, Rongyu Cao, Binhua Li,
+Fei Huang, and Yongbin Li. 2025. Alibaba ling-
+maagent: Improving automated issue resolution via
+comprehensive repository exploration. In Proceed-
+ings of the 33rd ACM International Conference on
+the Foundations of Software Engineering, pages 238–
+249.
+Sergey Mechtaev, Jooyong Yi, and Abhik Roychoud-
+hury. 2016. Angelix: Scalable multiline program
+patch synthesis via symbolic analysis. In Proceed-
+ings of the 38th international conference on software
+engineering, pages 691–701.
+Hoang Duong Thien Nguyen, Dawei Qi, Abhik Roy-
+choudhury, and Satish Chandra. 2013. Semfix: Pro-
+gram repair via semantic analysis.
+In 2013 35th
+International Conference on Software Engineering
+(ICSE), pages 772–781. IEEE.
+Siru Ouyang, Wenhao Yu, Kaixin Ma, Zilin Xiao, Zhi-
+han Zhang, Mengzhao Jia, Jiawei Han, Hongming
+Zhang, and Dong Yu. 2024. Repograph: Enhancing
+ai software engineering with repository-level code
+graph. arXiv preprint arXiv:2410.14684.
+Alfred Santa Molison, Marcia Moraes, Glaucia Melo,
+Fabio Santos, and Wesley KG Assuncao. 2025. Is
+llm-generated code more maintainable & reliable
+than human-written code? In 2025 ACM/IEEE In-
+ternational Symposium on Empirical Software Engi-
+neering and Measurement (ESEM), pages 151–162.
+IEEE.
+Xin Sun, Daniel Ståhl, Kristian Sandahl, and Christoph
+Kessler. 2025. Quality assurance of llm-generated
+code: Addressing non-functional quality characteris-
+tics. arXiv preprint arXiv:2511.10271.
+Wei Tao, Yucheng Zhou, Yanlin Wang, Wenqiang
+Zhang, Hongyu Zhang, and Yu Cheng. 2024. Magis:
+Llm-based multi-agent framework for github issue
+resolution. Advances in Neural Information Process-
+ing Systems, 37:51963–51993.
+Vali Tawosi,
+Salwa Alamir,
+Xiaomo Liu,
+and
+Manuela Veloso. 2025.
+Meta-rag on large code-
+bases using code summarization.
+arXiv preprint
+arXiv:2508.02611.
+GLM Team, Aohan Zeng, Xin Lv, Qinkai Zheng,
+Zhenyu Hou, Bin Chen, Chengxing Xie, Cunxiang
+Wang, Da Yin, Hao Zeng, Jiajie Zhang, Kedong
+Wang, Lucen Zhong, Mingdao Liu, Rui Lu, Shulin
+Cao, Xiaohan Zhang, Xuancheng Huang, Yao Wei,
+and 152 others. 2025. Glm-4.5: Agentic, reason-
+ing, and coding (arc) foundation models. Preprint,
+arXiv:2508.06471.
+Qwen Team. 2025. Qwen3 technical report. Preprint,
+arXiv:2505.09388.
+Dhaval Vyas, Thomas Fritz, and David Shepherd. 2014.
+Bug reproduction: A collaborative practice within
+software maintenance activities.
+In COOP 2014-
+Proceedings of the 11th International Conference on
+
+
+the Design of Cooperative Systems, 27-30 May 2014,
+Nice (France), pages 189–207. Springer.
+Nalin
+Wadhwa,
+Jui
+Pradhan,
+Atharv
+Sonwane,
+Surya Prakash Sahu, Nagarajan Natarajan, Aditya
+Kanade, Suresh Parthasarathy, and Sriram Rajamani.
+2024. Core: Resolving code quality issues using llms.
+Proceedings of the ACM on Software Engineering,
+1(FSE):789–811.
+Xinchen Wang, Pengfei Gao, Xiangxin Meng, Chao
+Peng, Ruida Hu, Yun Lin, and Cuiyun Gao. 2024a.
+Aegis: An agent-based framework for general bug
+reproduction from issue descriptions. arXiv preprint
+arXiv:2411.18015.
+Xingyao Wang, Boxuan Li, Yufan Song, Frank F
+Xu, Xiangru Tang, Mingchen Zhuge, Jiayi Pan,
+Yueqi Song, Bowen Li, Jaskirat Singh, and 1 others.
+2024b. Openhands: An open platform for ai soft-
+ware developers as generalist agents. arXiv preprint
+arXiv:2407.16741.
+Yanbo Wang, Zixiang Xu, Yue Huang, Chujie Gao,
+Siyuan Wu, Jiayi Ye, Xiuying Chen, Pin-Yu Chen,
+and Xiangliang Zhang. 2025. Breaking focus: Con-
+textual distraction curse in large language models. In
+Will Synthetic Data Finally Solve the Data Access
+Problem?
+Chunqiu Steven Xia, Yinlin Deng, Soren Dunn, and
+Lingming Zhang. 2025.
+Demystifying llm-based
+software engineering agents.
+Proceedings of the
+ACM on Software Engineering, 2(FSE):801–824.
+Chunqiu Steven Xia and Lingming Zhang. 2024. Auto-
+mated program repair via conversation: Fixing 162
+out of 337 bugs for $0.42 each using chatgpt. In Pro-
+ceedings of the 33rd ACM SIGSOFT International
+Symposium on Software Testing and Analysis, pages
+819–831.
+Chengxing Xie, Bowen Li, Chang Gao, He Du, Wai
+Lam, Difan Zou, and Kai Chen. 2025. Swe-fixer:
+Training open-source llms for effective and efficient
+github issue resolution. In Findings of the Associa-
+tion for Computational Linguistics: ACL 2025, pages
+1123–1139.
+John Yang, Carlos E Jimenez, Alexander Wettig, Kilian
+Lieret, Shunyu Yao, Karthik Narasimhan, and Ofir
+Press. 2024. Swe-agent: Agent-computer interfaces
+enable automated software engineering. Advances in
+Neural Information Processing Systems, 37:50528–
+50652.
+Shunyu Yao, Jeffrey Zhao, Dian Yu, Nan Du, Izhak
+Shafran, Karthik R Narasimhan, and Yuan Cao. 2022.
+React: Synergizing reasoning and acting in language
+models. In The eleventh international conference on
+learning representations.
+Yuntong Zhang, Haifeng Ruan, Zhiyu Fan, and Abhik
+Roychoudhury. 2024. Autocoderover: Autonomous
+program improvement. In Proceedings of the 33rd
+ACM SIGSOFT International Symposium on Soft-
+ware Testing and Analysis, pages 1592–1604.

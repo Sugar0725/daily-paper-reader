@@ -1,0 +1,544 @@
+Co-Retargeting Body and Motion for Modular
+Robots from Cross-Morphology Demonstrations
+Chongxi Meng1, Da Zhao2, Liang Shan1, Yifei Zhao1, Minghao Zeng1,
+Qingkai Yang3, Tin Lun Lam4, Zhipeng Wang1,*, Bin He1
+1 Shanghai Research Institute for Intelligent Autonomous Systems, Tongji University
+2 The Chinese University of Hong Kong
+3 Beijing Institute of Technology
+4 The Chinese University of Hong Kong, Shenzhen
+* Corresponding author: Zhipeng Wang (wangzhipeng@tongji.edu.cn)
+System D
+User
+“Climb onto the 60 cm box”
+Agent
+Go2 Reference
+Topology Editing
+37 · Standard
+36 · In-line trunk
+32 · Short thighs
+34 · Hind extension
+Kinematic Trajectory
+Trunk path
+System V
+DIAL-WBC
+Reference
+Samples
+Executed
+Sampling
+Annealing
+WBC execution
+q
+t
+Dyna-Evaluator
+Can we complete the task with less torque?
+Dynamic Feedback
+System A
+Assembled robot
+Port Graph G = (V, E)
+ 
+robot.xml   ports.json
+V Modules
+E Connections
+G Graph
+Co-Retargeting
+Validated Reference Tref 
+Port Graph G
+Compiled robot
+Reference Demonstrations
+Task environments and reference trajectories
+Morphology Templates
+Port topology
+System A
+Inverse map
+Robot Modules
+Base module
+Revolute joint
+Drive wheel
+Body and Motion Example
+Expert demonstration
+Modular topologies
+Modular robot replay
+Go2   Climbing onto a high box
+G1   Carrying a box with both arms
+ANYmal   Opening a spring-loaded door
+SMPL   Performing jumping jacks
+Go2W   Climbing stairs
+PR2   Transporting a long board
+RB-Y1   Scrubbing a frying pan
+Real Hardware
+Fig. 1.
+Co-retargeting body and motion for modular robots from cross-morphology expert demonstrations. System D (Design). The agent selects a starting
+template based on the required contacts and their order in the demonstration. It edits the port graph of template to obtain G while planning the corresponding
+reference trajectory Tref. Kinematic scoring guides revisions to both. System A (Assembly). The port graph serves as an assembly program for the robot
+body. The forward map encodes a morphology template as a port graph. The inverse map reconstructs the body from the agent’s graph and generates the
+simulation model for System V. The same graph guides physical assembly. System V (Verification). A shared whole-body controller, DIAL-WBC, tracks the
+reference trajectory in physics simulation to test whether the configuration can execute the motion. The dynamics scorer returns torque and contact diagnostics
+to System D, guiding the agent toward configurations and motions that require less torque.
+Abstract—We present a new co-retargeting framework that
+uses cross-morphology expert demonstrations to jointly design
+the configuration and motion of a modular robot. Given a task
+scene, an agent infers the required contacts and their order from
+the demonstration. It uses these requirements to select a starting
+configuration from a library of hand-designed templates. The
+agent then edits a port graph to choose modules and specify their
+connections while planning a reference trajectory. Kinematic
+scoring guides revisions to both the graph and the trajectory.
+The framework compiles the graph into a simulation model. A
+shared controller tracks the reference trajectory to test whether
+the configuration can execute the motion. The agent uses feedback
+from this test to refine the design. For skills with compatible
+constraints, we study how to reuse and combine parts of single-
+task configurations so that one fixed body can support multiple
+skills. When geometric or physical requirements conflict across
+task stages, we study how to plan a sequence of configurations
+using the same modules and determine when to reconfigure.
+arXiv:2612.08684v1  [cs.RO]  5 Dec 2026
+
+
+Fig. 2.
+Keyframes from six modular robot replays. From top to bottom, the robot climbs onto a box, carries a box with both arms, pushes open a spring-loaded
+door, crosses a step and passes under a low obstacle, picks up a cup from a table, and scrubs a frying pan. Each row shows five frames in chronological order
+from left to right.
+I. PROBLEM STATEMENT AND HYPOTHESES
+Embodied AI typically assumes a fixed body configuration
+and relies on high-level reasoning (System 2), motion policies
+(System 1), and low-level whole-body control (System 0)
+to adapt to different tasks and environments [1]. Modular
+reconfigurable robots (MRRs) use standardized modules that
+can be combined and reconnected at their ports [9]. This makes
+body topology a design variable that can be adjusted to suit
+the task [18].
+In lattice-based MRRs, modules are arranged on a regu-
+lar grid and connected to form the robot body [7, 2]. In
+external assembly, transport and fastening robots can work
+together to build lattice structures. The module interfaces
+provide both structural and electrical connections [4, 13].
+For heterogeneous lattice MRRs, a hierarchical planner can
+generate an assembly sequence and transport trajectories from
+a target configuration [12, 6]. The main challenge for MRRs is
+upstream design. Across diverse multi-contact tasks, it remains
+difficult to automate the choice of module configurations,
+motion trajectories, and reconfiguration times. The resulting
+hardware and software must also be validated together in high-
+fidelity physics simulation [9].
+We ask three questions.
+1) For a single multi-contact task, how can we automat-
+ically design and optimize the module configuration
+and motion to approach the performance of a dedicated
+fixed-configuration robot?
+2) When a composite task combines multiple heteroge-
+neous skills with compatible constraints, how can we
+design one fixed configuration that meets both reacha-
+bility and contact constraints across stages?
+3) In a multistage task with mutually exclusive physical or
+geometric constraints across stages, how can we deter-
+mine the configuration sequence, motions, and reconfig-
+
+
+uration times while conserving the module inventory?
+Research in robotics, computer graphics, and foundation
+models has made progress on these three questions. One
+approach combines graph grammars with heuristic search to
+generate robot configurations for different terrains. It models
+the torso and limb links as capsules and evaluates locomotion
+in simulation on individual terrain types and combinations of
+terrains [17]. Another approach jointly encodes body structure,
+motion states, and control inputs to generate whole-robot
+design parameters directly from a reference trajectory. Its
+experiments used a separately trained model for each of
+three body design spaces [5]. Motion retargeting methods can
+transfer demonstrations across morphologies. They assume
+a fixed target configuration and cannot resolve reachability
+or contact conflicts. Even so, their techniques for aligning
+demonstrations and tracking motion under physical constraints
+remain useful [14]. Foundation models can perform zero-
+shot spatial reasoning in navigation and work with existing
+control policies in manipulation [3]. Given a text description, a
+foundation model can use physical stability checks to generate
+a buildable static brick structure [15].
+Building on this work, we propose three hypotheses.
+1) An agent can automatically co-retarget a single-task
+demonstration from a conventional robot to an MRR
+by jointly designing a discrete module topology and a
+corresponding kinematic trajectory.
+2) When a task combines skills with compatible con-
+straints, an agent can draw on single-task experience to
+design one fixed configuration. It does so by pruning
+and combining functional subgraphs from single-task
+configurations.
+3) An agent can identify conflicting geometric or physical
+requirements across task stages. It can plan a sequence of
+configurations and decide when to switch. Each switch
+rewires the topology graph while keeping the module
+inventory fixed.
+II. METHODS
+A. Overview of the Three-Layer Co-Design Framework
+Body configuration, motion planning, and dynamics control
+are tightly coupled in MRR co-design. System D (Design)
+jointly designs the body configuration and kinematic reference
+trajectory and uses kinematic scores to revise both. System
+V (Verification) tests feasibility in dynamics simulation and
+returns torque and contact diagnostics. System A (Assembly)
+represents module connections as a port graph and compiles
+the graph into a simulation model. We use two scorers to close
+the loop, one for kinematics and one for dynamics (Fig. 1).
+We use the term Low-Agent for open-source foundation
+models with weaker spatial and physical reasoning, such
+as DeepSeek and GLM. The kinematic scorer helps these
+models revise infeasible designs until they find a feasible so-
+lution. We use the term High-Agent for closed-source frontier
+models, such as Astra and Sol, that already generate designs
+reliably. Once a configuration passes dynamics validation, the
+dynamics scorer provides torque feedback that guides these
+models toward configurations and motions that require less
+torque. We describe upstream design reasoning (System D),
+cross-morphology dynamics control and evaluation (System
+V), and the programmable representation of hardware topology
+(System A), in that order.
+B. Design of Configurations and Reference Trajectories
+To reduce search cost and preserve the intent of the
+demonstration, System D jointly designs the configuration and
+reference motion in kinematic space. System V then tracks the
+motion under full dynamics.
+The agent receives a task scene, a reference library of
+hand-designed configurations, and cross-morphology reference
+demonstrations. From the reference trajectory, the agent ex-
+tracts initial and goal states of the task, the objects to contact,
+and the partial order of contacts. Using these contact re-
+quirements, the agent selects a starting configuration from the
+template library. It edits the port graph of template to choose
+modules and specify their connections, yielding a candidate
+configuration G. At the same time, it plans the corresponding
+reference trajectory Tref. Here, Tref encodes the intended task
+for the target configuration. It is not a control command sent
+directly to the motors. For multi-skill composite tasks (H2)
+and multistage tasks with conflicting constraints (H3), the
+agent also reads validated single-task subconfigurations and
+records of prior experience. This allows it to reuse effective
+local topologies or plan when to reconfigure.
+During kinematic planning, Low-Agent models can generate
+trajectories with interpenetration, dragging along the ground,
+or forces applied without contact. To detect these problems,
+the kinematic scorer for physical consistency in System
+D independently reconstructs the rigid-body model from the
+configuration plan, checks the port list, and evaluates each
+candidate trajectory at two levels.
+High-level task alignment uses dynamic time alignment
+to assess how far passive objects translate and rotate. It also
+evaluates target contact coverage, the partial order of contact
+events, and the geometric consistency of body and end-effector
+paths. The low-level physical consistency gate checks for
+self-collisions between non-mating parts, penetration into the
+environment, causal consistency of passive-object motion, and
+abrupt single-step changes. Using only the trajectory, mass and
+inertia, and contact geometry, the scorer computes tangential
+slip speed at support contacts and the deviation of center-of-
+mass acceleration from free fall during flight. For coplanar
+contacts, it measures how far the center of pressure lies
+outside the support polygon. For passive objects, it computes
+the residual net force and torque under friction cone con-
+straints. For persistent, severe violations, the scorer applies
+a continuous gate and caps the total score. Low-Agent models
+can use the reported violations to revise the trajectory over
+successive iterations until they find a feasible solution, at low
+computational cost.
+
+
+C. Verification of Dynamic Feasibility
+Once (G, Tref) passes kinematic validation, System V tests
+whether the robot can execute the motion in a dynamics
+simulation. It compiles the candidate configuration and the
+original task scene into a single MuJoCo model with full
+dynamics. Different ways of executing the same task can
+require substantially different joint torques. Customizing a
+controller for each configuration makes it difficult to tell
+whether the configuration or the control technique determines
+task success. System V therefore uses a single configuration-
+independent dynamics tracking controller (DIAL-WBC)
+to decouple configuration from control. The controller reads
+the reference generalized states, desired support contacts, and
+required reaction forces from passive objects directly from
+(G, Tref). It solves the tracking problem at two levels.
+• Upper-level
+residual-sampling
+predictive
+control
+(DIAL-MPC) [16]
+• Lower-level
+whole-body
+quadratic
+programming
+(WBC-QP) [8]
+Each change to the configuration or reference motion
+changes the dynamics. Training a new reinforcement learning
+policy from scratch after each change would take too much
+time and computation. The configurations assembled by Sys-
+tem A are all standard articulated robots. DIAL-WBC can
+adapt to each candidate configuration by refining the kinematic
+trajectory from System D in joint space through sampling
+and denoising. This makes DIAL-WBC suitable as a common
+controller for evaluation.
+The standard module dimensions of an MRR impose a
+fixed upper limit on joint motor torque and preclude the use
+of load-specific high-torque actuators of the kind used in
+dedicated robots. Changes to the configuration and motion
+also directly affect the torque required for the task. We
+therefore introduce a dynamics scorer that runs DIAL-WBC
+over a common sequence of torque limits. The scorer reports
+feasibility, the lowest feasible torque limit, and the bottleneck
+joints to System D. System D uses this feedback to refine the
+configuration topology and reference trajectory together and
+search for co-designs that require less torque.
+Conventional embodied AI systems rely on execution poli-
+cies for rapid responses. Here, System V checks dynamic
+feasibility and provides feedback to guide design revisions. In
+future work, System D could learn dynamics priors from this
+feedback and directly generate dynamically feasible designs
+that require less torque.
+D. Assembly by Programming Port Graphs
+System A represents the physical assembly of an MRR as
+an attributed port-connection tree rooted at a base module,
+G = (V, E).
+(1)
+Each node v ∈V represents a standard physical module. It
+carries a discrete type label τ(v) ∈{block, joint, wheel,
+pad_rod, gripper} and the corresponding fixed physical
+parameters. Each directed edge e = (u, pu, v, pv, ϕe) ∈E
+specifies that a free port pu on parent module u is rigidly
+locked to port pv on child module v at a discrete twist angle
+ϕe. Every valid topology must use each port for at most one
+connection, align with the discrete grid, and start without self-
+collisions. A deterministic builder compiles each valid topol-
+ogy into a common physics description file (robot.xml) and
+a port list (ports.json).
+This
+graph
+representation
+makes
+the
+hardware
+pro-
+grammable in System A. It discretizes a high-dimensional,
+continuous mechanical structure into a program representation
+that the agent can easily read and write. The agent can add or
+remove elements and make local edits. This ensures that each
+generated configuration corresponds to a physical assembly.
+For tasks with constraints across multiple stages, the graph
+also lets the agent represent configuration reuse and plan
+reconfiguration autonomously. The fixed module inventory
+{Nc} imposes the constraint
+X
+v∈V (k)
+I[τ(v) = c] ≤Nc,
+∀c, ∀k
+(2)
+Under this constraint, the agent can design one configura-
+tion for multiple skills (H2) by pruning redundant structures
+and combining subgraphs with complementary functions in a
+single graph G. In multistage reconfiguration (H3), rewiring
+the graph edges changes configuration G(k) into G(k+1). The
+switch takes place when the robot is at rest with stable
+support and sufficient clearance. An external transport robot
+disassembles and reassembles the modules to reconnect the
+ports [12, 13]. Once the final low-torque configuration and
+reference trajectory are set, the physical robot can use a
+downstream learned policy. One option is Mimic-style tracking
+with domain randomization [11, 10] to improve robustness to
+disturbances and support low-latency online execution.
+III. EXPERIMENTS
+Single-task co-retargeting and ablation of the kinematic
+stage (H1). We tested H1 on 20 representative multi-contact
+tasks (Fig. 2 shows selected replays). Each model had up to
+five submissions per task. Without feedback from the kine-
+matic scorer, both High-Agent models designed configurations
+that passed dynamics validation on all 20 tasks. Low-Agent
+passed five kinematic tests and three dynamics tests. With
+feedback from both scorers, it passed 11 dynamics tests. Most
+failures stemmed from misjudging the physical constraints on
+task objects. Under the same budget, success rates fell sharply
+when the models skipped kinematic design and optimized
+dynamics directly (Table I). This supports separating kinematic
+design from dynamics optimization.
+Joint optimization of configuration and motion under
+torque limits. On the same 60 cm platform, the agent used
+torque feedback to adjust both the robot’s configuration and
+its climbing motion (Fig. 3). With a joint torque limit of
+50 N·m, the robot jumped onto the platform. At 30 N·m, it
+took a dynamic step. At 20 N·m, it climbed step by step. At
+10 N·m, the robot used the box edge for support and kept its
+body low during the transition. By adapting its configuration
+
+
+and motion, the robot completed the same climb under tighter
+torque limits.
+One fixed configuration for compatible skills (H2). We
+tested H2 on a task that combined stair climbing and two-
+arm box transport (Fig. 4). Using the single-task designs as
+references, the agent kept the stair-climbing chassis and pruned
+the redundant lower limbs from the box-handling design. It
+added both arms and their support mast to the same topology
+tree. The resulting fixed configuration completed both tasks in
+sequence under a joint torque limit of 20 N·m.
+Reconfiguration with a fixed inventory under conflicting
+stage constraints (H3). To test H3, we added a narrow spring-
+loaded door before the stair-climbing and box-transport stages
+(Fig. 5). The chassis that provided stable support on the stairs
+was too wide for the doorway. Using the same 42 modules,
+the agent planned two topologies and selected when to switch
+between them. With its arms folded, the narrow robot pushed
+the door open and passed through. It stopped beyond the
+doorway, where external reassembly reconnected the modules
+to form a wide chassis. The states of the environment and the
+robot body remained continuous across the switch. The robot
+then climbed the stairs and carried the box.
+TABLE I
+Model
+Design pipeline
+Dynamics successes
+Astra
+Direct dynamics
+7/20
+Kinematics then dynamics
+20/20
+Sol
+Direct dynamics
+8/20
+Kinematics then dynamics
+20/20
+Fig. 3.
+Quadruped configurations, keyframes, and measured joint torques for
+ascent onto the same 60 cm platform under four joint torque limits.
+Fig. 4.
+Reference tasks and dynamics replay for stair climbing and box
+transport, with the fixed 42-module configuration and module topology.
+Fig. 5.
+The doorway constraint and reference task sequence, with the
+inventory-conserving reconfiguration replay and both module topologies.
+
+
+REFERENCES
+[1] Anthony Brohan, Noah Brown, Justice Carbajal, Yev-
+gen Chebotar, Joseph Dabis, Chelsea Finn, Keerthana
+Gopalakrishnan, Karol Hausman, Alexander Herzog, Jas-
+mine Hsu, Julian Ibarz, Brian Ichter, Alex Irpan, Tomas
+Jackson, Sally Jesmonth, Nikhil Joshi, Ryan Julian,
+Dmitry Kalashnikov, Yuheng Kuang, Isabel Leal, Kuang-
+Huei Lee, Sergey Levine, Yao Lu, Utsav Malla, Deek-
+sha Manjunath, Igor Mordatch, Ofir Nachum, Carolina
+Parada, Jodilyn Peralta, Emily Perez, Karl Pertsch, Jor-
+nell Quiambao, Kanishka Rao, Michael Ryoo, Grecia
+Salazar, Pannag Sanketi, Kevin Sayed, Jaspiar Singh,
+Sumedh Sontakke, Austin Stone, Clayton Tan, Huong
+Tran, Vincent Vanhoucke, Steve Vega, Quan Vuong, Fei
+Xia, Ted Xiao, Peng Xu, Sichun Xu, Tianhe Yu, and
+Brianna Zitkovich. RT-1: Robotics transformer for real-
+world control at scale. In Robotics: Science and Systems
+XIX, 2023. doi: 10.15607/RSS.2023.XIX.025.
+[2] Jonathan Daudelin, Gangyuan Jing, Tarik Tosun, Mark
+Yim, Hadas Kress-Gazit, and Mark Campbell.
+An
+integrated system for perception-driven autonomy with
+modular robots.
+Science Robotics, 3(23), 2018.
+doi:
+10.1126/scirobotics.aat4983. Art. no. eaat4983.
+[3] Galbot Team, Xuchuan Chen, Xiaoqian Cheng, Yu Deng,
+Lihe Ding, Shaocong Dong, Xiangjun Gao, Haozhe
+Jia, Zekai Li, Zhoujian Li, Yunrui Lian, Sikai Liang,
+Chenghuai Lin, Dairu Liu, Jiahang Liu, Qingtao Liu,
+Yuxuan Ma, Zekun Qi, Jiayi Su, He Wang, Ruochen Xu,
+Tianyu Xu, Xudong Xu, Zhe Xu, Mi Yan, Siming Yan,
+Li Yi, Ruixi Yu, Jinlu Zhang, Yintianrun Zhang, Zhikai
+Zhang, Zhizheng Zhang, Yixin Zheng, and Weiyi Zhu.
+Systematically exploring the capabilities of GPT-6 Astra
+as embodied policies. arXiv:2609.38537, 2026.
+[4] Christine E. Gregg, Damiana Catanoso, Olivia Irene B.
+Formoso, Irina Kostitsyna, Megan E. Ochalek, Taiwo J.
+Olatunde, In Won Park, Frank M. Sebastianelli, Eliza-
+beth M. Taylor, Greenfield T. Trinh, and Kenneth C.
+Cheung.
+Ultralight, strong, and self-reprogrammable
+mechanical metamaterials.
+Science Robotics, 9(86):
+eadi2746, 2024. doi: 10.1126/scirobotics.adi2746.
+[5] Huy Ha, C. Karen Liu, and Shuran Song. Transformer
+Transformer: A unified model for motion-conditioned
+robot co-design.
+In Conference on Robot Learning
+(CoRL), 2026.
+[6] Matthew D. Hall, Anıl ¨Ozdemir, and Roderich Groß.
+Self-reconfiguration in two-dimensions via active sub-
+traction with modular robots. In Robotics: Science and
+Systems XVI, 2020. doi: 10.15607/RSS.2020.XVI.014.
+[7] Gangyuan Jing, Tarik Tosun, Mark Yim, and Hadas
+Kress-Gazit.
+An end-to-end system for accomplishing
+tasks with modular robots.
+In Robotics: Science and
+Systems XII, 2016. doi: 10.15607/RSS.2016.XII.025.
+[8] Donghyun Kim, Steven Jens Jorgensen, Jaemin Lee,
+Junhyeok Ahn, Jianwen Luo, and Luis Sentis.
+Dy-
+namic locomotion for passive-ankle biped robots and
+humanoids using whole-body locomotion control. The
+International Journal of Robotics Research, 39(8):936–
+956, 2020. doi: 10.1177/0278364920918014.
+[9] Guanqi Liang, Auke Jan Ijspeert, Mark Yim, and Tin Lun
+Lam. Modular reconfigurable robots: Toward on-demand
+multifunctional applications. Science Robotics, 11(111):
+eadz1999, 2026. doi: 10.1126/scirobotics.adz1999.
+[10] Qiayuan Liao, Yiyang Shao, Junfeng Long, Kevin Zakka,
+Roberto Horowitz, Pieter Abbeel, and Koushil Sreenath.
+SuperMimic: Scaling humanoid whole-body control with
+one differentiable world model. In Conference on Robot
+Learning (CoRL), 2026.
+[11] Qiayuan Liao, Takara E. Truong, Xiaoyu Huang, Yuman
+Gao, Guy Tevet, Koushil Sreenath, and C. Karen Liu. Be-
+yondMimic: From motion tracking to versatile humanoid
+control via guided diffusion. Science Robotics, 11(117):
+eadx8924, 2026. doi: 10.1126/scirobotics.adx8924.
+[12] Chongxi Meng, Da Zhao, Yifei Zhao, Minghao Zeng,
+Yanmin Zhou, Zhipeng Wang, and Bin He.
+Morpho-
+genetic assembly and adaptive control for heterogeneous
+modular robots. In 2026 IEEE International Conference
+on Robotics and Automation (ICRA), pages 7823–7830,
+2026. doi: 10.1109/ICRA57385.2026.11697421.
+[13] Chongxi Meng, Da Zhao, Yanmin Zhou, Runjie Shen,
+Zhipeng Wang, and Bin He. CuBot-STT: Simultaneously
+transport and tighten for lattice-type modular reconfigu-
+ration robot. arXiv:2610.39279, 2026.
+[14] David M¨uller, Agon Serifi, Sammy Christen, Ruben
+Grandia, Espen Knoop, and Moritz B¨acher.
+ReActor:
+Reinforcement learning for physics-aware motion retar-
+geting.
+ACM Transactions on Graphics, 45(4):97:1–
+97:11, 2026. doi: 10.1145/3811378.
+[15] Ava Pun, Kangle Deng, Ruixuan Liu, Deva Ramanan,
+Changliu Liu, and Jun-Yan Zhu. Generating physically
+stable and buildable brick structures from text.
+In
+2025 IEEE/CVF International Conference on Computer
+Vision (ICCV), pages 14798–14809, 2025. doi: 10.1109/
+ICCV51701.2025.01373.
+[16] Haoru Xue, Chaoyi Pan, Zeji Yi, Guannan Qu, and
+Guanya Shi. Full-order sampling-based MPC for torque-
+level locomotion control via diffusion-style annealing.
+In 2025 IEEE International Conference on Robotics
+and Automation (ICRA), pages 4974–4981, 2025. doi:
+10.1109/ICRA55743.2025.11127320.
+[17] Allan Zhao, Jie Xu, Mina Konakovi´c-Lukovi´c, Josephine
+Hughes, Andrew Spielberg, Daniela Rus, and Wojciech
+Matusik.
+RoboGrammar: Graph grammar for terrain-
+optimized robot design. ACM Transactions on Graph-
+ics, 39(6):188:1–188:16, 2020.
+doi: 10.1145/3414685.
+3417831.
+[18] Da Zhao, Haobo Luo, Yuxiao Tu, Chongxi Meng, and
+Tin Lun Lam. Snail-inspired robotic swarms: a hybrid
+connector drives collective adaptation in unstructured
+outdoor environments.
+Nature Communications, 15,
+2024. doi: 10.1038/s41467-024-47788-2. Art. no. 3647.

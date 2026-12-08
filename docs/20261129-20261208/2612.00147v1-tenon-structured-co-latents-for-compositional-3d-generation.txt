@@ -1,0 +1,1966 @@
+TENON: Structured Co-Latents for Compositional 3D Generation
+Weihan Luo
+Xiaoqian Liang
+Sibo Wu
+Huachen Gao
+Anpei Chen
+Inception3D Lab, Westlake University
+https://tenon.github.io
+Figure 1. Part decomposition and generation with TENON. Left: decomposition of an input mesh using the co-latent VAE. Middle and
+right: assets generated from a single image and a partial point cloud, respectively. Each panel shows the input in the upper-right inset, a part
+inventory, an exploded view, and the assembled asset. Similar-looking parts are grouped only in the inventory for display.
+Abstract
+Modern 3D generative models synthesize high-fidelity shapes
+but typically produce monolithic meshes without explicit part
+structure. We present TENON, which generates 3D assets
+with separate parts from a single image or a partial point
+cloud. Our method uses a structured co-latent representation
+that jointly encodes geometry and part membership. The de-
+coder reconstructs geometry and predicts a continuous part
+embedding at each active voxel. An intra-object contrastive
+objective supervises the embeddings independently of how
+the parts are numbered. Conditional flow models learn to
+generate this co-latent from the input observation. Cluster-
+ing the embeddings partitions the generated surface into
+parts, allowing the decomposition granularity to be chosen
+afterward without regenerating the geometry. On our two
+main benchmarks, our method achieves higher segmentation
+accuracy than the class-agnostic segmenters and generates
+more faithful shapes and parts from a single image than the
+evaluated 3D part generators.
+1. Introduction
+Objects are composed of parts that determine how they can
+be used and manipulated. Opening a drawer, for example,
+requires identifying and grasping its handle [28, 30]. Editing
+or animating a digital object likewise depends on access to
+its individual components [5]. These tasks call for 3D repre-
+sentations that capture both the geometry of an object and its
+composition. Yet this structure must often be inferred from
+limited observations: a single image or depth view reveals
+only the visible surfaces, leaving its hidden geometry and
+the extent of its components uncertain. Recovering an object
+from such observations therefore involves inferring both its
+shape and how it decomposes into parts. We study this prob-
+lem by generating compositional 3D assets from a single
+1
+arXiv:2612.00147v1  [cs.CV]  30 Nov 2026
+
+
+(a) Generate-then-segment
+Generator
+Segmenter
+Image
+Mesh
+Parts
+ segmenter-free
+ cost ﬂat in K
+ K set after generation
+(b) Per-part tokens
+K = 3
+z1
+z2
+z3
+Image
+set ﬁrst
+Per-part tokens
+Parts
+ segmenter-free
+ cost ﬂat in K
+ K set after generation
+(c) Ours: one structured co-latent
+Image
+Co-latent
+K = 2
+K = 3 single keys
+ segmenter-free
+ cost ﬂat in K
+ K set after generation
+Figure 2. Three paradigms for part generation. (a) A sepa-
+rate segmenter decomposes the generated mesh. (b) Per-part-token
+methods allocate a latent set to each part, with the count K specified
+before generation. (c) TENON generates geometry and member-
+ship embeddings from one structured co-latent. Different cuts of
+the embedding hierarchy change the decomposition without regen-
+erating the asset. The laptop schematic illustrates progressively
+finer partitions. Here, ‘cost flat in K’ means that the end-to-end
+runtime for one decomposition stays roughly constant as the re-
+quested part count K varies.
+image or a partial point cloud, focusing on decompositions
+that reflect the object’s physical components (Fig. 1).
+Modern 3D generative foundation models [32, 62, 78] can
+infer detailed geometry from a single image, but typically
+produce a monolithic mesh without explicit part structure.
+One way to recover this structure is to apply a class-agnostic
+segmenter [40, 44, 65, 80] to the generated shape. In this
+pipeline, the generator produces only geometry, and a sepa-
+rately trained segmenter infers its decomposition afterward
+(Fig. 2a). Another line of work generates the constituent
+parts directly from an image, representing them with sep-
+arate sets of latent tokens [13, 35] or producing them se-
+quentially [6, 31]. These designs allocate computation to
+individual parts, increasing the generation cost as the number
+of parts grows (Fig. 2b).
+A part decomposition is defined by which voxels belong
+together. Renumbering the parts leaves these relationships
+unchanged [8]. This suggests representing part membership
+through a shared embedding space, where voxels belonging
+to the same part have similar features. We build on this
+observation to introduce TENON. At its core is a structured
+co-latent, an extension of TRELLIS.2’s structured latent [62]
+that jointly encodes geometry and part membership. Its de-
+coder reconstructs geometry and predicts a part embedding
+at each voxel. An intra-object contrastive objective [23] en-
+courages embeddings from the same part to be close and
+those from different parts to be separated. Because super-
+vision depends only on whether voxels belong to the same
+part, the objective is invariant to part indexing. Clustering
+the decoded embeddings then yields the part decomposition.
+We fine-tune TRELLIS.2’s flow models to generate the
+co-latent conditioned on a single image or a partial point
+cloud. Geometry and part embeddings are thus produced
+together, without allocating separate latent tokens or genera-
+tion steps to each part (Fig. 2c). Clustering the embeddings
+partitions the generated surface into parts while preserving
+the geometry of the assembled object. This also separates
+shape generation from the choice of decomposition granu-
+larity: varying the number of clusters yields coarser or finer
+partitions of the same surface.
+In summary, we make the following contributions:
+• A structured co-latent representation that jointly encodes
+geometry and part membership, learned with an intra-
+object contrastive objective invariant to part indexing.
+• A framework for part-aware 3D generation from a single
+image or a partial point cloud, which jointly generates
+geometry and part embeddings and supports different de-
+composition granularities without regenerating the shape.
+• Improved part segmentation and generation: on PhysX-
+Mobility and SimReady, our co-latent improves GT-K
+mIoU over the best class-agnostic segmenter by 2.5 and
+15.9 points and part-level F1@0.05 in single-image gener-
+ation from 0.438 to 0.515 over the strongest baseline.
+2. Related Work
+3D object generation.
+Native 3D generators learn a distri-
+bution over compact shape representations. These represen-
+tations include triplanes [59] and latent vector sets [72, 77],
+which are decoded into implicit fields. CLAY [73], Tri-
+poSG [32], and Hunyuan3D 2.1 [16] use vector-set latents
+for detailed image-conditioned generation. TRELLIS [61]
+and TRELLIS.2 [62] organize latent features on sparse voxel
+grids, preserving spatial correspondence between the fea-
+tures and geometry.
+Other image-to-3D pipelines recover geometry from syn-
+thesized views [41, 42] or use large reconstruction mod-
+els to map observed or generated images to 3D representa-
+tions [4, 15, 53, 63]. For partial point clouds, dedicated com-
+pletion networks [71] reconstruct missing geometry, while
+multimodal generators [17] use the observed points as a gen-
+eration condition. These approaches recover whole-object
+geometry without explicitly representing part membership.
+We extend TRELLIS.2’s structured latent to encode geome-
+try and part membership together.
+2
+
+
+3D part understanding.
+Part segmentation assigns struc-
+ture to an observed shape. Supervised methods predict pre-
+defined part categories on point clouds [48] or meshes [12].
+Open-world methods broaden this setting through transferred
+2D cues [1, 39] and prompt-based selection [44, 80].
+Feature-based grouping represents membership without
+fixing the meaning of each part index. Discriminative em-
+bedding losses [8] learn this relation for instances. SAM-
+Part3D [65] and GARField [24] learn features for grouping
+shapes or scenes at multiple granularities. PartField [40]
+uses contrastive supervision to learn a feedforward model
+that predicts part features on an input mesh and groups them
+by clustering. Our method generates a shared latent from
+a single image or a partial point cloud and decodes it into
+geometry and part embeddings.
+Generative priors also support part understanding and
+completion. Neural Part Priors [2] fits learned object and part
+representations to incomplete RGB-D scans. HoloPart [67]
+and X-Part [64] recover complete part geometries from input
+shapes. EI-Part [51] completes parts in an exploded state,
+then refines their geometry in the assembled state. Segvi-
+Gen [29] repurposes TRELLIS.2 to predict part-indicative
+colors conditioned on an asset’s geometry. In contrast, our
+decoder jointly predicts geometry and continuous part em-
+beddings from a shared latent.
+Compositional 3D generation.
+Part-based representations
+range from segmented point clouds [45] and primitives [47]
+to learned implicit parts. SPAGHETTI [14] separates the
+spatial arrangement and intrinsic geometry of implicit parts
+for shape editing, while SALAD [26] learns a cascaded dif-
+fusion model over part-level representations. Multi-view
+methods generate or reconstruct part geometry through im-
+ages [5, 37]. Recent native 3D methods use a separate set
+of latent tokens for each part, as in PartCrafter [35], Co-
+Part [10], and MoCA [33], or pack components into shared
+volumes [54, 70]. Other designs guide generation with seg-
+mented meshes [76] or image masks [34, 66], decompose
+assets through exploded dynamics [74], or generate parts
+sequentially through addition [6] or subtraction [31].
+Several methods encode part structure within an object-
+level latent. UniPart [13] jointly encodes geometry and seg-
+mentation, then conditions a separate part-generation stage
+on the whole-object and segmented latents. PartMat [11] de-
+codes a fixed set of material-component SDF channels from
+a global latent, conditioned on an image and whole-object
+geometry. Concurrent work OmniLatent [68] jointly models
+geometry, deformation, appearance, and binary part IDs in a
+shared latent, decoding surface membership through six bi-
+nary channels. We extract parts by clustering our continuous
+part embeddings, so varying the cluster count gives different
+granularities on the same generated surface without another
+generation pass. Articulated-object generators additionally
+model joints and kinematic structure [27, 38]. Our method
+focuses on geometric part decomposition.
+3. TENON
+Given an image or a partial point cloud, TENON generates a
+structured co-latent that decodes into geometry and part em-
+beddings. We first learn the co-latent through joint geometry
+reconstruction and part supervision, then train conditional
+flows to generate it from the observation. Clustering the
+decoded embeddings partitions the surface, allowing the part
+count to be chosen after generation (Fig. 3).
+3.1. Geometry Representation
+We use the O-Voxel representation [62] to store geometry
+on the cells of an R3 grid that intersect the surface. Each of
+these L active voxels has an integer grid coordinate pi and
+geometry features f shape
+i
+:
+f = {(pi, f shape
+i
+)}L
+i=1
+(1)
+The features contain a dual vertex vi ∈[0, 1]3 in voxel-local
+coordinates, edge-intersection flags, and a splitting weight.
+Together, they define a mesh by connecting neighboring
+dual vertices across intersected edges and triangulating the
+resulting quadrilaterals, following dual contouring [7, 21].
+The grid spans [−1
+2, 1
+2]3, so the object-space position of the
+dual vertex is xi = (pi + vi)/R −1
+2(1, 1, 1)⊤.
+A sparse convolutional VAE compresses this representa-
+tion by a factor of 16 along each spatial axis. The structured
+latent z = {(sj, zj)}M
+j=1 consists of feature vectors zj on
+M occupied cells of the coarse grid. Their coordinates form
+the sparse support C = {sj}M
+j=1. The decoder reconstructs
+the fine-grid support and geometry, yielding b
+f.
+3.2. Structured Co-Latent
+We represent part membership through continuous embed-
+dings, trained to be similar within each part and distinct
+across parts. The decoder thus predicts part structure at each
+voxel alongside geometry, with an output size that does not
+depend on the number of parts.
+We augment the shape decoder with a part head that out-
+puts an embedding hi ∈Rdp at each active voxel. The
+head is a lightweight MLP whose input combines the shared
+decoder features with a Fourier encoding of the voxel coor-
+dinate [52]. At inference, the augmented decoder produces
+D(z) = {(bpi, b
+f shape
+i
+, hi)}
+bL
+i=1
+(2)
+where hats distinguish decoded geometry and support from
+the input representation, and bL is the number of decoded
+voxels. Geometry and part embeddings are decoded from
+the same latent. Training the encoder with the part objective
+makes this latent encode part membership as well as geome-
+try, while its grid layout and feature dimension remain those
+of the shape latent. We call the result a structured co-latent.
+3
+
+
+Generation
+Decoder
+Part embedding  h
+Geometry 
+head
+Mesh
+Co-latent z
+Input
+Image or partial point cloud
+DINOv3 
+or Utonia
+Part 
+head
+3D 
+Generator
+Figure 3. Overview of TENON. Image features from DINOv3 or point-cloud features from Utonia condition the generation of a structured
+co-latent z. A shared decoder reconstructs geometry and predicts a membership embedding hi at each active voxel. Clustering the
+embeddings extracts explicit parts, with the part count chosen after generation.
+Training.
+Each active voxel i of a training mesh takes
+the part label yi of the annotated triangle nearest to its
+object-space dual vertex xi. During training, decoder upsam-
+pling follows the ground-truth subdivision structure through
+teacher forcing, so the output voxels correspond one-to-one
+with the labeled training voxels. Part supervision therefore
+requires no spatial matching of predictions to labels.
+We jointly optimize the encoder, geometry decoder, and
+part head with
+LVAE = Lshape + λpartLcon
+(3)
+Here, Lshape is the pretrained shape VAE’s objective, com-
+prising geometry reconstruction, sparse-support prediction,
+rendering supervision, and KL regularization. The second
+term supervises part membership through intra-object super-
+vised contrastive learning [23].
+For each object, we sample a set of voxel indices I with-
+out replacement, weighting each voxel by the inverse size of
+its part. This reduces the dominance of large parts [22]. For
+each anchor i, the positive set contains the other sampled
+voxels with the same label, P(i) = {k ∈I \ {i} : yk = yi}.
+For anchors with at least one positive, the loss is
+ℓi = −
+1
+|P(i)|
+X
+k∈P(i)
+log
+exp(eh⊤
+i ehk/τ)
+P
+a∈I\{i} exp(eh⊤
+i eha/τ)
+(4)
+Here, ehi is the L2-normalized embedding, τ > 0 is the tem-
+perature, and the denominator includes all sampled voxels
+except the anchor. We average ℓi over anchors with at least
+one positive within each object, then average over objects
+to obtain Lcon. The positive sets and sampling weights are
+unchanged by renumbering the parts, so supervision depends
+on membership rather than the numerical labels. Both objec-
+tives update the shared decoder and encoder, encouraging
+the co-latent to retain geometry and part information.
+3.3. Conditional Generation
+We learn the conditional distribution of the co-latent in two
+stages. A sparse-structure flow samples a latent that is de-
+coded into the support C, and a shape flow then generates
+the co-latent features on that support. The updated shape
+encoder supplies the shape-flow targets. We train both stages
+using flow matching [36]. Since the decoder recovers geom-
+etry and part embeddings from a single co-latent, a separate
+per-part generation stage is not needed.
+We train separate models for image and partial-point-
+cloud conditions. In both, observation features enter the
+diffusion transformers (DiTs) through cross-attention. For
+images, a frozen DINOv3 encoder [49] supplies patch tokens.
+For point clouds, the input consists of 3D points sampled
+from the surface visible from a single viewpoint, expressed
+in the canonical object frame. A frozen Utonia encoder [75]
+extracts features, which a learned linear layer projects to
+the DiT condition width. To provide explicit spatial coordi-
+nates, the sparse-structure stage also adds a Fourier encoding
+of each condition token’s position. We train the condition-
+ing layers jointly with the flows while keeping the feature
+encoders frozen.
+3.4. Part Extraction
+After decoding, Ward agglomeration [58] builds a tree over
+the L2-normalized voxel embeddings, with merges con-
+strained by a spatial adjacency graph. Cutting the tree at K
+clusters assigns each voxel a part label, so the same shape and
+embeddings can be reused across cuts. Each generated-mesh
+face takes the majority label of the three dual vertices nearest
+to its centroid, with ties resolved by the nearest vertex. For
+generated meshes, we apply fragment cleanup after assign-
+ing face labels. For segmentation on benchmark meshes, we
+transfer voxel embeddings to the faces before clustering.
+4
+
+
+4. Experiments
+We first evaluate how well the co-latent supports part seg-
+mentation on existing shapes (Sec. 4.2). For single-image
+generation, we evaluate whole-object and part geometry and
+measure the cost of requesting multiple decompositions of
+the same asset (Sec. 4.3). We then examine generation from
+a partial point cloud (Sec. 4.4) and ablate VAE fine-tuning
+and voxel sampling (Sec. 4.5).
+4.1. Experimental Setup
+Evaluation datasets.
+We focus on decompositions into
+physically separate components. PhysX-Mobility [3] cov-
+ers everyday objects with doors, lids, and buttons, while
+PhysicalAI-SimReady-Warehouse-01 [46], abbreviated as
+SimReady, contains assemblies such as stacked pallets and
+loaded racks. Their parts correspond to components within
+an object and individual objects within an assembly, respec-
+tively. Segmentation is evaluated on 524 assets: 438 from
+PhysX-Mobility and 86 from SimReady. For single-image
+generation, we retain assets with at most 16 ground-truth
+parts, the limit of the released PartCrafter implementation.
+After excluding overlaps with the flow training data, all gen-
+eration methods are evaluated on the same 406 assets.
+Training data.
+Only the VAE requires part annotations.
+Once trained, it can encode unlabeled shapes into co-
+latents for flow training. The VAE training set combines
+Artiverse [19], Articraft [79], HY3D-Bench [18], PartNet-
+Mobility [60], GRScenes [56], ArtVIP [20], PartVerse-
+XL [9], PartNeXt [57], and WorldSimReady-Home [69].
+Labels follow each dataset’s part structure: articulation links
+for articulated datasets, human-annotated parts for PartVerse-
+XL and PartNeXt, and connected components for HY3D-
+Bench. We retain assets with 2–128 parts, at most 1.5M
+active voxels, and at most 8M faces, yielding 248,588 as-
+sets with over 3 million parts. For flow training, we remove
+these restrictions and further include 3DCoMPaT++ [50]
+and 19,244 in-house indoor assets, yielding 289,400 train-
+ing assets after removing duplicates and benchmark assets.
+The shape flow is trained only on co-latents with at most
+M = 8,192 occupied cells.
+Implementation.
+We initialize the shape VAE and image-
+conditioned flows from TRELLIS.2 [62] and retain its flow
+architectures and training conventions. We fine-tune the
+encoder and geometry decoder jointly with the new part
+head for 100K steps at resolution 5123. The part head is a
+two-layer MLP with width 512 and 512-dimensional out-
+put, and its Fourier encoding uses 10 frequency bands. We
+set λpart = 0.5 and τ = 0.1. For each object, we sam-
+ple up to 1,024 active voxels for the contrastive loss. The
+image-conditioned sparse-structure and shape flows are fine-
+tuned for 200K and 250K steps, respectively. The point-
+Ground truth
+Ours
+PartField [40]
+Figure 4. Part segmentation on PhysX-Mobility. Both methods
+use the ground-truth part count. Insets show exploded views.
+Table 1. Class-agnostic part segmentation. Face-based mIoU (%)
+on 438 PhysX-Mobility and 86 SimReady assets. GT-K uses the
+ground-truth count and one-to-one Hungarian matching; Best-K
+selects the highest-scoring count per object, matching each ground-
+truth part to its best prediction. Scores are averaged over parts,
+objects within each category, and categories. Bold and underlining
+mark the best and second-best results.
+PhysX-Mobility
+SimReady
+Method
+Best-K ↑
+GT-K ↑
+Best-K ↑
+GT-K ↑
+PartField [40]
+74.44
+62.93
+52.31
+35.42
+PartSAM [80]
+74.53
+61.26
+54.29
+36.65
+P3-SAM [44]
+70.41
+57.81
+47.00
+29.88
+Ours
+77.17
+65.48
+67.70
+52.53
+cloud flows are initialized from their corresponding image-
+conditioned checkpoints and trained for 40K steps. Total
+training takes approximately 2,500 GPU-hours, mostly on
+H100s. Textured outputs use the released TRELLIS.2 textur-
+ing pipeline. Additional implementation details, including
+batch sizes and learning rates for each training stage, are
+provided in the supplementary material.
+4.2. Class-agnostic Part Segmentation
+Protocol.
+We compare with PartField [40], PartSAM [80],
+and P3-SAM [44]. All methods use their own features on
+the same benchmark mesh with face-adjacency-constrained
+Ward clustering [58]. Our decoder produces features at
+active voxels. To apply the same mesh-based evaluation,
+we transfer features from the three nearest voxels to each
+benchmark face and cluster the resulting face features. We
+evaluate these partitions directly, without fragment cleanup.
+We evaluate segmentation with the part count either fixed
+to ground truth or chosen to obtain the best decomposition.
+GT-K measures the former, computing mIoU after one-to-
+one Hungarian matching. Best-K measures the latter: fol-
+lowing PartField [40], we match each ground-truth part to
+5
+
+
+its highest-IoU prediction and retain the highest mIoU over
+K = 2, . . . , 19 on PhysX-Mobility and K = 2, . . . , 120 on
+SimReady for each object. For both metrics, we average
+IoU over ground-truth parts, then over objects within each
+category, and finally over categories.
+Results.
+TENON achieves the highest mIoU on both
+benchmarks under both protocols (Tab. 1). The largest im-
+provement occurs on SimReady at GT-K: 52.5% mIoU,
+compared with 36.7% for PartSAM, the strongest baseline.
+Gains are larger on objects with ten or more parts on both
+benchmarks (see the supplementary material), indicating
+better separation of components in complex assemblies.
+The examples in Fig. 4 show how these errors arise at the
+ground-truth part count. PartField merges the fan blades with
+the wire guard, whereas TENON separates them. On the safe,
+PartField groups the keypad buttons together while splitting
+the body into several pieces. These errors combine missed
+component boundaries with unnecessary splits elsewhere.
+Additional comparisons with all three baselines appear in
+the supplementary material.
+4.3. Generation from a Single Image
+Protocol.
+We
+compare
+with
+a
+generation-then-
+segmentation pipeline, TRELLIS.2 [62] at resolution
+512 followed by PartField [40], and three direct part genera-
+tors: PartCrafter [35], PartPacker [54], and OmniPart [66],
+using their released settings. The pipeline uses the clustering
+protocol in Sec. 4.2.
+All methods receive the same rendered view. TENON,
+TRELLIS.2 + PartField, and PartCrafter additionally re-
+ceive the ground-truth part count KGT, while OmniPart
+and PartPacker produce their own counts through mask-
+conditioned generation and connected-component extraction,
+respectively. Our parts are extracted with the clustering and
+cleanup procedure in Sec. 3.4.
+We evaluate whole-object and part geometry using Cham-
+fer distance (CD) and F1 at thresholds 0.1 and 0.05. Part-
+level evaluation first establishes correspondences by Hun-
+garian matching on pairwise CD. Part CD is averaged
+over matched pairs. To also penalize missing and extra
+components, part F1 divides the sum of matched scores
+by max(Kpred, KGT), assigning zero contribution to un-
+matched parts.
+Quantitative results.
+The gains in part recovery are ac-
+companied by improved whole-object geometry (Tab. 2).
+TENON achieves the lowest CD and highest F1 at both lev-
+els. Relative to TRELLIS.2 + PartField, whole-object CD de-
+creases from 0.0508 to 0.0463, while part CD decreases from
+0.2789 to 0.2363. Part F1@0.05 reaches 0.515, compared
+with 0.253 for OmniPart, the strongest direct part-generation
+baseline on this metric. Since OmniPart and PartPacker de-
+termine their own counts, this F1 comparison also reflects
+missing and extra parts. To assess part geometry without
+penalizing baselines for missing or extra parts, we also report
+F1 scores over matched pairs in the supplementary material.
+TENON still ranks first.
+Qualitative results.
+The examples in Fig. 5 distinguish
+inconsistent part assignments from missing or distorted ge-
+ometry. In the cleaning-supply cluster (row 1), each bin is
+one ground-truth part, but TRELLIS.2 + PartField splits the
+left bin into lid and body while leaving the adjacent bin intact.
+It also divides the base of the single-door cabinet into sepa-
+rate panels (row 4). These examples show that segmenting a
+generated surface can produce inconsistent decompositions
+even for similar components.
+Direct part generators exhibit geometric errors: OmniPart
+adds a ground plate beneath the forklift (row 2) and flattens
+the three-drawer cabinet (row 5); PartCrafter fragments the
+globe (row 3) and fails to reconstruct the cleaning-supply
+cluster. Occluded structure is also difficult to recover. TREL-
+LIS.2 + PartField and PartPacker omit the drawers behind the
+cabinet door (row 4), whereas our result includes the open
+body and internal drawers. The baselines also make errors in
+part count and grouping: OmniPart returns two parts for the
+sixteen-item cleaning-supply cluster, and PartPacker merges
+the three drawers while separating their handles (row 5).
+Efficiency comparison.
+We compare TENON, PartCrafter,
+and OmniPart on 20 randomly sampled test assets. For each
+asset, we use a single input image and measure cumulative
+runtime over eight successive requests for 3D part decom-
+positions at K = 2, 4, . . . , 16. To request K parts from
+OmniPart, we replace its SAM [25] masks with K regions
+obtained by clustering foreground pixels by their 2D coor-
+dinates using k-means. Although TENON is slowest on the
+first request, it has the lowest median cumulative runtime
+by the third request (K = 6; Fig. 7). After all eight re-
+quests, the median cumulative runtime per asset is 97 s for
+TENON, 432 s for OmniPart, and 785 s for PartCrafter. Be-
+cause TENON clusters voxel embeddings after generation,
+it reuses the generated geometry, embeddings, and Ward
+hierarchy across requests. PartCrafter and OmniPart need to
+regenerate the parts for each requested K, demonstrating the
+runtime advantage of our method over direct part generators.
+The full timing protocol is in the supplementary material.
+4.4. Generation from a Partial Point Cloud
+Real-to-sim applications require assets that faithfully repro-
+duce the geometry of real objects. Point clouds acquired
+through multi-view stereo or 3D scanning provide geometric
+observations for this purpose, but occlusions leave surfaces
+incomplete, and the observations alone do not specify part
+structure. This motivates generating complete, decompos-
+able assets from partial point clouds. Since the part gen-
+6
+
+
+Input image
+Ground truth
+Ours
+TR+PF [40, 62]
+OmniPart [66]
+PartPacker [54]
+PartCrafter [35]
+Single-image part generation. Top (Fig. 5): qualitative comparisons from the same conditioning images, with dashed insets showing
+exploded views. TR+PF denotes TRELLIS.2 + PartField. Bottom (Tab. 2): whole-object and part-level geometry on 406 test assets. Parts
+are matched by Hungarian assignment on CD. Part CD averages matched pairs; part F1 additionally penalizes unmatched parts. Bold and
+underlining indicate the best and second-best scores, respectively.
+Full-object geometry
+Part-level geometry
+Method
+CD ↓
+F1@0.1 ↑
+F1@0.05 ↑
+CD ↓
+F1@0.1 ↑
+F1@0.05 ↑
+PartCrafter [35]
+0.1110
+0.8103
+0.5812
+0.3607
+0.3579
+0.2061
+PartPacker [54]
+0.0693
+0.9206
+0.7659
+0.2608
+0.2854
+0.2042
+OmniPart [66]
+0.0839
+0.8866
+0.7185
+0.2420
+0.3658
+0.2533
+TRELLIS.2 [62] + PartField [40]
+0.0508
+0.9534
+0.8653
+0.2789
+0.5636
+0.4379
+Ours
+0.0463
+0.9654
+0.8850
+0.2363
+0.6327
+0.5150
+erators evaluated in Tab. 2 are image-conditioned and do
+not directly accept partial point clouds, we omit quantitative
+baseline comparisons in this setting and evaluate the gener-
+ated assets qualitatively and through simulated interaction.
+We rasterize each test mesh from a single viewpoint and
+record the visible 3D surface position at each foreground
+pixel. We randomly sample 8,192 of these positions to form
+the input point cloud. The four generated assets are shown
+in Fig. 6 (top). To examine whether their decompositions
+support interaction with individual components, we instan-
+tiate the part meshes as rigid bodies in MuJoCo [55], with
+convex collision hulls and hinge, slide, or free joints spec-
+ified during simulation setup. Fig. 6 (bottom) shows these
+components responding to manipulation in seven tasks: lift-
+ing the toilet lid, lifting and setting aside the pot lid, opening
+two cabinet doors, pulling out a drawer, and opening two
+storage-cabinet doors. The robot follows scripted motions.
+The object joints are passive so the parts move in response
+to contact or suction from the robot.
+4.5. Ablation
+We ablate two design choices in Tab. 3. In the first variant,
+we freeze the VAE and train only the part head, retaining
+part-balanced voxel sampling. In the second, we jointly fine-
+tune the VAE and part head but sample voxels uniformly
+when computing the contrastive loss.
+Jointly fine-tuning the VAE and part head improves mIoU
+over training the head alone in all four settings, with GT-K
+gains of 5.1 percentage points on PhysX-Mobility and 13.7
+on SimReady. While uniform sampling leads by 0.6 points
+7
+
+
+Input partial point clouds
+Generated geometry + parts
+Lift toilet lid (suction)
+Lift pot lid
+Open doors, pull drawer
+Open storage doors
+Figure 6. Generated parts in simulated interaction. Top: partial point clouds of four objects and exploded views of the generated assets.
+Bottom: a mobile manipulator lifts lids, opens doors, and pulls out a drawer in MuJoCo. Joints and convex collision hulls are supplied
+during simulation setup. The robot follows scripted motions, and contact or suction from the robot moves the parts at their passive joints.
+2
+4
+6
+8
+10
+12
+14
+16
+Latest requested part count K
+0
+200
+400
+600
+800
+Cumulative seconds per asset
+97 s
+785 s
+432 s
+Ours
+PartCrafter
+OmniPart
+Figure 7. Cumulative runtime across decomposition granulari-
+ties. We request K = 2, 4, . . . , 16 successively for 20 randomly
+sampled images, using one RTX 4090 per run. Curves show the
+median across assets; bands show the interquartile range.
+Table 3. Effect of VAE fine-tuning and voxel sampling. We
+report test mIoU (%) after 10K steps.
+PhysX-Mobility
+SimReady
+Variants
+Best-K ↑
+GT-K ↑
+Best-K ↑
+GT-K ↑
+Frozen VAE
+69.83
+57.40
+50.15
+32.66
+Uniform sampling
+74.98
+63.10
+60.08
+44.97
+Ours
+76.02
+62.48
+64.12
+46.39
+at GT-K on PhysX-Mobility, part-balanced sampling yields
+higher mIoU in the other three settings, with the largest gain
+at Best-K on SimReady (4.0 points). These results suggest
+that adapting the VAE’s geometry features to part member-
+ship improves segmentation across both benchmarks. Part-
+balanced sampling gives voxels from smaller parts greater
+weight and improves mIoU over uniform sampling in three
+of the four settings, with the largest gain on SimReady.
+5. Conclusion
+We presented TENON, which generates compositional 3D
+assets from a single image or a partial point cloud. Its struc-
+tured co-latent decodes into geometry and part embeddings.
+Clustering these embeddings at different granularities yields
+coarser or finer partitions of the same generated surface.
+On PhysX-Mobility and SimReady, TENON improves part
+segmentation and single-image generation, with larger seg-
+mentation gains on objects with ten or more parts. We further
+showed how our generated mesh can be deployed in a simu-
+lation environment for robotic manipulation.
+Limitations.
+Although our method produces compelling
+part decompositions, there are several limitations. First, each
+active voxel carries only one part embedding, which limits
+the model’s ability to distinguish surfaces from different
+parts within the same cell. Our simulations also require sepa-
+rately specified joints. Learning to predict how the generated
+parts connect and move would extend TENON from geo-
+metric part decomposition to articulated object generation.
+An exciting avenue for future work is to use agentic data
+8
+
+
+pipelines [79] to build a dataset with joint annotations at
+multiple levels of part decomposition. Overall, we hope this
+work inspires future methods that capture how 3D objects
+are assembled and how their parts move during interaction.
+Acknowledgments
+This work was supported by the National Natural Science
+Foundation of China (Grant No. 62606405).
+References
+[1] Ahmed Abdelreheem, Ivan Skorokhodov, Maks Ovsjanikov,
+and Peter Wonka. SATR: Zero-shot semantic segmentation
+of 3D shapes. In ICCV, 2023. 3
+[2] Aleksei Bokhovkin and Angela Dai. Neural part priors: Learn-
+ing to optimize part-based object completion in RGB-D scans.
+In CVPR, 2023. 3
+[3] Ziang Cao, Fangzhou Hong, Zhaoxi Chen, Liang Pan, and
+Ziwei Liu. PhysX-Anything: Simulation-ready physical 3D
+assets from single image. In CVPR, 2026. 5, S3
+[4] Anpei Chen, Haofei Xu, Stefano Esposito, Siyu Tang, and
+Andreas Geiger. LaRa: Efficient large-baseline radiance fields.
+In ECCV, 2024. 2
+[5] Minghao Chen, Roman Shapovalov, Iro Laina, Tom Mon-
+nier, Jianyuan Wang, David Novotny, and Andrea Vedaldi.
+PartGen: Part-level 3D generation and reconstruction with
+multi-view diffusion models. In CVPR, 2025. 1, 3
+[6] Minghao Chen, Jianyuan Wang, Roman Shapovalov, Tom
+Monnier, Hyunyoung Jung, Dilin Wang, Rakesh Ranjan, Iro
+Laina, and Andrea Vedaldi. AutoPartGen: Autoregressive 3D
+part generation and discovery. In NeurIPS, 2025. 2, 3
+[7] Zhiqin Chen, Andrea Tagliasacchi, Thomas Funkhouser, and
+Hao Zhang. Neural dual contouring. ACM TOG, 2022. 3
+[8] Bert De Brabandere, Davy Neven, and Luc Van Gool. Seman-
+tic instance segmentation with a discriminative loss function.
+arXiv preprint arXiv:1708.02551, 2017. 2, 3
+[9] Lihe Ding, Shaocong Dong, Yaokun Li, Chenjian Gao, Xiao
+Chen, Rui Han, Yihao Kuang, Hong Zhang, Bo Huang, Zhan-
+peng Huang, et al. FullPart: Generating each 3D part at full
+resolution. In ICLR, 2026. 5
+[10] Shaocong Dong, Lihe Ding, Xiao Chen, Yaokun Li, Yuxin
+Wang, Yucheng Wang, Qi Wang, Jaehyeok Kim, Chenjian
+Gao, Zhanpeng Huang, Zibin Wang, Tianfan Xue, and Dan
+Xu. From one to more: Contextual part latents for 3D genera-
+tion. In ICCV, 2025. 3
+[11] Guangming Fu, Jin Song, Yiyun Fei, Guoqiu Li, Ruigao
+Yang, and Jianan Jiang. PartMat: Material-aware 3D part
+decomposition with a single global latent. arXiv preprint
+arXiv:2608.01825, 2026. 3
+[12] Rana Hanocka, Amir Hertz, Noa Fish, Raja Giryes, Shachar
+Fleishman, and Daniel Cohen-Or. MeshCNN: a network with
+an edge. ACM TOG, 2019. 3
+[13] Xufan He, Yushuang Wu, Xiaoyang Guo, Chongjie Ye, Ji-
+aqing Zhou, Tianlei Hu, Xiaoguang Han, and Dong Du. Uni-
+Part: Part-level 3D generation with unified 3D geom-seg
+latents. In CVPR, 2026. 2, 3
+[14] Amir Hertz, Or Perel, Raja Giryes, Olga Sorkine-Hornung,
+and Daniel Cohen-Or. SPAGHETTI: Editing implicit shapes
+through part aware generation. ACM TOG, 2022. 3
+[15] Yicong Hong, Kai Zhang, Jiuxiang Gu, Sai Bi, Yang Zhou,
+Difan Liu, Feng Liu, Kalyan Sunkavalli, Trung Bui, and Hao
+Tan. LRM: Large reconstruction model for single image to
+3D. In ICLR, 2024. 2
+[16] Team Hunyuan3D, Shuhui Yang, Mingxin Yang, Yifei Feng,
+Xin Huang, Sheng Zhang, Zebin He, Di Luo, Haolin Liu,
+Yunfei Zhao, et al. Hunyuan3D 2.1: From images to high-
+fidelity 3D assets with production-ready PBR material. arXiv
+preprint arXiv:2506.15442, 2025. 2
+[17] Team Hunyuan3D, Bowen Zhang, Chunchao Guo, Haolin
+Liu, Hongyu Yan, Huiwen Shi, Jingwei Huang, Junlin Yu,
+Kunhong Li, et al.
+Hunyuan3D-Omni: A unified frame-
+work for controllable generation of 3D assets. arXiv preprint
+arXiv:2509.21245, 2025. 2
+[18] Team Hunyuan3D, Bowen Zhang, Chunchao Guo, Dongyuan
+Guo, Haolin Liu, Hongyu Yan, Huiwen Shi, Jiaao Yu, Jiachen
+Xu, Jingwei Huang, et al. HY3D-Bench: Generation of 3D
+assets. arXiv preprint arXiv:2602.03907, 2026. 5
+[19] Denys Iliash, Jiayi Liu, Egor Fokin, Qirui Wu, Ali Mahdavi
+Amiri, Manolis Savva, and Angel X Chang. Artiverse: A
+diverse and physically grounded dataset for articulated objects.
+In CVPR, 2026. 5
+[20] Zhao Jin, Zhengping Che, Tao Li, Zhen Zhao, Kun Wu,
+Yuheng Zhang, Yinuo Zhao, Zehui Liu, Qiang Zhang, Xi-
+aozhu Ju, et al. ArtVIP: Articulated digital assets of visual
+realism, modular interaction, and physical fidelity for robot
+learning. In ICLR, 2026. 5
+[21] Tao Ju, Frank Losasso, Scott Schaefer, and Joe Warren. Dual
+contouring of Hermite data. In SIGGRAPH, 2002. 3
+[22] Bingyi Kang, Saining Xie, Marcus Rohrbach, Zhicheng Yan,
+Albert Gordo, Jiashi Feng, and Yannis Kalantidis. Decoupling
+representation and classifier for long-tailed recognition. In
+ICLR, 2020. 4
+[23] Prannay Khosla, Piotr Teterwak, Chen Wang, Aaron Sarna,
+Yonglong Tian, Phillip Isola, Aaron Maschinot, Ce Liu, and
+Dilip Krishnan. Supervised contrastive learning. In NeurIPS,
+2020. 2, 4
+[24] Chung Min Kim, Mingxuan Wu, Justin Kerr, Ken Goldberg,
+Matthew Tancik, and Angjoo Kanazawa. GARField: Group
+anything with radiance fields. In CVPR, 2024. 3
+[25] Alexander Kirillov, Eric Mintun, Nikhila Ravi, Hanzi Mao,
+Chloe Rolland, Laura Gustafson, Tete Xiao, Spencer White-
+head, Alexander C. Berg, Wan-Yen Lo, Piotr Doll´ar, and Ross
+Girshick. Segment anything. In ICCV, 2023. 6, S5
+[26] Juil Koo, Seungwoo Yoo, Minh Hieu Nguyen, and Minhyuk
+Sung. SALAD: Part-level latent diffusion for 3D shape gen-
+eration and manipulation. In ICCV, 2023. 3
+[27] Jiahui Lei, Congyue Deng, Bokui Shen, Leonidas Guibas,
+and Kostas Daniilidis. NAP: Neural 3D articulation prior. In
+NeurIPS, 2023. 3
+[28] Haosheng Li, Weixin Mao, Weipeng Deng, Chenyu Meng,
+Rui Zhang, Fan Jia, Tiancai Wang, Haoqiang Fan, Hon-
+gan Wang, and Xiaoming Deng. SegGrasp: zero-shot task-
+oriented grasping via semantic and geometric guided segmen-
+tation. arXiv preprint arXiv:2410.08901, 2024. 1
+9
+
+
+[29] Lin Li, Haoran Feng, Zehuan Huang, Haohua Chen, Wenbo
+Nie, Shaohua Hou, Keqing Fan, Pan Hu, Sheng Wang, Buyu
+Li, et al. SegviGen: Repurposing 3D generative model for
+part segmentation. ACM TOG, 2026. 3
+[30] Samuel Li, Sarthak Bhagat, Joseph Campbell, Yaqi Xie, Woo-
+jun Kim, Katia Sycara, and Simon Stepputtis. ShapeGrasp:
+Zero-shot task-oriented grasping with large language models
+through geometric decomposition. In IROS, 2024. 1
+[31] Sikuang Li, Chen Yang, Jiemin Fang, Jiazhong Cen, Yuhe
+Wei, Jichen Pang, Wei Shen, and Qi Tian. SCULPT: Sub-
+tractive composition for 3D part generation. arXiv preprint
+arXiv:2608.13541, 2026. 2, 3
+[32] Yangguang Li, Zi-Xin Zou, Zexiang Liu, Dehu Wang, Yuan
+Liang, Zhipeng Yu, Xingchao Liu, Yuan-Chen Guo, Ding
+Liang, Wanli Ouyang, et al.
+TripoSG: High-fidelity 3D
+shape synthesis using large-scale rectified flow models. IEEE
+TPAMI, 2025. 2
+[33] Zhiqi Li, Wenhuan Li, Tengfei Wang, Zhenwei Wang, Junta
+Wu, Haoyuan Wang, Yunhan Yang, Zehuan Huang, Yang
+Li, Chunchao Guo, and Peidong Liu. MoCA: Mixture-of-
+components attention for scalable compositional 3D genera-
+tion. In NeurIPS, 2026. 3
+[34] Jiantao Lin, Meixi Chen, Yingjie Xu, Chenbo Fu, Leyi Wu,
+Hao Chen, Yinchuan Li, and Ying-Cong Chen. Seg3DParts:
+Segmentation-grounded controllable part-level 3D generation.
+In NeurIPS, 2026. 3
+[35] Yuchen Lin, Chenguo Lin, Panwang Pan, Honglei Yan,
+Yiqiang Feng, Yadong Mu, and Katerina Fragkiadaki.
+PartCrafter: Structured 3D mesh generation via composi-
+tional latent diffusion transformers. In NeurIPS, 2025. 2, 3,
+6, 7, S5
+[36] Yaron Lipman, Ricky T. Q. Chen, Heli Ben-Hamu, Maxi-
+milian Nickel, and Matt Le. Flow matching for generative
+modeling. In ICLR, 2023. 4
+[37] Anran Liu, Cheng Lin, Yuan Liu, Xiaoxiao Long, Zhiyang
+Dou, Hao-Xiang Guo, Ping Luo, and Wenping Wang. Part123:
+part-aware 3D reconstruction from a single-view image. In
+SIGGRAPH, 2024. 3
+[38] Jiayi Liu, Hou In Ivan Tam, Ali Mahdavi-Amiri, and Manolis
+Savva. CAGE: Controllable articulation generation. In CVPR,
+2024. 3
+[39] Minghua Liu, Yinhao Zhu, Hong Cai, Shizhong Han, Zhan
+Ling, Fatih Porikli, and Hao Su. PartSLIP: Low-shot part seg-
+mentation for 3D point clouds via pretrained image-language
+models. In CVPR, 2023. 3
+[40] Minghua Liu, Mikaela Angelina Uy, Donglai Xiang, Hao
+Su, Sanja Fidler, Nicholas Sharp, and Jun Gao. PartField:
+Learning 3D feature fields for part segmentation and beyond.
+In ICCV, 2025. 2, 3, 5, 6, 7, S2, S4
+[41] Ruoshi Liu, Rundi Wu, Basile Van Hoorick, Pavel Tokmakov,
+Sergey Zakharov, and Carl Vondrick. Zero-1-to-3: Zero-shot
+one image to 3D object. In ICCV, 2023. 2
+[42] Xiaoxiao Long, Yuan-Chen Guo, Cheng Lin, Yuan Liu,
+Zhiyang Dou, Lingjie Liu, Yuexin Ma, Song-Hai Zhang, Marc
+Habermann, Christian Theobalt, and Wenping Wang. Won-
+der3D: Single image to 3D using cross-domain diffusion. In
+CVPR, 2024. 2
+[43] Ilya Loshchilov and Frank Hutter. Decoupled weight decay
+regularization. In ICLR, 2019. S1
+[44] Changfeng Ma, Yang Li, Xinhao Yan, Jiachen Xu, Yunhan
+Yang, Chunshi Wang, Zibo Zhao, Yanwen Guo, Zhuo Chen,
+and Chunchao Guo. P3-SAM: Native 3D part segmentation.
+In ECCV, 2026. 2, 3, 5
+[45] Priyanka Mandikal, Navaneet K L, and R. Venkatesh Babu.
+3D-PSRNet: Part segmented 3D point cloud reconstruction
+from a single image. In ECCV Workshops, 2018. 3
+[46] NVIDIA.
+PhysicalAI-SimReady-Warehouse-01.
+https://huggingface.co/datasets/nvidia/
+PhysicalAI-SimReady-Warehouse-01, 2025. 5
+[47] Despoina Paschalidou, Luc Van Gool, and Andreas Geiger.
+Learning unsupervised hierarchical part decomposition of 3D
+objects from a single RGB image. In CVPR, 2020. 3
+[48] Charles R Qi, Hao Su, Kaichun Mo, and Leonidas J Guibas.
+PointNet: Deep learning on point sets for 3D classification
+and segmentation. In CVPR, 2017. 3
+[49] Oriane Sim´eoni, Huy V. Vo, Maximilian Seitzer, Federico
+Baldassarre, Maxime Oquab, Cijo Jose, Vasil Khalidov, Marc
+Szafraniec, Seungeun Yi, Micha¨el Ramamonjisoa, et al. DI-
+NOv3. TMLR, 2026. 4
+[50] Habib Slim, Xiang Li, Yuchen Li, Mahmoud Ahmed, Mo-
+hamed Ayman, Ujjwal Upadhyay, Ahmed Abdelreheem,
+Arpit Prajapati, Suhail Pothigara, Peter Wonka, and Mohamed
+Elhoseiny. 3DCoMPaT++: An improved large-scale 3D vi-
+sion dataset for compositional recognition. IEEE TPAMI,
+2025. 5
+[51] Wanhu Sun, Zhongjin Luo, Heliang Zheng, Jiahao Chang,
+Chongjie Ye, Huiang He, Shengchu Zhao, Rongfei Jia, and
+Xiaoguang Han. EI-Part: Explode for completion and im-
+plode for refinement. In CVPR, 2026. 3
+[52] Matthew Tancik, Pratul Srinivasan, Ben Mildenhall, Sara
+Fridovich-Keil, Nithin Raghavan, Utkarsh Singhal, Ravi Ra-
+mamoorthi, Jonathan Barron, and Ren Ng. Fourier features let
+networks learn high frequency functions in low dimensional
+domains. In NeurIPS, 2020. 3, S1
+[53] Jiaxiang Tang, Zhaoxi Chen, Xiaokang Chen, Tengfei Wang,
+Gang Zeng, and Ziwei Liu. LGM: Large multi-view Gaussian
+model for high-resolution 3D content creation. In ECCV,
+2024. 2
+[54] Jiaxiang Tang, Ruijie Lu, Max Li, Zekun Hao, Xuan Li,
+Fangyin Wei, Shuran Song, Gang Zeng, Ming-Yu Liu, and
+Tsung-Yi Lin. Efficient part-level 3D object generation via
+dual volume packing. In NeurIPS, 2025. 3, 6, 7
+[55] Emanuel Todorov, Tom Erez, and Yuval Tassa. MuJoCo: A
+physics engine for model-based control. In IROS, 2012. 7
+[56] Hanqing Wang, Jiahe Chen, Wensi Huang, Qingwei Ben, Tai
+Wang, Boyu Mi, Tao Huang, Siheng Zhao, Yilun Chen, Sizhe
+Yang, et al. GRUtopia: Dream general robots in a city at scale.
+arXiv preprint arXiv:2407.10943, 2024. 5
+[57] Penghao Wang, Yiyang He, Xin Lv, Yukai Zhou, Lan Xu,
+Jingyi Yu, and Jiayuan Gu. PartNeXt: A next-generation
+dataset for fine-grained and hierarchical 3D part understand-
+ing. In NeurIPS, 2025. 5
+[58] Joe H. Ward, Jr. Hierarchical grouping to optimize an objec-
+tive function. J. Am. Stat. Assoc., 1963. 4, 5
+10
+
+
+[59] Shuang Wu, Youtian Lin, Feihu Zhang, Yifei Zeng, Jingxi
+Xu, Philip Torr, Xun Cao, and Yao Yao. Direct3D: Scalable
+image-to-3D generation via 3D latent diffusion transformer.
+In NeurIPS, 2024. 2
+[60] Fanbo Xiang, Yuzhe Qin, Kaichun Mo, Yikuan Xia, Hao Zhu,
+Fangchen Liu, Minghua Liu, Hanxiao Jiang, Yifu Yuan, He
+Wang, et al. SAPIEN: A simulated part-based interactive
+environment. In CVPR, 2020. 5
+[61] Jianfeng Xiang, Zelong Lv, Sicheng Xu, Yu Deng, Ruicheng
+Wang, Bowen Zhang, Dong Chen, Xin Tong, and Jiaolong
+Yang. Structured 3D latents for scalable and versatile 3D
+generation. In CVPR, 2025. 2
+[62] Jianfeng Xiang, Xiaoxue Chen, Sicheng Xu, Ruicheng Wang,
+Zelong Lv, Yu Deng, Hongyuan Zhu, Yue Dong, Hao Zhao,
+Nicholas Jing Yuan, et al. Native and compact structured
+latents for 3D generation. In CVPR, 2026. 2, 3, 5, 6, 7, S2
+[63] Jiale Xu, Weihao Cheng, Yiming Gao, Xintao Wang,
+Shenghua Gao, and Ying Shan. InstantMesh: Efficient 3D
+mesh generation from a single image with sparse-view large
+reconstruction models. arXiv preprint arXiv:2404.07191,
+2024. 2
+[64] Xinhao Yan, Jiachen Xu, Yang Li, Changfeng Ma, Yunhan
+Yang, Chunshi Wang, Zibo Zhao, Zeqiang Lai, Yunfei Zhao,
+Zhuo Chen, and Chunchao Guo. X-Part: High fidelity and
+structure coherent shape decomposition and completion. In
+CVPR, 2026. 3
+[65] Yunhan Yang, Yukun Huang, Yuan-Chen Guo, Liangjun Lu,
+Xiaoyang Wu, Edmund Y Lam, Yan-Pei Cao, and Xihui Liu.
+SAMPart3D: Segment any part in 3D objects. arXiv preprint
+arXiv:2411.07184, 2024. 2, 3, S6
+[66] Yunhan Yang, Yufan Zhou, Yuan-Chen Guo, Zi-Xin Zou,
+Yukun Huang, Ying-Tian Liu, Hao Xu, Ding Liang, Yan-Pei
+Cao, and Xihui Liu. OmniPart: Part-aware 3D generation with
+semantic decoupling and structural cohesion. In SIGGRAPH
+Asia, 2025. 3, 6, 7, S3, S5
+[67] Yunhan Yang, Yuan-Chen Guo, Yukun Huang, Zi-Xin Zou,
+Zhipeng Yu, Yangguang Li, Yan-Pei Cao, and Xihui Liu.
+HoloPart: Generative 3D part amodal segmentation. In ICLR,
+2026. 3
+[68] Yunhan Yang, Yunfei Zhao, Zeqiang Lai, Qingxiang Lin,
+Jiachen Xu, Minxiu Wang, Xintong Han, Xiangyu Yue, Xihui
+Liu, and Chunchao Guo. OmniLatent: Unified latent for 3D
+part modeling. ACM TOG, 2026. 3
+[69] Yootta.
+WorldSimReady-Home.
+https : / /
+huggingface . co / datasets / Yootta / World -
+SimReady-Home, 2026. 5
+[70] Ruihan Yu, Lian Fu, Muyao Niu, Zheng-hui Huang, Yu-Ju
+Tsai, Sho Kuno, Fengbo Lan, Yonghao Yu, Erwin Wu, Ming-
+Hsuan Yang, et al. KaiNinja: Extending native 3D generators
+to the part level. arXiv preprint arXiv:2609.15659, 2026. 3
+[71] Xumin Yu, Yongming Rao, Ziyi Wang, Zuyan Liu, Jiwen Lu,
+and Jie Zhou. PoinTr: Diverse point cloud completion with
+geometry-aware transformers. In ICCV, 2021. 2
+[72] Biao Zhang, Jiapeng Tang, Matthias Niessner, and Peter
+Wonka. 3DShape2VecSet: A 3D shape representation for
+neural fields and generative diffusion models. ACM TOG,
+2023. 2
+[73] Longwen Zhang, Ziyu Wang, Qixuan Zhang, Qiwei Qiu,
+Anqi Pang, Haoran Jiang, Wei Yang, Lan Xu, and Jingyi
+Yu. CLAY: A controllable large-scale generative model for
+creating high-quality 3D assets. ACM TOG, 2024. 2
+[74] Longwen Zhang, Qixuan Zhang, Haoran Jiang, Yinuo Bai,
+Wei Yang, Lan Xu, and Jingyi Yu. BANG: Dividing 3D assets
+via generative exploded dynamics. ACM TOG, 2025. 3
+[75] Yujia Zhang, Xiaoyang Wu, Yunhan Yang, Xianzhe Fan, Han
+Li, Yuechen Zhang, Zehao Huang, Naiyan Wang, and Heng-
+shuang Zhao. Utonia: Toward one encoder for all point clouds.
+In ICML, 2026. 4
+[76] Yiqun Zhao, Binbin Huang, Haobin Duan, Zibo Zhao, and
+Shenghua Gao. Seeing both the forest and the trees: Reusing
+holistic 3D priors for part-decomposed generation.
+In
+NeurIPS, 2026. 3
+[77] Zibo Zhao, Wen Liu, Xin Chen, Xianfang Zeng, Rui Wang,
+Pei Cheng, Bin Fu, Tao Chen, Gang Yu, and Shenghua Gao.
+Michelangelo: Conditional 3D shape generation based on
+shape-image-text aligned latent representation. In NeurIPS,
+2023. 2
+[78] Zibo Zhao, Zeqiang Lai, Qingxiang Lin, Yunfei Zhao, Haolin
+Liu, Shuhui Yang, Yifei Feng, Mingxin Yang, Sheng Zhang,
+Xianghui Yang, et al. Hunyuan3D 2.0: Scaling diffusion
+models for high resolution textured 3D assets generation.
+arXiv preprint arXiv:2501.12202, 2025. 2
+[79] Matt Zhou, Ruining Li, Xiaoyang Lyu, Zhaomou Song, Zhen-
+ing Huang, Chuanxia Zheng, Christian Rupprecht, Andrea
+Vedaldi, and Shangzhe Wu. Articraft: An agentic system for
+scalable articulated 3D asset generation. In NeurIPS, 2026.
+5, 9
+[80] Zhe Zhu, Le Wan, Rui Xu, Yiheng Zhang, Honghua Chen,
+Zhiyang Dou, Cheng Lin, Yuan Liu, and Mingqiang Wei.
+PartSAM: A scalable promptable part segmentation model
+trained on native 3D data. In ICLR, 2026. 2, 3, 5
+11
+
+
+TENON: Structured Co-Latents for Compositional 3D Generation
+Supplementary Material
+We present supplemental implementation details and re-
+sults here. Additional qualitative results, recorded 3D
+comparisons, and simulation videos are available on the
+supplementary website.
+S1. Ablations
+Table S1. Voxel vs. face clustering. Part-level geometry of the
+generations of Tab. 2 on the 406 test assets, clustered at KGT on the
+faces (Sec. 4.2) or on the voxels (Sec. 3.4), with or without fragment
+removal. Bold: best setting per method.
+†: setting reported in
+Tab. 2.
+Clustering
+CD ↓
+F1@0.1 ↑
+F1@0.05 ↑
+TRELLIS.2 + PartField
+Face clustering†
+0.2789
+0.5636
+0.4379
+Voxel clustering
+0.2870
+0.5538
+0.4291
++ fragment removal
+0.2846
+0.5563
+0.4320
+Ours
+Face clustering
+0.2452
+0.6125
+0.4995
+Voxel clustering
+0.2343
+0.6381
+0.5210
++ fragment removal†
+0.2363
+0.6327
+0.5150
+Voxel vs. face clustering.
+Tab. S1 clusters the same gen-
+erations of TRELLIS.2 + PartField and of TENON in three
+ways. For TRELLIS.2 + PartField, voxel clustering queries
+PartField’s features at the dual vertices of TRELLIS.2’s de-
+coded voxels; the clustering, face labeling, and fragment
+removal are otherwise identical to ours (Sec. S2). Voxel
+clustering improves over face clustering for our embeddings
+but not for PartField’s features, so Tab. 2 keeps face clus-
+tering for TRELLIS.2 + PartField. TENON outperforms
+TRELLIS.2 + PartField in all three settings, and fragment
+removal changes the scores little for either method.
+S2. Implementation Details
+Part head.
+The part head reads the 64-channel, layer-
+normalized features from which the output layer of the de-
+coder predicts the O-Voxel attributes f shape
+i
+of each active
+voxel. It concatenates them with a Fourier encoding [52] of
+the voxel coordinate ui = pi/R −1
+2(1, 1, 1)⊤∈[−1
+2, 1
+2)3,
+consisting of sin(2bπui) and cos(2bπui) for b = 0, . . . , 9,
+or 60 values. A linear layer of width 512, a GELU, and
+a second linear layer map the resulting 124 values to the
+embedding hi ∈Rdp with dp = 512. The head adds 0.33M
+parameters to the 829M of the VAE; the encoder and decoder
+are otherwise unchanged.
+attract
+contrastive loss
+sampled 
+voxels
+repel
+part embedding h
+Figure S1. Contrastive training of the part embeddings. For
+each object, we weight each voxel by the inverse size of its part
+during sampling. Embeddings of voxels on the same part are pulled
+together, and those on different parts are pushed apart.
+Table S2. Training stages. SS: sparse structure. Batch: global
+batch size. The VAE and the image flows start from the correspond-
+ing TRELLIS.2 models, the second image SS stage from the first,
+and each point-cloud flow from its image counterpart. We use the
+EMA weights at the listed step.
+Stage
+Steps Batch
+LR
+VAE
+100K
+32
+1 × 10−4
+SS flow, image (1)
+150K
+64
+1 × 10−4
+SS flow, image (2)
+50K
+64
+5 × 10−5
+Shape flow, image
+250K
+32
+5 × 10−5
+SS flow, point cloud
+40K
+32
+5 × 10−5
+Shape flow, point cloud
+40K
+32
+5 × 10−5
+Contrastive objective.
+Fig. S1 illustrates the contrastive
+term of Eq. (3).
+From each object, we draw |I| =
+min(1024, L) of its L active voxels without replacement,
+with probability proportional to 1/nyi, where ny is the num-
+ber of active voxels with part label y. Each part thus has
+the same initial sampling weight. We compute cosine sim-
+ilarities between embeddings and divide them by τ = 0.1,
+with λpart = 0.5 in the overall objective. Objects with a
+single part provide no supervision and are skipped, as are
+sampled voxels without a positive. We average the anchor
+losses within each object, then over the objects in the batch.
+Training hyperparameters.
+Tab. S2 lists the settings
+that differ across the six training stages. All stages use
+AdamW [43] with a constant learning rate and no warm-up,
+keep an exponential moving average of the weights with de-
+cay 0.9999, and use TRELLIS.2’s adaptive gradient clipping.
+We evaluate EMA weights except in Tab. 3, where all vari-
+ants use raw weights at 10K steps. The VAE trains in fp16
+S1
+
+
+mixed precision, with AdamW’s default β = (0.9, 0.999)
+and no weight decay. It keeps TRELLIS.2’s loss weights
+but computes the rendering losses at 512 × 512 instead of
+1024 × 1024. The flows train in bf16 mixed precision, with
+β = (0.9, 0.95) and a weight decay of 0.01, and drop the con-
+dition with probability 0.1 for classifier-free guidance. For
+the sparse-structure flows, we sample timesteps from a logit-
+normal distribution whose underlying normal distribution
+has mean 1 and standard deviation 1. For the shape flows, we
+sample timesteps uniformly. Both the second image sparse-
+structure stage and the point-cloud sparse-structure stage
+drop the in-house indoor assets and initially weight each
+dataset in proportion to the square root of its size. Within
+HY3D-Bench, selected indoor assets receive three times the
+sampling weight of other assets. We cap each asset’s ex-
+pected number of draws over a 50K-step schedule at 40 and
+redistribute the excess probability to uncapped assets. For
+the point-cloud flows, Utonia stays frozen. Both flows learn
+a feature projection from scratch, and the sparse-structure
+flow also learns a positional MLP.
+Sampling.
+All geometry flows, image- and point-cloud-
+conditioned, use the default sampler settings of TRELLIS.2,
+with 12 steps and a classifier-free guidance strength of 7.5.
+Voxel clustering.
+For generated meshes, we build the clus-
+tering graph of Sec. 3.4 by binning the decoded dual ver-
+tices into cells of width 1/512 in object space and using a
+26-neighborhood lookup on these cells. If the graph has sev-
+eral connected components, we link the first vertex of each
+component to the first vertex of the next, in the order the
+components are found, as in PartField’s implementation [40].
+The graph is then connected, so its Ward hierarchy can be
+cut at any K. Each face takes the majority label of the three
+dual vertices nearest to its centroid; if all three labels differ,
+it takes the label of the nearest one.
+Fragment removal.
+For each mesh vertex, we link its first
+incident face to the other faces sharing that vertex. In each
+round, each part keeps its largest connected piece on this
+graph, measured by face count. Each remaining piece takes
+the label of the neighboring part with which it shares the
+most graph edges. A piece with no neighbor of another
+label keeps its label. We apply the updates simultaneously
+and stop after 20 rounds or when no labels change. Since
+each part retains at least one piece, cleanup preserves the
+number of parts present on the surface. We clean each cut
+independently, so decompositions at different K need not be
+nested.
+Laptop illustrations.
+For the laptop illustrations in Figs. 1
+and 2, we combine fine keyboard clusters with coarse
+lid/base labels using geometric criteria, apply size-aware
+fragment cleanup, and remove two isolated mesh fragments.
+Textures.
+We texture our meshes with the released tex-
+turing pipeline of TRELLIS.2 [62], without changes. It
+voxelizes the mesh into an O-Voxel grid at 10243 and en-
+codes it with the original TRELLIS.2 shape encoder. Its
+texture flow then generates PBR attributes on the active vox-
+els, conditioned on the input image and on this shape latent,
+and the attributes are baked into a 4096 × 4096 texture atlas.
+The texture flow thus receives the latent that the original
+encoder assigns to our mesh rather than our co-latent, and
+needs no retraining. Baking keeps the faces of our mesh, so
+each textured face takes the part label of the face with the
+same centroid.
+Point-cloud conditioning.
+We rasterize each training
+mesh from its eight conditioning cameras at 512 × 512, dou-
+bling the resolution until the object covers at least 8,192 pix-
+els, and keep the first visible surface point of 8,192 randomly
+chosen object pixels per view. For HY3D-Bench, whose
+conditioning images are rendered by its authors, we draw
+the eight cameras from the camera distribution of TREL-
+LIS.2 instead. In both training and evaluation, we express
+the points in the complete mesh’s canonical frame, without
+recentering or rescaling each partial view. Each training step
+uses one random view, subsampled on a grid of cell size 0.01
+to one random point per occupied cell. Utonia receives only
+the point coordinates, with its color and normal channels set
+to zero. We concatenate the features of its last three stages at
+the resolution of the third, giving 1,224 channels per token,
+and project them to the condition width of 1,024 with a layer
+normalization and a linear layer of 1.26M parameters. To
+provide position information in the object frame, the sparse-
+structure flow encodes each token coordinate using 8 Fourier
+frequency bands, passes the encoding through a two-layer
+MLP, and adds the result to the token features. The MLP
+has 1.10M parameters and a zero-initialized final layer. The
+shape flow, which receives the support, uses the projection
+alone.
+Point-cloud simulation examples.
+For each of the four
+PhysX-Mobility assets in Fig. 6, we generate a shape from
+8,192 visible surface points sampled from a single view.
+We select cuts of the voxel Ward hierarchy for the toilet
+(K = 4), drawer cabinet (K = 4), and storage cabinet
+(K = 3). For the pot, we use the ground-truth count (K =
+2). To prepare the generated parts for MuJoCo, we remove
+small disconnected mesh components, assign masses and
+joints, and construct convex collision hulls. We disable
+collisions between parts of the same asset for the toilet and
+both cabinets. For the pot, we clip the geometry used to build
+the lid’s collision hull and keep lid–body contact enabled.
+S2
+
+
+Table S3. Training datasets. Labels: source of the part labels, ei-
+ther articulation links, manual mesh-face annotations, or connected
+components. WorldSimReady-Home assets without joints use their
+top-level USD groups. VAE, Flows: number of training assets.
+Parts: mean and maximum number of parts per VAE training asset.
+Dataset
+Labels
+VAE
+Parts
+Flows
+Artiverse
+Links
+2,079 10.3/118
+3,113
+Articraft
+Links
+8,468
+5.0/107
+9,751
+PartNet-Mobility
+Links
+1,841
+6.4/116
+1,883
+ArtVIP
+Links
+292
+7.0/104
+293
+GRScenes
+Links
+1,840
+3.1/28
+3,408
+WorldSimReady-Home Links
+1,899
+6.5/39
+3,635
+PartVerse-XL
+Human
+29,498
+9.1/119
+31,563
+PartNeXt
+Human
+19,903 12.7/128
+21,853
+HY3D-Bench
+Components 182,768
+13.7/50 186,014
+3DCoMPaT++
+–
+–
+–
+8,643
+In-house indoor
+–
+–
+–
+19,244
+Total
+248,588 12.5/128 289,400
+The robot base is repositioned between tasks and stays fixed
+while the arm executes each scripted motion.
+S3. Training Data
+Tab. S3 lists the training data of the VAE and the flows.
+Filtering and deduplication.
+The VAE trains on assets
+with 2 to 128 parts, at most 1.5M active voxels at 5123, and
+at most 8M faces. The flows need no part labels and train on
+every asset whose latent has at most 8,192 tokens. HY3D-
+Bench contains many byte-identical meshes under different
+IDs; for the flows, we keep one asset of each such group,
+which removes 25,676 assets.
+Decontamination.
+PhysX-Mobility [3] builds on PartNet-
+Mobility, which we train on. Of its 2,024 assets, 1,570 share
+their ID and mesh with a PartNet-Mobility training asset, and
+16 more match or may match a training asset under another
+ID. Removing both groups leaves 438 test assets. We also
+remove the PartNet-Mobility assets that share an ID with a
+test asset from the flow training data; the VAE training data
+contains none of them. SimReady-Warehouse shares no IDs
+with our training data.
+We then search the training data for geometric copies of
+every test asset. We retrieve candidates by voxel occupancy
+and shape descriptors under all 48 axis permutations and re-
+flections, align each candidate to the test mesh, and measure
+the surface distance in both directions. A pair is a near-
+duplicate if the 95th percentile of both distances is below 1%
+of the object size. The VAE training data contains no exact
+copies; three PhysX-Mobility assets have near-duplicates
+there, which on inspection are generic shapes such as a plain
+box, and we keep them. The flow training data contains 2
+exact copies and 45 near-duplicates of PhysX-Mobility as-
+sets, mostly PartNet-Mobility models reused under other IDs.
+We remove these 47 assets from the generation benchmark,
+leaving 406 of the 453 assets with KGT ≤16. SimReady-
+Warehouse has no copies in either training set.
+S4. Evaluation Protocol
+Segmentation.
+We score every method on the faces of
+the original benchmark mesh. Each method first assigns a
+feature to every face. We encode the mesh with our VAE
+and interpolate the decoded part embeddings from the three
+nearest voxels to each face centroid, with inverse-distance
+weights. PartField averages its features over 2,000 random
+points on each face, as in its released code. PartSAM sam-
+ples its encoder’s triplane at the face centroid, and P3-SAM
+takes the feature of the nearest of 100K points sampled on
+the surface. All features are L2-normalized and clustered
+with the face-adjacency-constrained Ward clustering of Part-
+Field: faces that share an edge are connected, the connected
+components of the mesh are chained through one face each,
+and one Ward merge tree is built per object, so that every K
+is a cut of the same tree.
+For Best-K, each ground-truth part takes the IoU, counted
+in faces, of its best-matching predicted part, so one predicted
+part may serve several ground-truth parts. These IoUs are
+averaged over the ground-truth parts, and each object keeps
+its best K in the sweep. The sweep ends below KGT for 16
+PhysX-Mobility assets and one SimReady asset. For GT-K,
+we cut the tree of every asset at KGT and match predicted
+and ground-truth parts one-to-one with the Hungarian algo-
+rithm on IoU, so every ground-truth part is matched to a
+distinct predicted part.
+As in PartField’s evaluation script, we average the per-
+object scores within each category and then across categories.
+PhysX-Mobility has 38 categories, 18 of them with a single
+asset, and SimReady has two, with 82 assemblies and 4
+carts. Averaging over objects instead leaves TENON first
+in every column: we obtain 73.1 and 58.6 (Best-K and GT-
+K) on PhysX-Mobility and 86.6 and 66.9 on SimReady,
+against 71.4, 56.7, 76.0, and 55.3 for the strongest baseline,
+PartSAM.
+Generation.
+Following OmniPart [66], we evaluate whole-
+object and part-level geometry using Chamfer distance and
+F1 at thresholds 0.1 and 0.05, after normalizing each com-
+plete shape to [−0.5, 0.5]3. We normalize each generated
+and ground-truth object independently, centering its bound-
+ing box and scaling its longest side to one. Since the methods
+differ in which side of the object they place in front, we ro-
+tate each generation by 0°, 90°, 180°, and 270° about the
+vertical axis and keep the rotation with the lowest Chamfer
+distance. For the full object, we sample 100K points on
+S3
+
+
+Table S4. Part segmentation on generated meshes. All rows par-
+tition the same 406 meshes generated by TENON at KGT. Scores
+average the original evaluation and one rerun with the same check-
+points and sampling seed. Bold: best score per column.
+Variants
+CD ↓
+F1@0.1 ↑
+F1@0.05 ↑
+Our mesh + PartField
+0.2769
+0.5661
+0.4440
+Ours
+0.2378
+0.6289
+0.5108
+Table S5. Area-weighted segmentation. Tab. 1 with IoU measured
+in surface area instead of face count (mIoU, %).
+PhysX-Mobility
+SimReady
+Method
+Best-K
+GT-K
+Best-K
+GT-K
+PartField
+76.11
+64.73
+55.38
+37.31
+PartSAM
+76.33
+62.02
+56.86
+38.61
+P3-SAM
+72.85
+60.35
+50.68
+32.21
+Ours
+78.04
+65.86
+69.43
+53.81
+each surface. The Chamfer distance is the sum of the mean
+nearest-neighbor distances in both directions, and F1@τ is
+the harmonic mean of the fractions of predicted and ground-
+truth points that lie within τ of the other point set, for τ = 0.1
+and 0.05. For the parts, we keep the normalization and ro-
+tation of the full object and sample 10K points on every
+predicted and ground-truth part. We compute CD and F1
+for every pair of predicted and ground-truth parts and match
+the parts one-to-one with the Hungarian algorithm on part
+CD. Part CD averages over the matched pairs only, so it does
+not penalize missing or extra parts. Part F1 sums the F1
+of the matched pairs and divides by max(Kpred, KGT), so
+that every missing or extra part scores zero. Every method
+produces an output for all 406 test assets.
+S5. Additional Quantitative Results
+Part segmentation on generated meshes.
+To evaluate
+part decomposition with geometry held fixed, we apply Part-
+Field [40] to the same 406 meshes generated by TENON and
+compare its decomposition with our standard part readout
+(Tab. S4). All rows use the ground-truth part count and the
+part-level metrics of Sec. 4.3. PartField uses face-adjacency-
+constrained Ward clustering; TENON clusters its decoded
+voxel embeddings and applies fragment removal. TENON
+raises F1@0.05 from 0.4440 to 0.5108, so the advantage in
+part decomposition persists when the generated surface is
+held fixed.
+Segmentation.
+Tab. S5 repeats Tab. 1 with IoU measured
+in surface area rather than in faces, so that finely tessellated
+regions do not dominate the score. The ranking of the four
+methods is unchanged in every column. Tab. 1 clusters the
+Table S6. Segmentation by part count. Tab. 1 split by the ground-
+truth part count of each object, averaged over objects (mIoU, %).
+PhysX-Mobility
+SimReady
+Parts
+< 10
+≥10
+< 10
+≥10
+Objects
+382
+56
+20
+66
+Best-K
+PartField
+75.20
+40.64
+93.59
+68.68
+PartSAM
+75.71
+42.02
+95.09
+70.22
+P3-SAM
+67.76
+37.37
+76.82
+56.34
+Ours
+76.80
+48.15
+95.69
+83.84
+GT-K
+PartField
+60.17
+30.75
+83.08
+44.62
+PartSAM
+60.50
+30.56
+86.41
+45.91
+P3-SAM
+51.79
+25.75
+58.78
+34.73
+Ours
+61.80
+36.48
+87.24
+60.75
+features of every method with the same Ward clustering.
+With their own mask decoders, released code, and default
+settings instead, PartSAM and P3-SAM reach 58.1 and 49.1
+Best-K mIoU on PhysX-Mobility and 37.2 and 35.2 on
+SimReady, 12 to 21 points below their results in Tab. 1.
+On PhysX-Mobility, both predict far more parts than the
+ground truth, with median counts of 19 and 16, respectively,
+compared with a ground-truth median of 5. For PartSAM, we
+keep the best of its four NMS thresholds per shape and, on
+each benchmark, the better of its raw labels and its released
+cleanup.
+Segmentation by part count.
+Tab. S6 splits the objects
+of Tab. 1 by their ground-truth part count. We average over
+objects rather than categories, since 30 of the 38 PhysX-
+Mobility categories fall entirely into one of the two subsets.
+On objects with fewer than ten parts, our method leads the
+strongest baseline by at most 1.3 points. On objects with ten
+or more, it leads by 6.1 (Best-K) and 5.7 (GT-K) points on
+PhysX-Mobility and by 13.6 and 14.8 points on SimReady.
+Generation per dataset.
+Tab. S7 splits Tab. 2 into its 370
+PhysX-Mobility and 36 SimReady assets. TENON leads on
+every metric on both benchmarks.
+Effect of unmatched parts.
+OmniPart and PartPacker in-
+fer their own part counts, so missing or extra parts can lower
+their F1 scores in Tab. 2. Tab. S8 scores only matched pairs.
+At F1@0.05, OmniPart improves from 0.253 to 0.404 and
+PartPacker from 0.204 to 0.392. TENON still achieves the
+highest matched part F1 at both thresholds (0.633 at 0.1 and
+0.515 at 0.05).
+Cost of multiple granularities.
+TENON generates a shape
+without knowing K, so a new granularity only requires an-
+S4
+
+
+Table S7. Generation per benchmark. Tab. 2 split into its PhysX-Mobility and SimReady assets.
+Full-object geometry
+Part-level geometry
+Method
+CD ↓
+F1@0.1 ↑
+F1@0.05 ↑
+CD ↓
+F1@0.1 ↑
+F1@0.05 ↑
+PhysX-Mobility (370 assets)
+PartCrafter
+0.1109
+0.8109
+0.5778
+0.3678
+0.3479
+0.1988
+PartPacker
+0.0712
+0.9164
+0.7555
+0.2689
+0.2844
+0.2017
+OmniPart
+0.0863
+0.8818
+0.7064
+0.2521
+0.3587
+0.2438
+TRELLIS.2 + PartField
+0.0523
+0.9511
+0.8575
+0.2920
+0.5453
+0.4175
+Ours
+0.0475
+0.9638
+0.8785
+0.2475
+0.6157
+0.4969
+SimReady (36 assets)
+PartCrafter
+0.1113
+0.8041
+0.6161
+0.2871
+0.4606
+0.2813
+PartPacker
+0.0499
+0.9639
+0.8727
+0.1766
+0.2952
+0.2293
+OmniPart
+0.0590
+0.9362
+0.8424
+0.1375
+0.4386
+0.3511
+TRELLIS.2 + PartField
+0.0354
+0.9773
+0.9447
+0.1441
+0.7514
+0.6474
+Ours
+0.0340
+0.9825
+0.9521
+0.1213
+0.8067
+0.7003
+Table S8. Matched part F1 for single-image generation. We
+average F1 over Hungarian-matched part pairs within each asset,
+then over the 406 test assets.
+Method
+F1@0.10 ↑
+F1@0.05 ↑
+PartCrafter
+0.3600
+0.2073
+PartPacker
+0.5551
+0.3922
+OmniPart
+0.5800
+0.4044
+TRELLIS.2 + PartField
+0.5636
+0.4379
+Ours
+0.6327
+0.5150
+other cut of the Ward hierarchy of Sec. 3.4. PartCrafter [35]
+takes K as an input to its denoiser, and OmniPart [66] takes
+it from the regions of its 2D part mask, so we rerun their
+generation stages for every new K. Fig. 7 measures the
+resulting cost when the decompositions K = 2, 4, . . . , 16 of
+the same image are requested one after another; 16 is the
+largest K supported by PartCrafter’s released integer-count
+inference path.
+We time 20 images drawn at random from the 406 gen-
+eration test images (18 PhysX-Mobility, 2 SimReady), after
+one discarded warm-up image, on a single NVIDIA RTX
+4090 (48 GB variant) per run. Each method runs at the set-
+tings of Tab. 2, with CUDA synchronization around GPU
+generation. Model loading, final mesh/label export, and
+separately recorded housekeeping in the timing wrappers
+are excluded. Input preparation, decoding, and OmniPart’s
+internal intermediate-file operations are included; mask con-
+struction is excluded as described below. For TENON, the
+first request pays for generation (sparse structure, shape flow,
+decoding, and remeshing; median 15 s) and for building the
+hierarchy (median 54 s, using four CPU threads), and ev-
+ery request pays for one cut, including the face labels and
+fragment removal (3.6 s). Other numerical readout steps use
+one CPU thread, and our sparse-structure models remain
+resident on the GPU. For the baselines, every request pays
+for a full run, except for the stages that do not depend on
+K, which are counted once: PartCrafter’s image preprocess-
+ing, and OmniPart’s sparse structure, which depends only
+on the image. These cumulative curves are constructed from
+measured stage times, crediting the baselines with reuse
+of the image-only stages. OmniPart obtains its mask from
+SAM [25], which cannot be asked for a given number of re-
+gions. We therefore replace SAM with a K-region partition
+of the foreground, by k-means on the pixel coordinates, and
+exclude its time. OmniPart’s box planner does not always
+return K parts (between 8 and 46 at K = 16, median 17.5);
+TENON always does, and PartCrafter does on all but two of
+its 160 requests, which return one part fewer.
+The launcher checks that the GPU is idle before each
+worker and polls for competing GPU processes during ex-
+ecution. We repeat the experiment three times and take,
+for every image and stage, the median over the three runs.
+Cumulative costs are formed per asset before taking the me-
+dian and interquartile range across assets. Between runs, the
+range divided by the median time of a baseline configuration
+or of our generation is at most about 6% (median over im-
+ages), except for PartCrafter at K = 10 and K = 12 (24%
+and 8%, rounded). We build the hierarchy on a CPU shared
+with other jobs. The median build time varies from 53 s to
+59 s between runs. For one OmniPart case at K = 10, we
+bypass a sparse-convolution indexing limit using an equiv-
+alent computation split across input channels, and rerun its
+timing on the same GPU.
+At the first requested granularity (K = 2), TENON
+is the slowest of the three methods (72 s, against 25 s for
+PartCrafter and 44 s for OmniPart), because building the
+S5
+
+
+hierarchy dominates its cost. Every further granularity then
+costs TENON one cut, while the baselines rerun their K-
+dependent generation stages. TENON has the lowest median
+cumulative cost from the third request onward. After all
+eight requests, its median cumulative cost is 97 s per asset,
+against 432 s for OmniPart (4.4×) and 785 s for PartCrafter
+(8.1×). PartCrafter’s cost also grows within each run, from
+25 s at K = 2 to 174 s at K = 16, since it generates one set
+of tokens per part.
+PartObjaverse-Tiny.
+PartObjaverse-Tiny [65] contains
+200 Objaverse objects whose parts are annotated by mean-
+ing, so a part need not be a separate piece of the mesh,
+unlike in PhysX-Mobility and SimReady. Tab. S9 compares
+TENON with TRELLIS.2 + PartField, which shares our
+TRELLIS.2 backbone, under the protocol of Tab. 2. TREL-
+LIS.2 + PartField generates more accurate full objects, and
+the two methods are close on the parts, where TENON is
+slightly ahead on all three metrics. Several of our training
+datasets are built from Objaverse, and 100 of the 200 ob-
+jects appear in them. On the remaining 100, the lead of
+TENON on the parts grows to 0.024 in F1@0.1 and 0.019 in
+F1@0.05. Tab. S10 repeats the segmentation comparison of
+Tab. 1 on PartObjaverse-Tiny. TENON again achieves the
+highest Best-K and GT-K mIoU, but by 0.3 to 1.5 points
+rather than the 2.5 and 15.9 GT-K points on PhysX-Mobility
+and SimReady, since parts annotated by meaning are less
+tied to the physical components our training data provides.
+The lead grows on the 100 objects that do not appear in our
+training data.
+S6. Additional Qualitative Results
+Part segmentation.
+Fig. S2 shows the segmentations dis-
+cussed in Sec. 4.2.
+S6
+
+
+Table S9. Generation on PartObjaverse-Tiny. The metrics of Tab. 2.
+Full-object geometry
+Part-level geometry
+Method
+CD ↓
+F1@0.1 ↑
+F1@0.05 ↑
+CD ↓
+F1@0.1 ↑
+F1@0.05 ↑
+All 200 assets
+TRELLIS.2 + PartField
+0.0391
+0.9781
+0.9121
+0.1918
+0.6182
+0.4679
+Ours
+0.0460
+0.9668
+0.8808
+0.1894
+0.6279
+0.4745
+100 assets not in our training data
+TRELLIS.2 + PartField
+0.0417
+0.9726
+0.9060
+0.2011
+0.6016
+0.4521
+Ours
+0.0479
+0.9616
+0.8775
+0.1905
+0.6260
+0.4713
+Table S10. Segmentation on PartObjaverse-Tiny. mIoU (%) as in Tab. 1, on all 200 objects and on the 100 that do not appear in our
+training data. Best-K searches K = 2, . . . , 19.
+All 200
+Not in our data (100)
+Method
+Best-K ↑
+GT-K ↑
+Best-K ↑
+GT-K ↑
+PartField
+79.11
+65.94
+79.72
+66.34
+PartSAM
+79.32
+64.98
+79.93
+65.46
+P3-SAM
+75.02
+59.07
+75.08
+58.48
+Ours
+80.23
+66.20
+81.21
+67.81
+Ground truth
+Ours
+PartField
+PartSAM
+P3-SAM
+Figure S2. Class-agnostic segmentation. Decompositions on PhysX-Mobility and SimReady at the ground-truth part count, for the methods
+of Tab. 1. Dashed insets show exploded views.
+S7

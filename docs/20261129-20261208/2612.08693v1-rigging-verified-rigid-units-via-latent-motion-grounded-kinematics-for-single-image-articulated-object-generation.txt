@@ -1,0 +1,2163 @@
+Rigging Verified Rigid Units via Latent Motion-Grounded Kinematics
+for Single-Image Articulated Object Generation
+Suin Lee
+Jiho Choi
+Seojeong Park
+Inha Kang
+Hyunjung Shim†
+KAIST AI
+{suinlee, jihochoi, seojeong.park, rkswlsj13, kateshim}@kaist.ac.kr | Project Page
+Figure 1. Robot manipulation using our generated articulated objects. Our method generates a storage bench (top) and microwave
+(bottom) from single images, producing part decompositions and URDFs with predicted joint parameters and collision geometry. In Isaac
+Sim [26], a Franka arm equipped with the pretrained π0.5-DROID policy [10, 11] follows language instructions to close the drawer and door
+without fine-tuning. Frames show the scene before (left) and during (right) closing.
+Abstract
+Generating articulated 3D objects from a single image re-
+quires recovering complete rigid parts, including occluded
+components, and accurately estimating their kinematic rela-
+tionships. However, existing methods struggle to retain the
+geometric knowledge of pretrained generative models and
+translate functional knowledge into accurate articulation.
+Direct joint regression also overlooks how joint errors affect
+articulated motion. To address these limitations, we propose
+a two-phase framework that preserves pretrained geomet-
+ric priors while grounding functional knowledge in precise
+articulation. First, a kinematics-aware verifier refines and
+selects among multiple candidate part decompositions from
+a frozen 3D generator to obtain geometrically complete,
+kinematically meaningful parts. Second, given the selected
+part decomposition, explicit–latent kinematic modeling in-
+corporates a 3D MLLM’s functional knowledge into precise
+joint estimation through kinematically contextualized hid-
+den states and geometric cues. We further introduce latent
+motion grounding to supervise joint estimation through part
+†Corresponding author.
+transformations across articulated states, considering mo-
+tion limits imposed by geometric interference and mechani-
+cal constraints. Experiments on PartNet-Mobility, Artiverse,
+and Lightwheel demonstrate superior part-level geometric
+accuracy in rest and articulated states. These improvements
+extend to categories unseen during articulation training.
+1. Introduction
+Recent advances in generative modeling enable increasingly
+realistic 3D representations of object shape and appearance
+from limited visual observations, including a single image [7,
+25, 30, 35, 40]. Yet, visual fidelity alone does not make them
+suitable for interaction. Fine-grained interaction in robotic
+manipulation, embodied simulation, and interactive virtual
+environments [26, 29, 34] relies on representing an object’s
+rigid parts, including those occluded in the input image. Such
+interaction also depends on a kinematic structure governing
+the rigid parts’ relative motion (see Figure 1).
+Rigid parts and kinematic structure are both defined by
+motion: a rigid part is a unit whose points move together,
+and the kinematic structure specifies how these units move
+1
+arXiv:2612.08693v1  [cs.CV]  5 Dec 2026
+
+
+0
+0.25
+0.5
+0.75
+1
+1.25
+1.5
+Axis error threshold θ
+(degrees)
+0
+20
+40
+60
+Δ Axis error ≤ θ (pp)
+0
+0.5
+1
+1.5
+2
+2.5
+3
+3.5
+4
+Origin error threshold d
+(% of bbox diagonal)
+0
+5
+10
+15
+20
+Δ Origin error ≤ d (pp)
+Δ = w/ − w/o motion-based supervision
+Figure 2. Effect of motion-based supervision on joint preci-
+sion. Improvements from motion-based supervision across varying
+axis-error (left) and origin-error (right) thresholds. ∆denotes
+percentage-point gains (w/ −w/o motion-based supervision).
+relative to one another. Existing methods, however, do not
+consistently build parts and joints around this shared mo-
+tion. This gap leads to three challenges. (C1) The generated
+geometry must recover complete rigid parts, each forming
+a unit that moves together, including occluded or internal
+components, while generalizing across object categories.
+Methods that extend object-level 3D generators [1, 17] often
+miss independently moving components, while those adapt-
+ing generators to articulation data [2, 24] can compromise
+pretrained geometric priors. Pretrained part-aware genera-
+tors [31, 38] preserve these priors and complete occluded
+parts. However, their part granularity follows artist conven-
+tions rather than shared motion, splitting rigid components
+or merging independently moving ones.
+(C2) Inferring how these units move relative to one an-
+other requires both functional understanding of rigid-part
+relationships and spatially precise joint estimation. Exist-
+ing methods capture only one of the two. Geometry-based
+methods [15] and generative feature-based methods [1, 24]
+estimate joint parameters from geometry alone, which may
+miss the functional roles of parts. Conversely, MLLM-based
+approaches [17] leverage functional knowledge, but this
+knowledge does not directly translate into spatially precise
+joint axes and origins.
+(C3) Because all points of a part move together, even
+small errors in joint axes or origins can displace the entire
+part substantially, depending on its geometry and articulation
+state. However, existing methods primarily rely on direct
+joint-parameter regression [1, 2, 15, 17, 24], without explic-
+itly accounting for the resulting geometric deviations across
+articulated states or the motion limits imposed by geometric
+interference and mechanical constraints [4]. As shown in Fig-
+ure 2, motion-based supervision improves joint estimation
+under strict error thresholds, motivating the consideration of
+part displacements induced by joint errors.
+To address these challenges, we propose a two-phase
+framework built on this shared-motion principle. In the
+first phase, a frozen pretrained part-aware 3D generator [31]
+produces multiple candidate part decompositions, which a
+kinematics-aware verifier refines and selects by whether each
+part forms a single unit of shared motion and is geometri-
+cally complete. This enables kinematically meaningful part
+generation without compromising the pretrained generator’s
+geometric priors (C1).
+In the second phase, explicit–latent kinematic modeling
+infers how these units move by bridging functional under-
+standing and spatially precise joint estimation (C2). A 3D
+MLLM [36] interprets the selected parts and describes their
+functional roles, connectivity, and joint types. The hidden
+representations of joint-specific tokens from the description
+then condition a geometry-aware motion module to estimate
+continuous joint axes and origins. Finally, latent motion
+grounding applies the predicted transformation to all points
+of each part across sampled motion states (C3). Together,
+these components connect high-level functional knowledge
+with spatially precise articulation while learning bounded
+motion responses that reflect geometric and mechanical con-
+straints.
+Experiments on PartNet-Mobility [34], Artiverse [9], and
+Lightwheel [18], including object categories unseen during
+articulation training, demonstrate the effectiveness of our
+framework. Compared with existing approaches, our method
+achieves superior part-level geometric accuracy across both
+rest and articulated states, improves joint-axis and origin
+estimation, and reduces inter-part overlap during articulation.
+Our main contributions are summarized as follows:
+• We introduce a kinematics-aware part verification frame-
+work that refines and selects part decompositions from
+a frozen pretrained 3D generator, aligning the parts with
+rigid motion units while preserving its geometric priors.
+• We propose explicit–latent kinematic modeling that lever-
+ages the functional knowledge of a 3D MLLM for kine-
+matic description and enables precise joint estimation
+through geometry-conditioned latent representations.
+• We introduce latent motion grounding that supervises joint
+predictions through their induced 3D transformations, im-
+proving joint-parameter accuracy and enabling the learn-
+ing of bounded motion responses.
+• We demonstrate improvements in part-level geometry
+across rest and articulated states, as well as joint-axis and
+origin estimation, on three datasets, including generaliza-
+tion to categories unseen during articulation training.
+2. Related Work
+2.1. Part-aware Generation
+Recent object-level 3D generative models have achieved re-
+markable geometric fidelity [7, 25, 30, 35, 40]. However,
+their monolithic representations limit fine-grained interac-
+tion. To address this limitation, part-aware 3D generation
+methods have emerged [3, 5, 19, 31, 38, 39]. PartPacker [31]
+2
+
+
+introduces dual volume packing to efficiently generate com-
+plete, interleaved parts from a single image. Despite its
+effectiveness, the generated decompositions are not explic-
+itly optimized for kinematically meaningful part granularity
+and geometric consistency under articulation. OmniPart [39]
+enables controllable part generation through mask-guided
+structure planning, but relies on additional 2D part segmen-
+tation. X-Part [38] achieves high-fidelity part decomposition
+and completion using part bounding boxes and semantic fea-
+tures extracted from a pre-existing 3D mesh. Our approach
+builds upon the rich geometric priors of such pretrained part-
+aware generators, employing a kinematics-aware verifier to
+guide candidate decompositions toward kinematically mean-
+ingful part granularity and geometric completeness, without
+further training or conditioning the underlying generator.
+2.2. Single-Image Articulated Object Generation
+Single-image articulated object generation requires accu-
+rate part-aware 3D geometry and kinematic structure predic-
+tion. For part generation, retrieval-based methods [13, 22]
+assemble database parts but struggle with image-specific
+geometry. Pretrained object-level generators [1, 17] and
+part-level generative adaptations [2, 24] face difficulties
+with occluded components or category generalization. For
+kinematic prediction, VLM-based methods [2, 13, 28] use
+functional knowledge to infer part relationships and joint
+parameters but lack spatial precision. Others jointly infer
+part segmentation and kinematic parameters from 3D ge-
+ometry [15, 17] or regress joint parameters from generative
+features [1, 24]. However, direct joint regression does not
+explicitly account for geometric deviations across articulated
+states. PARIS [20] constrains joint parameters through ren-
+dering consistency across two observed states but requires
+multi-view observations. CAPT [4] and MoRE [41] super-
+vise joint estimation through induced motion at a fixed ro-
+tation and sampled articulation states, respectively, without
+explicitly modeling motion limits arising from geometric
+interference. Our approach instead grounds MLLM-derived
+kinematic representations in local 3D geometry, including
+contact regions and neighboring parts, providing spatial cues
+for potential geometric interference. It further supervises
+motion-conditioned predictions using boundary-clipped tar-
+gets beyond valid joint ranges, enabling bounded motion
+responses without explicit limit regression.
+3. Method
+Single-image articulated object generation involves not only
+accurate rigid-part geometry but also motion-consistent part
+decomposition and precise joint estimation. Building on
+this shared-motion principle, the rich geometric priors of
+pretrained PartPacker [31] and the functional knowledge of
+PointLLM [36] motivate our two-phase framework, as illus-
+trated in Figure 3. In Phase 1, a kinematics-aware verifier
+refines and selects generated decompositions to recover geo-
+metrically complete rigid motion units. In Phase 2, explicit–
+latent kinematic modeling bridges functional understanding
+and precise joint estimation, while latent motion grounding
+supervises the resulting part displacements.
+3.1. Problem Formulation
+Given a single image I, our goal is to generate an ar-
+ticulated 3D object A = (P, K), where P = {Pk}M
+k=1
+denotes the geometries of M rigid parts and K specifies
+their kinematic structure.
+We represent K as a rooted
+tree with a base part b, where each non-root part k is
+connected to its parent π(k) by a joint of type tk
+∈
+{fixed, prismatic, revolute, continuous, both}. Here, the
+both type has two degrees of freedom (DOFs) corresponding
+to revolute and prismatic motions, whereas the continuous
+type allows unbounded rotation. For each movable DOF
+j ∈J , the motion is parameterized by a unit axis ℓj and a
+joint origin qj (a reference point on the axis), both defined in
+a common object coordinate system. For each bounded DOF,
+we additionally define a motion range Rj = [φmin
+j
+, φmax
+j
+],
+where φj denotes a rotation angle or translation distance.
+The resulting structure can be converted into Unified Robot
+Description Format (URDF) by specifying the associated
+link and joint frames.
+3.2. Kinematics-Aware Part Verification
+Although PartPacker [31] generates detailed 3D parts, its part
+boundaries follow artist-created annotations. These annota-
+tions vary in part granularity and geometric completeness.
+This mismatch leads to three common failure modes. (i)
+Over-merging combines independently moving components
+into a single part. (ii) Over-fragmentation splits a single rigid
+motion unit into multiple parts. (iii) Geometric incomplete-
+ness leaves object geometry missing, particularly occluded
+surfaces or internal components.
+To address these issues, we design a kinematics-aware
+verifier with quality scores tailored to these failure modes,
+inspired by IoU-based mask quality estimation in 2D seg-
+mentation [8, 12]. The generator is kept frozen to preserve
+PartPacker’s pretrained geometric priors and produces N
+candidate decompositions {P(n)}N
+n=1 conditioned on I. The
+verifier then guides candidate refinement and selection based
+on the predicted quality scores.
+3.2.1. Verifier Design and Training
+The verifier predicts three quality scores corresponding to
+the failure modes: (i) part-level purity ˆρk for detecting
+over-merging, (ii) part-level coverage ˆκk for detecting over-
+fragmentation, and (iii) object-level geometric incomplete-
+ness ˆm for filtering candidates with missing geometry. To
+recover over-fragmented candidates rather than simply re-
+jecting them, it additionally predicts pairwise rigid affinity
+3
+
+
+Figure 3. Framework overview. (a) Phase 1: Part Verification. A frozen part generator [31] produces multiple candidate decompositions,
+which are refined through verification, consolidation, filtering, and selection. (b) Phase 2: Kinematic Modeling. PointLLM [36] provides a
+language-based description of part functions and kinematic relationships, while contextualized joint tokens from its hidden states guide
+a geometry-based motion module to predict continuous joint parameters and motion states. The selected decomposition and predicted
+kinematic structure define the final articulated object.
+ˆakk′. Architectural details of the verifier are provided in the
+supplementary material.
+For verifier training, each training object is associ-
+ated with multiple augmented part decompositions vary-
+ing in granularity and geometric completeness. Let P∗=
+{P ∗
+g }M ∗
+g=1 denote the ground-truth (GT) rigid-part decompo-
+sition and Paug = {Pk}Maug
+k=1 an augmented decomposition.
+For each part Pk ∈Paug, we define purity and coverage as
+ρ∗
+k =
+|Pk ∩P ∗
+g∗
+k|
+|Pk|
+,
+κ∗
+k =
+|Pk ∩P ∗
+g∗
+k|
+|P ∗
+g∗
+k|
+,
+(1)
+where g∗
+k = arg maxg |Pk ∩P ∗
+g | denotes the index of the GT
+rigid part with the largest overlap with Pk. Purity measures
+how exclusively an augmented part belongs to a single GT
+rigid part, with low purity indicating that distinct GT rigid
+parts have been incorrectly merged. Coverage measures how
+completely an augmented part recovers its matched GT rigid
+part, with low coverage often indicating that the GT rigid part
+has been split across multiple augmented parts. Rigid affinity
+a∗
+kk′ = 1[g∗
+k = g∗
+k′] indicates whether parts Pk and Pk′ are
+matched to the same GT rigid part. Finally, the geometric
+incompleteness label m∗= 1[Srem̸ = ∅] indicates whether
+object geometry is missing, with Srem denoting the removed
+surface region.
+We apply binary cross-entropy (BCE) to all four predic-
+tions, using soft targets for purity and coverage and binary
+targets for affinity and incompleteness. The affinity loss is
+computed only for decompositions without fused parts to
+avoid ambiguous pairwise labels. The total objective is
+Lverify = Lpur + Lcov + Laff + Lmiss.
+(2)
+3.2.2. Refinement and Selection
+The final kinematically aligned decomposition ˆP is obtained
+from N candidates through three steps. (i) Consolidation
+merges parts P (n)
+k
+and P (n)
+k′
+when their predicted rigid affin-
+ity satisfies ˆa(n)
+kk′ > τa. (ii) Filtering rejects candidates whose
+predicted geometric incompleteness satisfies ˆm(n) > τm,
+where τa and τm denote affinity and incompleteness thresh-
+olds. (iii) Selection ranks remaining candidates using aggre-
+gated predicted part-level purity and coverage scores and
+selects the highest-ranked candidate as ˆP = { ˆPk} ˆ
+M
+k=1. Con-
+solidation addresses fragmentation within rigid motion units,
+while filtering and selection favor geometrically complete
+candidates with well-aligned part boundaries.
+3.3. Explicit-Latent Kinematic Modeling
+The selected decomposition ˆP provides the rigid geomet-
+ric units for subsequent articulation modeling. To infer
+kinematic relationships among these parts, PointLLM [36]
+is adapted to interpret the generated 3D geometry, includ-
+ing parts occluded in the input image. During adaptation,
+articulation-specific samples are mixed with the original
+training data to retain its pretrained functional knowledge.
+The framework then draws on this knowledge through
+two pathways, as illustrated on the right of Figure 3. Explicit
+kinematic description infers part functions and relationships
+that can be expressed in language. In contrast, continuous
+properties such as joint axes, origins, and motion ranges are
+difficult to specify precisely through text alone. To address
+this, the motion module employs contextualized joint tokens
+to capture joint-related information from the LLM’s latent
+representations and ground it into continuous 3D joint pa-
+rameters, enabling more accurate joint parameter estimation.
+3.3.1. Explicit Kinematic Description
+Explicit kinematic description begins by identifying the func-
+tional roles of individual parts and describing parent–child
+relationships and joint types (see Figure 4). The resulting de-
+scription establishes the kinematic structure for subsequent
+continuous parameter estimation. A <JOINT> is then as-
+signed to each movable DOF j ∈J following the kinematic
+description of its moving part. A joint of type both receives
+two tokens, one for its prismatic DOF and the other for its
+revolute DOF. The hidden state of each token, denoted by
+hj, carries the preceding semantic and kinematic context to
+the motion module.
+4
+
+
+Figure 4. Details of Phase 2. The left panel illustrates an example kinematic description with joint tokens associated with moving parts.
+Their hidden states are projected into joint queries and motion-conditioned pose queries through separate MLPs. Shared attention blocks
+integrate these queries with sampled part geometry to predict joint axes, origins, and motion states. A motion loss compares the resulting
+posed points with ground truth, encouraging more accurate joint parameter estimation.
+3.3.2. Motion Module
+Accurate joint axis and origin estimation benefit from both
+functional context and local geometric evidence. To cap-
+ture this geometric information, we sample a local point
+cloud Xj = {pji ∈R3}Npt
+i=1 from the moving part, its con-
+tact regions, and surrounding parts. A point encoder with
+self-attention extracts geometric features from the relative
+coordinates, colors, and semantic roles of these points.
+To integrate functional and geometric information, the
+hidden state hj of each <JOINT> is projected into a joint
+query zj ∈RD through an MLP. The joint queries first ex-
+change information through self-attention to capture depen-
+dencies among DOFs, and then attend to their corresponding
+geometric features through cross-attention. The resulting
+representations integrate functional context with local geo-
+metric evidence and are passed to separate regression heads
+for joint axis and origin estimation.
+The axis head predicts a Pl¨ucker representation ˆLj ∈R6,
+whose first three components encode the normalized axis
+direction ˆℓj ∈R3 and whose remaining three encode an
+orthogonal moment used for auxiliary supervision. Since
+Lj and −Lj represent the same geometric line, the axis
+prediction is supervised by a sign-invariant L1 loss:
+L(j)
+axis =
+min
+ϵ∈{−1,1}
+ˆLj −ϵL∗
+j
+
+1 ,
+(3)
+where L∗
+j denotes the GT Pl¨ucker representation. Prismatic
+DOFs receive direction-only supervision.
+Using the pointwise voting method of [15], the origin
+head predicts offsets ˆδji from each point on the moving part
+to its closest point on the joint axis. The regression loss is
+L(j)
+origin =
+1
+|Oj|
+X
+i∈Oj
+ˆδji −δ∗
+ji
+
+1 ,
+(4)
+where Oj denotes the indices of points sampled from the
+moving part associated with DOF j, and δ∗
+ji is the GT offset
+to the joint axis. The final joint origin is obtained by taking
+the coordinate-wise median of the predicted point votes after
+adding the offsets to their corresponding points.
+3.4. Latent Motion Grounding
+To complement direct joint-parameter regression, the 3D
+MLLM provides latent representations through pose queries
+that capture how individual parts move and interact, as illus-
+trated on the right of Figure 4. The motion module integrates
+these representations with part-centric geometric features to
+predict continuous part-level motions. By supervising mo-
+tions within and beyond valid joint ranges, the module learns
+bounded articulation behavior that reflects the geometric and
+mechanical constraints encoded in joint limits.
+3.4.1. Motion-Conditioned Decoding
+A pose MLP projects each joint-token hidden state hj
+into a base pose query, incorporating functional knowledge
+from the 3D MLLM into motion prediction. Three motion-
+conditioned pose queries are then formed by adding sinu-
+soidal embeddings of sampled conditioning values us ∼
+U(−1.5, 1.5), s ∈{1, 2, 3}, to the base query.
+Specifically, each conditioning value us is mapped to a
+GT articulation state φ∗
+j(us), specifying a rotation angle or
+translation distance for the corresponding DOF:
+φ∗
+j(us) = clip
+
+αjus, φmin,∗
+j
+, φmax,∗
+j
+
+,
+αj =
+(
+π,
+revolute,
+1
+2dj,
+prismatic,
+(5)
+where dj is the bounding-box diagonal of the moving part.
+The scaling factor αj converts us into a rotation angle or
+translation distance, and clipping restricts the resulting mo-
+tion to the joint limits. Values of αjus beyond the joint
+limits are clipped to the boundary states, enabling the model
+to learn bounded articulation behavior. Thus, each pose
+query corresponds to the GT articulation state φ∗
+j(us).
+The three pose queries are processed alongside the joint
+queries zj through shared attention blocks as well as at-
+tention to the corresponding geometric features. Each de-
+coded pose query predicts a continuous-valued motion state
+ˆφj(us). To estimate joint limits during inference, we eval-
+uate ˆφj(u) at 21 uniformly spaced values over [−1.5, 1.5],
+5
+
+
+Table 1. Quantitative comparison of generated part geometry on PartNet-Mobility [34], Artiverse [9], and Lightwheel [18] at rest (RS)
+and in articulated states (AS). ∗denotes results obtained after retraining on our training sets. † indicates results omitted on PartNet-Mobility
+due to data leakage. Best results are highlighted in bold.
+PartNet-Mobility
+Artiverse
+Lightwheel
+dPC ↓
+dCDist ↓
+dgIoU ↑
+dPC ↓
+dCDist ↓
+dgIoU ↑
+dPC ↓
+dCDist ↓
+dgIoU ↑
+Method
+RS
+AS
+RS
+AS
+RS
+AS
+RS
+AS
+RS
+AS
+RS
+AS
+RS
+AS
+RS
+AS
+RS
+AS
+Articulate-Anything[13] 0.559 0.649 0.461 0.518 -0.234 -0.295 0.638 0.720 0.576 0.624 -0.372 -0.423 0.705 0.766 0.557 0.592 -0.386 -0.417
+URDF-Anything∗[17]
+0.328 0.391 0.308 0.342 0.164 0.110 0.305 0.363 0.300 0.332 0.180 0.120 0.419 0.479 0.356 0.387 0.032 -0.009
+PhysX-3D[1]
+0.426 0.547 0.410 0.475 0.065 0.013 0.398 0.509 0.400 0.460 0.115 0.059 0.474 0.563 0.459 0.510 0.036 -0.007
+PhysX-Anything[2]
+0.528 0.565 0.389 0.416 -0.096 -0.126 0.533 0.588 0.399 0.435 -0.152 -0.182 0.718 0.788 0.528 0.575 -0.287 -0.321
+PAct†[24]
+–
+–
+–
+–
+–
+–
+0.396 0.446 0.353 0.383 0.064 0.019 0.398 0.438 0.345 0.367 0.026 -0.028
+Ours
+0.272 0.304 0.238 0.259 0.184 0.132 0.255 0.313 0.243 0.284 0.249 0.171 0.322 0.365 0.300 0.323 0.091 0.035
+denoted by Utest. The estimated limits are then obtained as
+ˆφmin
+j
+= minu∈Utest ˆφj(u) and ˆφmax
+j
+= maxu∈Utest ˆφj(u).
+No joint limits are estimated for continuous DOFs.
+3.4.2. Motion-Based Geometric Supervision
+The predicted joint parameters are used to transform points
+on the moving part, grounding the estimates in the resulting
+motion. Formally, the transformed position of a point p is
+given by
+Tj(p; ℓ, q, φ) =
+(
+q + R(φ, ℓ)(p −q),
+rotational,
+p + φℓ,
+prismatic,
+(6)
+where rotational motion applies to revolute and continuous
+DOFs. Here, ℓand q denote the joint axis direction and
+origin, respectively, φ represents the rotation angle or trans-
+lation distance, and R(φ, ℓ) is the rotation matrix computed
+using Rodrigues’ formula. At each sampled conditioning
+value us, the predicted and GT posed points are obtained as
+ˆpji(us) = Tj
+
+pji; ˆℓj, ˆqj, ˆφj(us)
+
+,
+p∗
+ji(us) = Tj
+ pji; ℓ∗
+j, q∗
+j, φ∗
+j(us)
+
+.
+(7)
+The motion loss measures the discrepancy between these
+posed points:
+L(j)
+motion =
+1
+3|Oj|
+3
+X
+s=1
+X
+i∈Oj
+ˆpji(us) −p∗
+ji(us)
+
+1 .
+(8)
+This objective measures how errors in joint axes and origins
+affect part geometry across articulated states, complementing
+direct joint-parameter regression with motion-based geomet-
+ric supervision.
+Finally, the overall module objective combines the lan-
+guage modeling loss with the joint parameter and motion
+prediction losses:
+Lmodule = LCE +
+1
+|J |
+X
+j∈J
+
+L(j)
+axis + L(j)
+origin + L(j)
+motion
+
+.
+(9)
+where J denotes the set of movable DOFs and LCE is the
+language modeling loss.
+4. Experiments
+4.1. Experimental Setup
+Datasets.
+The Part Verifier is trained on PartNet-Mobility
+[34], Artiverse [9], and GRScenes [32], and PointLLM,
+equipped with the motion module, is fine-tuned on the
+PointLLM V2 annotation dataset [37], PartNet-Mobility
+[34], and Artiverse [9]. We evaluate on PartNet-Mobility,
+Artiverse, and Lightwheel [18]. PartNet-Mobility and Arti-
+verse span 46 and 84 categories, respectively, with 225 eval-
+uation objects each. Lightwheel contains 242 simulation-
+ready 3D assets across 14 categories from a separate asset
+source and is used exclusively for evaluation. Its unseen-
+category subset has 91 objects from six categories absent
+from our articulation training sets.
+Implementation Details.
+The frozen PartPacker [31] gen-
+erates N = 16 candidate decompositions per image. The
+effect of varying N on performance is shown in the supple-
+mentary material. The Part Verifier is trained on 91,706 de-
+compositions from 6,943 objects for 20 epochs with AdamW
+(learning rate 3 × 10−4, batch size 16). During refinement,
+parts are iteratively merged until the maximum predicted
+affinity is below τa = 0.15 and candidates with incomplete-
+ness above τm = 0.9 are discarded. For kinematic modeling,
+the language model of pretrained PointLLM-7B v1.2 [36] is
+fully fine-tuned, while its point encoder and projector remain
+frozen. The motion module is pretrained for 400 epochs us-
+ing ground-truth descriptions, then jointly optimized with
+PointLLM at a learning rate of 10−5.
+Evaluation Protocol.
+Following [15, 22], we evaluate full-
+pipeline generation at rest (RS) and in articulated states
+(AS). Parts are matched once at rest via Hungarian matching
+on Chamfer distance, with a fixed penalty for unmatched
+parts. For AS, we move one DOF at a time over five states,
+with others at rest. Paired GT and predicted DOFs are com-
+pared at equal relative progress within their own ranges. We
+average scores from GT-DOF and predicted-DOF sweeps,
+keeping the counterpart at rest when no paired DOF exists.
+RS and AS use part Chamfer distance dPC (L1), bounding-
+6
+
+
+Figure 5. Qualitative comparison of articulated object generation. Each row shows the input image, ground truth (GT), and results
+from our method, PhysX-Anything [2], PAct [24], PhysX-3D [1], and URDF-Anything [17]. For each method, the left rendering shows the
+predicted part decomposition and joints at rest, and the right rendering shows the resulting object in an articulated state. Blue and red arrows
+indicate prismatic and revolute joints, respectively.
+box center distance dCDist, and generalized IoU (gIoU). Part
+geometry uses scale-normalized Part F1 and Part CD (F1
+threshold 0.01). Type is accuracy over all GT movable joints.
+A joint is correct only if its part is matched at IoU ≥0.5 and
+its motion type is correct (revolute/continuous or prismatic).
+Missing, unmatched, or fixed predictions count as incorrect.
+Axis and Origin use matched parts at IoU ≥0.5. Axis is
+mean angular error in degrees. For rotational joints, Origin
+is the distance from the GT origin to the predicted axis line,
+normalized by the GT bounding-box diagonal.
+4.2. Single-Image Articulated Object Generation
+Quantitative Comparisons.
+Tab. 1 compares our gener-
+ated part geometry with Articulate-Anything [13], URDF-
+Anything [17], PhysX-3D [1], PhysX-Anything [2], and
+PAct [24] at rest (RS) and in articulated states (AS). As
+with other baselines, differences between generated and GT
+meshes in scale, proportions, and part decomposition compli-
+cate joint matching and direct comparisons of joint locations.
+We therefore evaluate full-pipeline geometric accuracy, with
+AS metrics reflecting each method’s predicted kinematics.
+Our method achieves the lowest distance errors and high-
+est generalized IoU across all three datasets in both states,
+including assets from a separate source.
+Qualitative Comparisons.
+Figure 5 shows that methods
+adapting pretrained generators [1, 2, 24] can distort geom-
+etry or produce implausible parts and joints, particularly
+for the remote control and dispenser. Segmentation-based
+generation [17] can yield incomplete part boundaries, while
+object-level methods [1, 17] struggle to recover occluded
+Table 2. Quantitative comparison of generated part decompo-
+sitions. ∗denotes results obtained after retraining on our training
+sets, † indicates results omitted due to data leakage, and R denotes
+random selection from 16 generated candidates.
+PartNet-Mobility
+Artiverse
+Lightwheel
+Method
+F1↑
+CD↓
+F1↑
+CD↓
+F1↑
+CD↓
+Articulate-Anything[13] 0.088
+0.282
+0.098 0.252 0.016 0.433
+URDF-Anything∗[17]
+0.139
+0.195
+0.135 0.178 0.054 0.267
+PhysX-3D[1]
+0.115
+0.148
+0.130 0.125 0.044 0.165
+PhysX-Anything [2]
+0.066
+0.359
+0.033 0.328 0.006 0.548
+PAct† [24]
+–
+–
+0.095 0.199 0.053 0.240
+PartPacker@16-R [31]
+0.134
+0.177
+0.140 0.167 0.066 0.228
+Ours
+0.183
+0.111
+0.179 0.099 0.085 0.164
+components, as shown by the drawer. In contrast, our method
+preserves pretrained part priors, generating complete, kine-
+matically consistent parts with plausible joint axes and ori-
+gins, as demonstrated by the blender and oven.
+4.3. Component-Level Evaluation
+4.3.1. Part Decomposition
+Tab. 2 evaluates generated part decompositions across three
+datasets. Our method achieves the highest Part F1 and lowest
+Part CD on all three, suggesting that kinematics-aware refine-
+ment and selection improve part-level geometric accuracy
+and alignment with rigid motion units.
+4.3.2. Joint Prediction
+Tab. 1 evaluates the full image-to-articulation pipeline, with
+AS metrics computed on generated parts transformed by each
+method’s predicted kinematics. To evaluate joint prediction
+7
+
+
+Table 3. Joint prediction comparison across part decomposi-
+tions. ∗denotes results after retraining on our training sets, and †
+indicates results omitted for PartNet-Mobility due to data leakage.
+Model
+PartNet-Mobility
+Artiverse
+Lightwheel
+Type Axis Origin Type Axis Origin Type Axis Origin
+URDF-Anything∗6.6 10.2 0.126
+5.4 20.4 0.158
+7.0 25.4 0.182
+w/ Our Joints
+8.4
+5.6
+0.053
+8.0 12.2 0.079
+8.9
+6.1
+0.059
+Particulate†
+–
+–
+–
+18.0 6.1
+0.052 31.0 6.1 0.033
+w/ Our Joints
+–
+–
+–
+17.8 2.9
+0.047 27.6 1.6 0.030
+Ours (GT Seg)
+95.2 3.8
+0.021 93.7 4.1
+0.028 84.8 7.7 0.018
+independently of part generation, we provide GT meshes
+to URDF-Anything [17] and Particulate [15], which output
+both part segmentations and joint parameters. We then apply
+our Phase 2 to each method’s predicted parts (w/ Our Joints)
+and compare the resulting joint prediction accuracy with that
+of the original method. Tab. 3 reports these comparisons
+alongside our results using ground-truth parts (GT Seg).
+Our Phase 2 consistently reduces Axis and Origin errors.
+Type accuracy improves for URDF-Anything but decreases
+for Particulate, potentially due to ambiguities in predicted
+parts. The higher Axis errors of Ours (GT Seg) compared to
+Particulate w/ Our Joints can be attributed to differences in
+evaluation coverage: the former evaluates all parts, whereas
+the latter considers only successfully matched parts.
+4.4. Generalization to Unseen Categories
+Generalization is further evaluated on unseen object cate-
+gories. As shown in Tab. 4, our method achieves the best
+RS/AS metrics across all evaluated methods. These find-
+ings suggest that preserving the rich part priors of pretrained
+generators and utilizing functional knowledge help mitigate
+the loss of generalization that may arise from articulation-
+specific training on limited categories and geometries.
+Table 4. Unseen-category generalization on Lightwheel. ∗de-
+notes retraining on our training sets. Bold marks best results.
+Model
+dPC ↓
+dCDist ↓
+dgIoU ↑
+RS
+AS
+RS
+AS
+RS
+AS
+Articulate-Anything [13]
+0.773
+0.824
+0.595
+0.624
+-0.422
+-0.443
+URDF-Anything∗[17]
+0.405
+0.476
+0.353
+0.388
+0.046
+0.011
+PhysX-3D [1]
+0.450
+0.531
+0.449
+0.492
+0.037
+-0.001
+PhysX-Anything [2]
+0.719
+0.782
+0.525
+0.570
+-0.270
+-0.299
+PAct [24]
+0.420
+0.465
+0.358
+0.384
+-0.032
+-0.077
+Ours
+0.313
+0.344
+0.293
+0.309
+0.058
+0.032
+4.5. Ablation Study
+Verifier Score Ablation.
+The effects of verifier scores are
+shown in Tab. 5. Removing Coverage or Affinity consistently
+degrades Part F1 and CD across all three datasets, highlight-
+ing their roles in preventing part fragmentation. Removing
+the purity component reduces Part F1 while maintaining or
+improving Part CD. Unlike Coverage and Affinity, Purity
+Table 5. Ablation of verifier scores. Each variant is trained and
+evaluated without one of the four verifier scores.
+Setting
+PartNet-Mobility
+Artiverse
+Lightwheel
+F1↑
+CD↓
+F1↑
+CD↓
+F1↑
+CD↓
+w/o Purity
+0.161
+0.109
+0.165
+0.099
+0.080
+0.160
+w/o Coverage
+0.154
+0.137
+0.155
+0.118
+0.073
+0.180
+w/o Incompleteness
+0.160
+0.115
+0.179
+0.103
+0.088
+0.160
+w/o Affinity
+0.170
+0.137
+0.164
+0.134
+0.078
+0.194
+Full Model
+0.183
+0.111
+0.179
+0.099
+0.085
+0.164
+penalizes the fusion of distinct rigid groups, providing a
+complementary signal for candidate selection. Removing
+Incompleteness yields smaller, mixed effects, possibly be-
+cause overall geometric discrepancies between predicted and
+ground-truth shapes make it difficult to distinguish locally
+missing regions from complete parts. We further evaluate
+incompleteness detection in the supplementary material.
+Kinematic Modeling.
+In Tab. 6, the baseline fine-tunes
+PointLLM to predict URDFs directly. Explicit–latent kine-
+matic modeling instead uses PointLLM for joint types and
+part relations, and a geometry-conditioned motion module
+for continuous joint estimation and direct limit regression.
+This reduces Axis and Origin errors despite a slight drop in
+Type accuracy. Adding latent motion grounding supervises
+induced part transformations and infers joint limits from
+learned motion responses, further improving joint and range
+accuracy while reducing inter-part overlap, demonstrating
+more accurate and geometrically plausible articulation.
+Table 6. Ablation of kinematic modeling components. Results
+are macro-averaged across three datasets. R-IoU measures joint-
+range agreement with ground truth, and AOR measures average
+inter-part overlap during articulation.
+Explicit–Latent
+Kinematic Modeling
+Latent Motion
+Grounding
+Average
+Type↑
+Axis↓
+Origin↓
+R-IoU↑
+AOR↓
+×
+×
+89.6
+12.75
+0.065
+0.594
+0.656
+✓
+×
+87.8
+7.37
+0.028
+0.648
+0.650
+✓
+✓
+91.2
+5.18
+0.022
+0.654
+0.491
+5. Conclusion
+We present a framework for single-image articulated object
+generation that aligns parts with rigid motion units and con-
+nects functional knowledge to joint estimation. A kinematics-
+aware verifier refines and selects candidates from a frozen
+generator, preserving its geometric priors. Using these parts,
+a 3D MLLM interprets functional relationships and produces
+joint-token representations, which a geometry-conditioned
+motion module uses to predict axes, origins, and motion
+states. Latent motion grounding improves joint precision
+by supervising part transformations. Experiments on three
+datasets demonstrate improved part geometry across articu-
+lated states, including unseen categories.
+8
+
+
+Rigging Verified Rigid Units via Latent Motion-Grounded Kinematics
+for Single-Image Articulated Object Generation
+Supplementary Material
+Contents
+A. Details of the Part Verifier
+1
+A.1. Architecture
+. . . . . . . . . . . . . . . . .
+1
+A.2. Training Decomposition Construction . . . .
+1
+A.3. Effect of the Number of Candidates . . . . .
+2
+A.4. Affinity Threshold τa . . . . . . . . . . . . .
+2
+A.5. Geometric Incompleteness Detection
+. . . .
+2
+A.6. Incompleteness Threshold τm . . . . . . . .
+2
+B. Details of the Kinematic Modeling
+3
+B.1. Motion Module Architecture . . . . . . . . .
+3
+B.2. Effect of Functional Knowledge on Geometry-
+Grounded Joint Estimation . . . . . . . . .
+3
+C. Additional Full-Pipeline Evaluations
+3
+C.1. Additional Baseline Comparisons. . . . . . .
+3
+C.2. Generalization to Unseen Categories. . . . .
+4
+C.3. Articulation Overlap . . . . . . . . . . . . .
+4
+C.4. Effect of Kinematics-Aware Part Verification.
+5
+C.5. Limitations . . . . . . . . . . . . . . . . . .
+5
+D. Downstream Robot Manipulation
+5
+E. Additional Qualitative Comparison
+6
+A. Details of the Part Verifier
+A.1. Architecture
+Given a candidate decomposition P(n) = {P (n)
+k
+}M (n)
+k=1 , we
+sample surface points from each part in proportion to its
+surface area, with a minimum allocation to preserve small
+parts. Each point is represented by its 3D coordinates and
+frozen PartField features [23], which are projected into a
+shared feature space.
+For each part P (n)
+k
+, four learnable queries shared across
+parts aggregate its point features through two cross-attention
+blocks, and their outputs are averaged to form a part token
+v(n)
+k . Together with a learnable object token v(n)
+0 , the part
+tokens are processed by four transformer layers that combine
+self-attention among tokens with cross-attention to frozen
+DINOv2 image features [27].
+Separate MLP heads predict part-level purity ˆρ(n)
+k
+and
+coverage ˆκ(n)
+k
+from the final part tokens, and object-level
+geometric incompleteness ˆm(n) from the final object token.
+Pairwise rigid affinity ˆa(n)
+kk′ is predicted using a shared MLP
+g. To ensure symmetry, we average the logits from both
+input orders:
+ˆa(n)
+kk′ = σ
+ 
+g([v(n)
+k ; v(n)
+k′ ]) + g([v(n)
+k′ ; v(n)
+k ])
+2
+!
+,
+(S1)
+where σ(·) denotes the sigmoid function. This formulation
+guarantees ˆa(n)
+kk′ = ˆa(n)
+k′k.
+A.2. Training Decomposition Construction
+We construct augmented part decompositions from ground-
+truth (GT) rigid groups to train the Part Verifier. GT groups
+are derived from dataset annotations and URDF structures.
+To create varying part granularity, we first divide each GT
+rigid group into smaller fragments using dataset-specific part
+hierarchies or PartField [23] feature clustering. We then
+randomly merge some fragments within each GT rigid group
+to produce different degrees of fragmentation. To simulate
+over-merging, we additionally fuse spatially adjacent frag-
+ments from different GT rigid groups. We further introduce
+small fragmented pieces and boundary errors by separat-
+ing small surface regions into distinct parts or reassigning
+patches across GT group boundaries. These operations mod-
+ify part assignments while preserving the underlying object
+geometry.
+To simulate geometric incompleteness, we additionally
+generate incomplete decompositions by removing surface
+1
+
+
+regions covering 1–35% of the object surface from either
+GT or augmented decompositions. Unlike the preceding
+operations, this removes surface points rather than changing
+their part assignments, allowing the verifier to distinguish
+missing geometry from incorrect part boundaries.
+A.3. Effect of the Number of Candidates
+We evaluate the effect of candidate pool size by varying
+the number of PartPacker-generated decompositions N ∈
+{2, 4, 8, 16} provided to the verifier. As shown in Tab. S1,
+increasing N generally improves part decomposition quality
+across all three datasets. While Part CD is lowest at N = 8
+on Lightwheel, N = 16 achieves the highest Part F1 across
+all datasets with competitive Part CD, supporting our choice
+of N = 16.
+Table S1. Effect of the number of candidate decompositions N.
+The verifier refines and selects among N candidates generated by
+PartPacker. Best results are highlighted in bold.
+PartNet-Mobility
+Artiverse
+Lightwheel
+N Part F1↑Part CD↓Part F1↑Part CD↓Part F1↑Part CD↓
+2
+0.156
+0.129
+0.160
+0.112
+0.076
+0.174
+4
+0.161
+0.118
+0.161
+0.106
+0.076
+0.165
+8
+0.168
+0.115
+0.168
+0.099
+0.081
+0.160
+16
+0.183
+0.111
+0.179
+0.099
+0.085
+0.164
+A.4. Affinity Threshold τa
+We evaluate the effect of the rigid-affinity threshold τa,
+which determines whether parts are merged during consoli-
+dation. As shown in Tab. S2, performance remains relatively
+stable across different thresholds. The selected threshold
+τa = 0.15 achieves the highest Part F1 on PartNet-Mobility
+and Artiverse and the lowest Part CD across all three datasets.
+Although Lightwheel achieves slightly higher Part F1 at
+τa = 0.5, these results support our choice of τa = 0.15.
+Table S2. Effect of the rigid-affinity threshold τa on part de-
+composition quality. The threshold controls part merging during
+verifier-guided consolidation. Best results are highlighted in bold.
+PartNet-Mobility
+Artiverse
+Lightwheel
+τa
+Part F1↑Part CD↓Part F1↑Part CD↓Part F1↑Part CD↓
+0.10
+0.182
+0.111
+0.176
+0.101
+0.086
+0.165
+0.15
+0.183
+0.111
+0.179
+0.099
+0.085
+0.164
+0.30
+0.179
+0.115
+0.175
+0.103
+0.087
+0.170
+0.50
+0.175
+0.115
+0.174
+0.105
+0.088
+0.167
+0.70
+0.174
+0.119
+0.175
+0.104
+0.086
+0.173
+0.90
+0.177
+0.121
+0.175
+0.107
+0.085
+0.180
+A.5. Geometric Incompleteness Detection
+We evaluate the incompleteness predictor on held-out aug-
+mented decompositions from PartNet-Mobility and Arti-
+verse. Incomplete samples are constructed by removing
+Table S3. Evaluation of geometric incompleteness detection on
+held-out augmented decompositions from PartNet-Mobility and
+Artiverse. AUROC measures discrimination between complete and
+incomplete candidates. Recall and FPR are reported as percentages,
+pooled across both datasets, at the inference threshold τm = 0.9.
+AUROC↑
+τm = 0.9
+Method
+PartNet-Mobility Artiverse Recall↑FPR↓
+w/o Incompleteness
+0.575
+0.569
+0.0
+0.0
+Full Verifier
+0.879
+0.864
+68.7
+9.3
+surface regions, while complete samples retain their geome-
+try despite possible part merging or fragmentation.
+We report the area under the receiver operating charac-
+teristic curve (AUROC), which summarizes the trade-off
+between the true positive rate and false positive rate across
+different thresholds. It reflects how reliably the predictor as-
+signs higher incompleteness scores to incomplete candidates
+than to complete ones, with 0.5 indicating random discrimi-
+nation and 1.0 indicating perfect separation. We additionally
+report Recall and false positive rate (FPR) at the inference
+threshold τm = 0.9. Recall measures the proportion of in-
+complete candidates correctly rejected, while FPR measures
+the proportion of complete candidates incorrectly rejected.
+As shown in Tab. S3, the full verifier achieves substan-
+tially higher AUROC than the variant without incomplete-
+ness supervision. At τm = 0.9, it rejects 68.7% of incom-
+plete candidates while incorrectly filtering 9.3% of complete
+candidates, demonstrating its ability to distinguish missing
+geometry from part decomposition errors.
+A.6. Incompleteness Threshold τm
+Table S4. Sensitivity to the incompleteness threshold τm on
+held-out augmented decompositions. Recall, FPR, Precision, and
+detection F1 evaluate the rejection of incomplete candidates. Best
+results are highlighted in bold.
+τm
+Recall↑
+FPR↓
+Precision↑
+F1↑
+PartNet-Mobility
+0.10
+0.802
+0.197
+0.575
+0.670
+0.30
+0.763
+0.145
+0.637
+0.695
+0.50
+0.742
+0.124
+0.666
+0.702
+0.70
+0.719
+0.109
+0.687
+0.702
+0.90
+0.703
+0.086
+0.731
+0.717
+Artiverse
+0.10
+0.778
+0.220
+0.540
+0.638
+0.30
+0.735
+0.166
+0.594
+0.657
+0.50
+0.714
+0.138
+0.632
+0.671
+0.70
+0.693
+0.120
+0.657
+0.675
+0.90
+0.670
+0.100
+0.689
+0.679
+We evaluate the sensitivity of geometric incompleteness
+detection to the filtering threshold τm on held-out evaluation
+2
+
+
+Table S5. Effect of joint-token representations on joint prediction. We compare learnable queries with MLLM-derived joint-token hidden
+states using the same motion module architecture. All results are evaluated using ground-truth part decompositions (GT Seg). Best results
+are highlighted in bold.
+PartNet-Mobility
+Artiverse
+Lightwheel
+Model
+Type↑
+Axis↓
+Origin↓
+Type↑
+Axis↓
+Origin↓
+Type↑
+Axis↓
+Origin↓
+Learnable Queries + Motion Module
+93.6
+5.5
+0.024
+92.0
+4.9
+0.036
+76.6
+11.3
+0.026
+3D MLLM + Motion Module
+95.2
+3.8
+0.021
+93.7
+4.1
+0.028
+84.8
+7.7
+0.018
+decompositions from PartNet-Mobility and Artiverse. Recall
+measures the proportion of incomplete candidates correctly
+rejected, while the false positive rate (FPR) measures the
+proportion of complete candidates incorrectly rejected. Pre-
+cision indicates the proportion of rejected candidates that are
+actually incomplete, and detection F1 is the harmonic mean
+of Precision and Recall.
+As shown in Tab. S4, increasing τm reduces FPR at the
+cost of lower Recall. The threshold τm = 0.9, used in our
+framework, achieves the highest Precision and detection F1
+among the evaluated thresholds on both datasets, while min-
+imizing the rejection of geometrically complete candidates.
+These results demonstrate the trade-off between detecting
+incomplete candidates and preserving complete ones.
+B. Details of the Kinematic Modeling
+B.1. Motion Module Architecture
+Local Geometric Encoding.
+For each movable DOF j, we
+sample 640 local points from the object point cloud contain-
+ing 8,192 points, which is also used as input to PointLLM.
+Specifically, 256 points are sampled from the moving part,
+128 from nearby contact regions, and 256 from the remain-
+ing surrounding parts. Contact points are sampled from the
+256 points on other parts closest to the moving part. The
+coordinates are normalized at the object level and further
+centered at the moving part centroid cj, without additional
+scaling. Each point is represented by its relative coordinates,
+Fourier positional features, RGB values, a moving-part in-
+dicator, and a semantic-role embedding. The semantic-role
+embeddings are obtained by projecting PointLLM token em-
+beddings of part-role descriptions, using GT roles during
+training and predicted roles during inference. A two-layer
+transformer encoder with six attention heads produces 384-
+dimensional point features, with self-attention restricted to
+each DOF’s local point cloud.
+Joint and Pose Query Decoding.
+The final hidden state
+hj of each <JOINT> token is projected through separate
+MLPs into a joint query zj and a base pose query. Three
+motion-conditioned pose queries are constructed by adding
+sinusoidal embeddings of sampled conditioning values to
+the base pose query, as described in Sec. 3.4 of the main
+paper. All joint and pose queries are processed through six
+attention blocks, each consisting of self-attention, geometric
+cross-attention, and a feed-forward network. Self-attention
+operates jointly across all joint and pose queries of the object,
+allowing information exchange among different DOFs. In
+contrast, geometric cross-attention is restricted to the corre-
+sponding DOF’s local point features, which serve as fixed
+keys and values throughout the blocks.
+B.2. Effect of Functional Knowledge on Geometry-
+Grounded Joint Estimation
+We evaluate the contribution of MLLM-derived joint-token
+representations by comparing them with learnable queries un-
+der the same motion module architecture. For the learnable-
+query baseline, joint types and parent–child relationships are
+predicted using additional classification and pairwise relation
+heads, respectively. The classification head predicts one of
+four joint types (fixed, prismatic, revolute, or continuous)
+using cross-entropy loss, while the relation head predicts
+parent–child scores using weighted binary cross-entropy. A
+kinematic tree is then constructed from the predicted rela-
+tions using Edmonds’ algorithm. Both heads are trained with
+unit loss weights.
+Both variants are evaluated using GT part decomposi-
+tions to eliminate errors from part segmentation. As shown
+in Tab. S5, MLLM-derived joint-token representations con-
+sistently improve Type accuracy and reduce Axis and Origin
+errors across all three datasets. These results demonstrate
+the benefit of contextualized kinematic representations over
+learnable queries for joint estimation.
+C. Additional Full-Pipeline Evaluations
+C.1. Additional Baseline Comparisons.
+Tab. S6 provides additional comparisons with methods that
+train articulation-specific part generators [6, 33] or infer
+part decomposition and kinematic parameters from recon-
+structed object-level geometry [14, 15]. The former may
+compromise pretrained geometric priors through articulation-
+specific training, while the latter depend on the initially re-
+constructed geometry, limiting the recovery of missing or
+occluded moving components.
+For joint estimation, existing approaches employ di-
+rect parameter regression [14, 33] or rendering-based re-
+finement [6]. Instruct-Particulate [16] also infers articula-
+tion from object-level geometry using VLM-derived kine-
+3
+
+
+Table S6. Additional quantitative comparisons of generated part geometry on PartNet-Mobility [34], Artiverse [9], and Lightwheel [18]
+at rest (RS) and in articulated states (AS). † indicates results omitted on PartNet-Mobility due to training data leakage. Best results are
+highlighted in bold.
+PartNet-Mobility
+Artiverse
+Lightwheel
+dPC ↓
+dCDist ↓
+dgIoU ↑
+dPC ↓
+dCDist ↓
+dgIoU ↑
+dPC ↓
+dCDist ↓
+dgIoU ↑
+Method
+RS
+AS
+RS
+AS
+RS
+AS
+RS
+AS
+RS
+AS
+RS
+AS
+RS
+AS
+RS
+AS
+RS
+AS
+SPARK [6]
+0.513 0.567 0.406 0.437 -0.084 -0.131 0.399 0.473 0.323 0.370 0.041 -0.013 0.599 0.647 0.453 0.483 -0.155 -0.198
+MonoArt [14]
+0.441 0.476 0.430 0.451 0.037 0.002 0.416 0.452 0.416 0.440 0.079 0.039 0.482 0.511 0.458 0.473 0.009 -0.021
+URDF-Anything+ [33]
+0.466 0.508 0.436 0.457 -0.012 -0.053 0.431 0.476 0.402 0.431 0.032 -0.023 0.479 0.522 0.444 0.472 -0.021 -0.068
+Particulate [15]×TRELLIS [35]†
+–
+–
+–
+–
+–
+–
+0.302 0.358 0.294 0.324 0.200 0.117 0.358 0.412 0.353 0.377 0.083 0.011
+Ours
+0.272 0.304 0.238 0.259 0.184 0.132 0.255 0.313 0.243 0.284 0.249 0.171 0.322 0.365 0.300 0.323 0.091 0.035
+matic specifications, relying on direct joint regression and
+endpoint-position supervision rather than supervising the 3D
+transformations induced by predicted joints across sampled
+motion states. Here, its implementation was not publicly
+available at the time of our evaluation, preventing a direct
+quantitative comparison.
+In contrast, our method preserves pretrained geometric
+priors by keeping the part-aware generator frozen, while
+refining candidate decompositions to align with rigid motion
+units. It further grounds MLLM-derived functional knowl-
+edge in local 3D geometry for precise joint estimation and
+directly supervises the transformations induced by predicted
+joints across sampled motion states. Our method achieves
+the lowest distance errors and highest generalized IoU across
+all three datasets in both RS and AS, demonstrating supe-
+rior part-level geometric accuracy that extends to articulated
+configurations.
+C.2. Generalization to Unseen Categories.
+Tab. S7 further evaluates generalization on 91 objects from
+six unseen Lightwheel [18] categories. Our method consis-
+tently achieves the lowest distance errors and highest gener-
+alized IoU in both RS and AS. Compared with the strongest
+baseline, our method reduces dPC by 15.6% and 22.3% in
+RS and AS, respectively. These results support the effec-
+tiveness of preserving pretrained geometric priors through a
+frozen part-aware generator and leveraging MLLM-derived
+functional knowledge for kinematic estimation, enabling
+accurate articulated object generation beyond the training
+categories.
+C.3. Articulation Overlap
+Tab. S8 evaluates the average overlapping ratio (AOR) [21,
+22], which measures the volumetric overlap between sibling-
+part bounding boxes across articulated states as a proxy for
+geometric interference. We also report the number of ob-
+jects for which AOR is defined. Our method achieves the
+lowest reported AOR on Artiverse (0.57) and Lightwheel
+(0.68), while maintaining relatively low overlap on PartNet-
+Mobility (3.25). Although PhysX-3D [1] reports low AOR,
+its results are computed from only 1–3 valid objects per
+Table S7. Generalization to unseen categories on Lightwheel.
+Quantitative comparison of generated part geometry on 91 objects
+from six unseen categories at rest (RS) and in articulated states
+(AS). Best results are highlighted in bold.
+Method
+dPC ↓
+dCDist ↓
+dgIoU ↑
+RS
+AS
+RS
+AS
+RS
+AS
+SPARK
+0.624 0.666 0.457 0.480 -0.210 -0.234
+MonoArt
+0.487 0.513 0.467 0.479 -0.001 -0.029
+URDF-Anything+
+0.522 0.573 0.463 0.496 -0.073 -0.124
+Particulate×TRELLIS 0.371 0.443 0.363 0.397
+0.028
+-0.047
+Ours
+0.313 0.344 0.293 0.309
+0.058
+0.032
+Table S8. Articulation overlap ratio (AOR) comparison on
+PartNet-Mobility, Artiverse, and Lightwheel. Lower AOR in-
+dicates less overlap between sibling parts in articulated states. n
+denotes the number of objects for which AOR is defined. AOR is
+averaged over valid objects only, and the evaluated subsets may dif-
+fer across methods. † indicates results omitted on PartNet-Mobility
+due to training data leakage.
+Method
+PartNet-Mobility
+Artiverse
+Lightwheel
+AOR↓
+n
+AOR↓
+n
+AOR↓
+n
+Articulate-Anything [13]
+2.00
+112
+2.88
+91
+1.30
+169
+URDF-Anything∗[17]
+12.60
+119
+12.17
+139
+11.05
+202
+PhysX-3D [1]
+1.29
+1
+1.18
+3
+5.74
+3
+PhysX-Anything [2]
+1.96
+89
+3.20
+57
+0.69
+126
+PAct† [24]
+–
+–
+7.86
+118
+4.77
+185
+SPARK [6]
+8.74
+114
+9.72
+117
+4.13
+205
+MonoArt [14]
+34.26
+95
+37.38
+64
+45.76
+111
+URDF-Anything+ [33]
+16.11
+28
+11.61
+40
+15.06
+27
+Particulate [15]×TRELLIS†
+–
+–
+2.93
+94
+3.45
+109
+Ours
+3.25
+104
+0.57
+92
+0.68
+137
+dataset, limiting their reliability. Articulate-Anything [13]
+and PhysX-Anything [2] also achieve low AOR on certain
+datasets, but these values should be interpreted alongside
+their part geometry accuracy. Articulate-Anything assembles
+retrieved database parts, which may differ from the target
+instance, while PhysX-Anything exhibits substantial geo-
+metric discrepancies from the target geometry. As shown in
+Tab. 2, both methods yield considerably lower Part F1 and
+higher Part CD than ours and most other baselines, making
+it difficult to determine whether their low AOR reflects re-
+4
+
+
+Table S9. Effect of kinematics-aware part verification on part
+geometry and articulated reconstruction. PartPacker@16-R
+reports the average over 16 generated candidates, while Seed 0 uses
+the first candidate. All variants use the same downstream kinematic
+estimation module. We evaluate part decomposition and geometric
+accuracy at rest (RS) and in articulated states (AS). Best results are
+highlighted in bold.
+Method
+Part
+dPC
+dCDist
+dgIoU
+F1↑
+CD↓
+RS↓
+AS↓
+RS↓
+AS↓
+RS↑
+AS↑
+PartNet-Mobility
+PartPacker@16-R 0.134 0.177 0.404 0.458 0.360 0.392 -0.027 -0.075
+PartPacker Seed 0 0.140 0.162 0.393 0.438 0.356 0.382 -0.016 -0.062
+Ours
+0.183 0.111 0.272 0.304 0.238 0.259
+0.184
+0.132
+Artiverse
+PartPacker@16-R 0.140 0.167 0.370 0.437 0.344 0.386
+0.043
+-0.017
+PartPacker Seed 0 0.144 0.167 0.364 0.410 0.337 0.367
+0.059
+0.007
+Ours
+0.179 0.099 0.255 0.313 0.243 0.284
+0.249
+0.171
+Lightwheel
+PartPacker@16-R 0.066 0.228 0.420 0.461 0.369 0.392 -0.066 -0.104
+PartPacker Seed 0 0.071 0.222 0.436 0.480 0.380 0.405 -0.066 -0.110
+Ours
+0.085 0.164 0.322 0.365 0.300 0.323
+0.091
+0.035
+duced geometric interference in geometrically faithful recon-
+structions. In contrast, our method combines accurate part
+decompositions with low sibling-part overlap, suggesting
+reduced geometric interference during articulation. These
+results are also consistent with our motion grounding, which
+learns bounded motion responses from sampled conditions
+both within and beyond valid joint ranges.
+C.4. Effect of Kinematics-Aware Part Verification.
+Tab. S9 evaluates the contribution of our Part Verifier to both
+part geometry and full-pipeline articulated reconstruction.
+We compare against the average performance of 16 Part-
+Packer candidates (PartPacker@16-R) and a single candidate
+generated with seed 0, using the same downstream kinematic
+estimation module for all variants. Our method consistently
+achieves the highest Part F1 and lowest Part CD across all
+three datasets, demonstrating that kinematics-aware refine-
+ment and selection improve the alignment of generated de-
+compositions with rigid motion units. These improvements
+also extend to full-pipeline reconstruction, where our method
+achieves the lowest distance errors and highest generalized
+IoU in both RS and AS across all datasets. In particular, com-
+pared with the single-candidate baseline, our method reduces
+AS dPC from 0.438 to 0.304 on PartNet-Mobility, 0.410 to
+0.313 on Artiverse, and 0.480 to 0.365 on Lightwheel. These
+results indicate that improving part decomposition quality
+also benefits downstream articulated reconstruction, rather
+than merely improving rest-state geometry.
+C.5. Limitations
+Our framework represents articulated objects as rigid parts
+connected by a rooted kinematic tree, without explicitly
+modeling closed-loop kinematic constraints or non-rigid de-
+formation. Extending the formulation to these settings would
+require additional structural constraints and richer motion
+representations. As illustrated in Figures S1 to S3, some
+generated meshes exhibit local geometric artifacts, such as
+partially filled openings that should remain unobstructed.
+In addition, generating and verifying multiple candidate de-
+compositions introduces additional computation at inference.
+Future work could explore adaptive candidate generation and
+early stopping to reduce this overhead while maintaining the
+quality of the selected decompositions.
+D. Downstream Robot Manipulation
+We evaluate whether the generated articulated assets sup-
+port robot manipulation in simulation. We use the same
+pretrained π0.5-DROID policy [10, 11] for all methods with-
+out additional training or fine-tuning, assessing the utility
+of the generated assets under a common control and simula-
+tion setup. Detailed visualizations of the robot manipulation
+experiments are provided in the accompanying Supplemen-
+tary Video.
+Experimental setup.
+Experiments are conducted in Isaac
+Sim [26] using a Franka Panda arm equipped with a Robotiq
+2F-85 gripper and 15 Hz control. The policy uses external
+and wrist-camera observations together with a language in-
+struction. We consider three closing tasks: a revolute door
+initially opened by 45◦, a prismatic drawer extended by 8 cm,
+and a prismatic lift-off lid raised by 5 cm. The corresponding
+instructions are “close the door”, “close the drawer”, and
+“push the lid down”. An episode succeeds if the target joint
+reaches within 5◦of the closed configuration for doors or
+1 cm for drawers and lids, and remains within this tolerance
+for 1 s during a 30 s episode.
+Object selection.
+We evaluate 60 held-out objects, with 20
+objects per task, comprising 14 from PartNet-Mobility [34],
+24 from Artiverse [9], and 22 from Lightwheel [18]. Objects
+are selected using only GT assets before simulating any
+generated asset. For each task, candidates with a suitable GT
+target part are visited in a fixed pseudo-random order. We
+retain the first 20 objects for which the fixed policy succeeds
+in at least two of three GT screening episodes. Screening
+seeds are disjoint from the final evaluation seeds. GT results
+therefore provide a reference on this selected subset rather
+than a performance upper bound.
+Asset preparation.
+For each method, we use the same
+URDFs as in our geometric evaluation. Each asset is regis-
+5
+
+
+Table S10. Downstream robot manipulation in simulation. A
+fixed π0.5-DROID policy evaluates 60 objects across three closing
+tasks, with five initial conditions per object. Overall success rate
+(SR) includes all 300 episodes, counting non-executable assets as
+failures. Executability requires a matched movable part with the
+correct joint type and sufficient motion range. SR on executable
+assets is reported separately. GT serves as a reference, and best
+results among generated assets are in bold.
+Method
+Overall SR
+(%)↑
+Executable
+assets↑
+SR on executable
+assets (%)↑
+GT (reference)
+72.0
+60/60
+72.0
+SPARK [6]
+21.0
+40/60
+31.5
+MonoArt [14]
+4.7
+12/60
+23.3
+Ours
+33.3
+40/60
+50.0
+tered to the GT coordinate frame following our articulation
+evaluation protocol, isotropically scaled to the GT object
+size, and placed using the same placement rule. The target
+part is identified through the Hungarian correspondence with
+the GT target part. Predicted joint axes and origins are pre-
+served apart from the shared global transformation. Joint
+limits are expanded where necessary to include the rest con-
+figuration. All methods use the same voxel-based collision
+construction and physics settings, with passive object joints
+and fixed damping and friction.
+Evaluation protocol.
+Each object is evaluated under five
+initial conditions with position perturbations of ±3 cm and
+yaw perturbations of ±5◦, shared across methods, yield-
+ing 300 episodes per method. An asset is considered exe-
+cutable if its matched target part has the correct joint type,
+is movable, and can reach the prescribed initial configura-
+tion after the preparation above. All scheduled episodes are
+included in the overall success rate, with non-executable
+assets counted as failures. Episodes with target-part motion
+before robot contact also count as failures. We addition-
+ally report success rates on each method’s executable subset.
+Confidence intervals for differences between methods are
+computed using 10,000 paired bootstrap resamples over ob-
+jects, retaining all five episodes of each sampled object.
+Results.
+As shown in Tab. S10, our method achieves an
+overall success rate of 33.3%, compared with 21.0% for
+SPARK and 4.7% for MonoArt. The paired improvements
+are 12.3 percentage points (95% CI: [3.0, 21.7]) and 28.7
+percentage points (95% CI: [19.7, 37.7]), respectively. Ours
+and SPARK each produce 40 executable assets, although
+their executable subsets differ. On the 27 objects executable
+for both methods, our method retains an advantage of 18.5
+percentage points (95% CI: [3.7, 33.3]), showing that the
+improvement persists when evaluated on the same executable
+objects.
+No pre-contact motion failures occur for our method,
+compared with 23 episodes for SPARK and 17 for MonoArt.
+Performance remains below the GT reference. Failure to
+recover the target as a separate movable part accounts for 13
+of our 20 non-executable assets. These results demonstrate
+improved downstream manipulation performance with our
+generated assets under a fixed policy and shared simulation
+protocol.
+E. Additional Qualitative Comparison
+We encourage readers to refer to the accompanying Sup-
+plementary Video for further visual comparisons of the
+generated objects and their articulated motions.
+Figures S1 to S3 provide additional comparisons across
+diverse object categories, illustrating differences in both
+part decomposition and articulated configurations. Several
+baselines recover recognizable overall shapes but fail to con-
+sistently separate independently moving components. For
+example, MonoArt and Particulate leave drawers undifferen-
+tiated from their surrounding structures in several cabinet and
+desk examples in Figure S1. Other results exhibit substan-
+tial geometric deviations, as seen in the faucet and blender
+generated by PhysX-Anything in Figure S3, or fragmented
+structures after articulation, such as MonoArt’s eyeglasses
+in Figure S2.
+Our method recovers distinct movable parts while pre-
+serving the surrounding object structure. The cabinet and
+desk examples reveal drawer interiors as the drawers slide
+outward, while the dispenser and bucket examples show
+pumps and handles separated from their supporting bodies.
+The predicted articulation also better reflects the functional
+roles of these parts. For instance, our oven door opens about
+a lower hinge, whereas URDF-Anything+ produces a side-
+opening configuration in Figure S1. The bucket handle
+in Figure S3 and lighter lid in Figure S2 further illustrate
+plausible rotation relative to their bases. These examples
+support the importance of recovering rigid motion units and
+grounding their kinematic relationships in functional and
+geometric context.
+6
+
+
+Figure S1. Qualitative comparison of articulated object generation. Each row shows the input image, ground truth (GT), and results
+from our method, MonoArt [14], SPARK [6], URDF-Anything+ [33], and Particulate [15]. For each method, the left rendering shows the
+predicted part decomposition and joints at rest, and the right rendering shows the resulting object in an articulated state. Blue and red arrows
+indicate prismatic and revolute joints, respectively.
+7
+
+
+Figure S2. Qualitative comparison of articulated object generation. Each row shows the input image, ground truth (GT), and results from
+our method, MonoArt [14], SPARK [6], URDF-Anything+ [33], and URDF-Anything [17]. For each method, the left rendering shows the
+predicted part decomposition and joints at rest, and the right rendering shows the resulting object in an articulated state. Blue and red arrows
+indicate prismatic and revolute joints, respectively.
+8
+
+
+Figure S3. Qualitative comparison of articulated object generation. Each row shows the input image, ground truth (GT), and results
+from our method, PhysX-Anything [2], PAct [24], PhysX-3D [1], and URDF-Anything [17]. For each method, the left rendering shows the
+predicted part decomposition and joints at rest, and the right rendering shows the resulting object in an articulated state. Blue and red arrows
+indicate prismatic and revolute joints, respectively.
+9
+
+
+References
+[1] Ziang Cao, Zhaoxi Chen, Liang Pan, and Ziwei Liu. Physx-3d:
+Physical-grounded 3d asset generation. Advances in Neural
+Information Processing Systems, 38:93771–93784, 2026. 2,
+3, 6, 7, 8, 4, 9
+[2] Ziang Cao, Fangzhou Hong, Zhaoxi Chen, Liang Pan, and
+Ziwei Liu. Physx-anything: Simulation-ready physical 3d
+assets from single image. In Proceedings of the IEEE/CVF
+Conference on Computer Vision and Pattern Recognition,
+pages 5839–5848, 2026. 2, 3, 6, 7, 8, 4, 9
+[3] Lihe Ding, Shaocong Dong, Yaokun Li, Chenjian Gao, Xiao
+Chen, Rui Han, Yihao Kuang, Hong Zhang, Bo Huang, Zhan-
+peng Huang, et al. Fullpart: Generating each 3d part at full
+resolution. In International Conference on Learning Repre-
+sentations, pages 45856–45876, 2026. 2
+[4] Lian Fu, Ryoichi Ishikawa, Yoshihiro Sato, and Takeshi Oishi.
+Capt: Category-level articulation estimation from a single
+point cloud using transformer. In 2024 IEEE International
+Conference on Robotics and Automation (ICRA), pages 751–
+757. IEEE, 2024. 2, 3
+[5] Xufan He, Yushuang Wu, Xiaoyang Guo, Chongjie Ye, Ji-
+aqing Zhou, Tianlei Hu, Xiaoguang Han, and Dong Du. Uni-
+part: Part-level 3d generation with unified 3d geom-seg la-
+tents. In Proceedings of the IEEE/CVF Conference on Com-
+puter Vision and Pattern Recognition, pages 34227–34236,
+2026. 2
+[6] Yumeng He, Ying Jiang, Jiayin Lu, Yin Yang, and Chenfanfu
+Jiang. Spark: Sim-ready part-level articulated reconstruction
+with vlm knowledge. In Proceedings of the IEEE/CVF Con-
+ference on Computer Vision and Pattern Recognition, pages
+7233–7243, 2026. 3, 4, 6, 7, 8
+[7] Yicong Hong, Kai Zhang, Jiuxiang Gu, Sai Bi, Yang Zhou,
+Difan Liu, Feng Liu, Kalyan Sunkavalli, Trung Bui, and Hao
+Tan. Lrm: Large reconstruction model for single image to
+3d. In International Conference on Learning Representations,
+pages 50678–50702, 2024. 1, 2
+[8] Zhaojin Huang, Lichao Huang, Yongchao Gong, Chang
+Huang, and Xinggang Wang.
+Mask scoring r-cnn.
+In
+2019 IEEE/CVF Conference on Computer Vision and Pat-
+tern Recognition (CVPR), pages 6402–6411. IEEE, 2019. 3
+[9] Denys Iliash, Jiayi Liu, Egor Fokin, Qirui Wu, Ali Mahdavi
+Amiri, Manolis Savva, and Angel X Chang. Artiverse: A
+diverse and physically grounded dataset for articulated objects.
+In Proceedings of the IEEE/CVF Conference on Computer
+Vision and Pattern Recognition, pages 8932–8942, 2026. 2,
+6, 4, 5
+[10] Physical Intelligence, Kevin Black, Noah Brown, James
+Darpinian, Karan Dhabalia, Danny Driess, Adnan Esmail,
+Michael Equi, Chelsea Finn, Niccolo Fusai, et al. π0.5: A
+vision-language-action model with open-world generalization.
+arXiv preprint arXiv:2504.16054, 2025. 1, 5
+[11] Alexander Khazatsky, Karl Pertsch, Suraj Nair, Ashwin Bal-
+akrishna, Sudeep Dasari, Siddharth Karamcheti, Soroush
+Nasiriany, Mohan Kumar Srirama, Lawrence Yunliang Chen,
+Kirsty Ellis, et al. Droid: A large-scale in-the-wild robot
+manipulation dataset. arXiv preprint arXiv:2403.12945, 2024.
+1, 5
+[12] Alexander Kirillov, Eric Mintun, Nikhila Ravi, Hanzi Mao,
+Chloe Rolland, Laura Gustafson, Tete Xiao, Spencer White-
+head, Alexander C Berg, Wan-Yen Lo, et al. Segment any-
+thing. In 2023 IEEE/CVF international conference on com-
+puter vision (ICCV), pages 3992–4003. IEEE, 2023. 3
+[13] Long Le, Jason Xie, William Liang, Hung-Ju Wang, Yue
+Yang, Yecheng Jason Ma, Kyle Vedder, Arjun Krishna, Di-
+nesh Jayaraman, and Eric Eaton. Articulate-anything: Auto-
+matic modeling of articulated objects via a vision-language
+foundation model. In International Conference on Learning
+Representations, pages 17578–17602, 2025. 3, 6, 7, 8, 4
+[14] Haitian Li, Haozhe Xie, Junxiang Xu, Beichen Wen,
+Fangzhou Hong, and Ziwei Liu. Monoart: Progressive struc-
+tural reasoning for monocular articulated 3d reconstruction.
+In European Conference on Computer Vision, pages 79–96.
+Springer, 2026. 3, 4, 6, 7, 8
+[15] Ruining Li, Yuxin Yao, Chuanxia Zheng, Christian Rupprecht,
+Joan Lasenby, Shangzhe Wu, and Andrea Vedaldi. Particu-
+late: Feed-forward 3d object articulation. In Proceedings of
+the IEEE/CVF Conference on Computer Vision and Pattern
+Recognition, pages 27708–27718, 2026. 2, 3, 5, 6, 8, 4, 7
+[16] Ruining Li, Yuxin Yao, Matt Zhou, Chuanxia Zheng, Chris-
+tian Rupprecht, Joan Lasenby, Shangzhe Wu, and Andrea
+Vedaldi. Instruct-particulate: Scaling feed-forward 3d ob-
+ject articulation with kinematic control.
+arXiv preprint
+arXiv:2606.14699, 2026. 3
+[17] Zhe Li, Xiang Bai, Jieyu Zhang, Zhuangzhe Wu, Che Xu,
+Ying Li, Chengkai Hou, and Shanghang Zhang.
+Urdf-
+anything: Constructing articulated objects with 3d multi-
+modal language model. Advances in Neural Information
+Processing Systems, 38:94974–95002, 2026. 2, 3, 6, 7, 8, 4, 9
+[18] Lightwheel. Lightwheel sim-ready assets: High-quality usd
+assets for nvidia isaac sim. GitHub repository, 2025. 259
+robotics simulation assets under CC BY-NC 4.0. 2, 6, 4, 5
+[19] Yuchen Lin, Chenguo Lin, Panwang Pan, Honglei Yan, Feng
+Yiqiang, Yadong Mu, and Katerina Fragkiadaki. Partcrafter:
+Structured 3d mesh generation via compositional latent diffu-
+sion transformers. Advances in Neural Information Process-
+ing Systems, 38:35387–35415, 2026. 2
+[20] Jiayi Liu, Ali Mahdavi-Amiri, and Manolis Savva. Paris:
+Part-level reconstruction and motion analysis for articulated
+objects. In 2023 IEEE/CVF International Conference on
+Computer Vision (ICCV), pages 352–363. IEEE, 2023. 3
+[21] Jiayi Liu, Hou In Ivan Tam, Ali Mahdavi-Amiri, and Mano-
+lis Savva. Cage: Controllable articulation generation. In
+2024 IEEE/CVF Conference on Computer Vision and Pattern
+Recognition (CVPR), pages 17880–17889. IEEE, 2024. 4
+[22] Jiayi Liu, Denys Iliash, Angel X. Chang, Manolis Savva,
+and Ali Mahdavi-Amiri. SINGAPO: Single image controlled
+generation of articulated parts in objects. In International
+Conference on Learning Representations, 2025. 3, 6, 4
+[23] Minghua Liu, Mikaela Angelina Uy, Donglai Xiang, Hao
+Su, Sanja Fidler, Nicholas Sharp, and Jun Gao. PartField:
+Learning 3d feature fields for part segmentation and beyond.
+arXiv preprint arXiv:2504.11451, 2025. 1
+[24] Qingming Liu, Xinyue Yao, Shuyuan Zhang, Yueci Deng,
+Guiliang Liu, Zhen Liu, and Kui Jia. Pact: Part-decomposed
+10
+
+
+single-view articulated object generation.
+arXiv preprint
+arXiv:2602.14965, 2026. 2, 3, 6, 7, 8, 4, 9
+[25] Xiaoxiao Long, Yuan-Chen Guo, Cheng Lin, Yuan Liu,
+Zhiyang Dou, Lingjie Liu, Yuexin Ma, Song-Hai Zhang, Marc
+Habermann, Christian Theobalt, et al. Wonder3d: Single im-
+age to 3d using cross-domain diffusion. In 2024 IEEE/CVF
+Conference on Computer Vision and Pattern Recognition
+(CVPR), pages 9970–9980. IEEE, 2024. 1, 2
+[26] NVIDIA. Isaac Sim. NVIDIA Omniverse Robotics Simula-
+tion Software. 1, 5
+[27] Maxime Oquab, Timoth´ee Darcet, Th´eo Moutakanni, Huy Vo,
+Marc Szafraniec, Vasil Khalidov, Pierre Fernandez, Daniel
+Haziza, Francisco Massa, Alaaeldin El-Nouby, Mahmoud
+Assran, Nicolas Ballas, Wojciech Galuba, Russell Howes,
+Po-Yao Huang, Shang-Wen Li, Ishan Misra, Michael Rabbat,
+Vasu Sharma, Gabriel Synnaeve, Hu Xu, Herv´e J´egou, Julien
+Mairal, Patrick Labatut, Armand Joulin, and Piotr Bojanowski.
+DINOv2: Learning robust visual features without supervision.
+arXiv preprint arXiv:2304.07193, 2023. 1
+[28] Xiaowen Qiu, Jincheng Yang, Yian Wang, Zhehuan Chen,
+Yufei Wang, Tsun-Hsuan Wang, Zhou Xian, and Chuang Gan.
+Articulate anymesh: Open-vocabulary 3d articulated objects
+modeling. arXiv preprint arXiv:2502.02590, 2025. 3
+[29] Andrew Szot, Alexander Clegg, Eric Undersander, Erik
+Wijmans, Yili Zhao, John Turner, Noah Maestre, Mustafa
+Mukadam, Devendra Singh Chaplot, Oleksandr Maksymets,
+et al. Habitat 2.0: Training home assistants to rearrange their
+habitat. Advances in neural information processing systems,
+34:251–266, 2021. 1
+[30] Jiaxiang Tang, Zhaoxi Chen, Xiaokang Chen, Tengfei Wang,
+Gang Zeng, and Ziwei Liu. Lgm: Large multi-view gaussian
+model for high-resolution 3d content creation. arXiv preprint
+arXiv:2402.05054, 2024. 1, 2
+[31] Jiaxiang Tang, Ruijie Lu, Max Li, Zekun Hao, Xuan Li,
+Fangyin Wei, Shuran Song, Gang Zeng, Ming-Yu Liu, and
+Tsung-Yi Lin. Efficient part-level 3d object generation via
+dual volume packing. Advances in Neural Information Pro-
+cessing Systems, 38:27115–27137, 2026. 2, 3, 4, 6, 7
+[32] Hanqing Wang, Jiahe Chen, Wensi Huang, Qingwei Ben, Tai
+Wang, Boyu Mi, Tao Huang, Siheng Zhao, Yilun Chen, Sizhe
+Yang, et al. Grutopia: Dream general robots in a city at scale.
+arXiv preprint arXiv:2407.10943, 2024. 6
+[33] Zhuangzhe Wu, Yue Xin, Chengkai Hou, Minghao Chen,
+Yaoxu Lyu, Jieyu Zhang, and Shanghang Zhang.
+Urdf-
+anything+: End-to-end generation for simulation-ready ar-
+ticulated assets. arXiv preprint arXiv:2603.14010, 2026. 3, 4,
+7, 8
+[34] Fanbo Xiang, Yuzhe Qin, Kaichun Mo, Yikuan Xia, Hao
+Zhu, Fangchen Liu, Minghua Liu, Hanxiao Jiang, Yifu Yuan,
+He Wang, et al. Sapien: A simulated part-based interactive
+environment. In 2020 IEEE/CVF Conference on Computer
+Vision and Pattern Recognition (CVPR), pages 11094–11104.
+IEEE, 2020. 1, 2, 6, 4, 5
+[35] Jianfeng Xiang, Zelong Lv, Sicheng Xu, Yu Deng, Ruicheng
+Wang, Bowen Zhang, Dong Chen, Xin Tong, and Jiaolong
+Yang. Structured 3d latents for scalable and versatile 3d
+generation. In 2025 IEEE/CVF Conference on Computer
+Vision and Pattern Recognition (CVPR), pages 21469–21480.
+IEEE, 2025. 1, 2, 4
+[36] Runsen Xu, Xiaolong Wang, Tai Wang, Yilun Chen, Jiang-
+miao Pang, and Dahua Lin. PointLLM: Empowering large
+language models to understand point clouds. In European
+Conference on Computer Vision, 2024. 2, 3, 4, 6
+[37] Runsen Xu, Shuai Yang, Xiaolong Wang, Tai Wang, Yilun
+Chen, Jiangmiao Pang, and Dahua Lin. Pointllm-v2: Em-
+powering large language models to better understand point
+clouds. IEEE transactions on pattern analysis and machine
+intelligence, 2025. 6
+[38] Xinhao Yan, Jiachen Xu, Yang Li, Changfeng Ma, Yunhan
+Yang, Chunshi Wang, Zibo Zhao, Zeqiang Lai, Yunfei Zhao,
+Zhuo Chen, et al. X-part: high fidelity and structure coherent
+shape decomposition. arXiv preprint arXiv:2509.08643, 2025.
+2, 3
+[39] Yunhan Yang, Yufan Zhou, Yuan-Chen Guo, Zi-Xin Zou,
+Yukun Huang, Ying-Tian Liu, Hao Xu, Ding Liang, Yan-Pei
+Cao, and Xihui Liu. Omnipart: Part-aware 3d generation with
+semantic decoupling and structural cohesion. In Proceedings
+of the SIGGRAPH Asia 2025 Conference Papers, pages 1–12,
+2025. 2, 3
+[40] Zibo Zhao, Zeqiang Lai, Qingxiang Lin, Yunfei Zhao, Haolin
+Liu, Shuhui Yang, Yifei Feng, Mingxin Yang, Sheng Zhang,
+Xianghui Yang, et al. Hunyuan3d 2.0: Scaling diffusion mod-
+els for high resolution textured 3d assets generation. arXiv
+preprint arXiv:2501.12202, 2025. 1, 2
+[41] Guantian Zheng, Shan Jin, Tim Tso, and Hongfei Cai. More:
+Motion-regularized encoding for articulated 3d generation.
+arXiv preprint arXiv:2610.30337, 2026. 3
+11

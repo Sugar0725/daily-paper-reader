@@ -1,0 +1,1624 @@
+DuetCrafter: Agentic Hybrid 3D Modeling with Geometric Tools
+for High-Fidelity Mesh Generation
+Jiarui Liu1,2
+Weiyu Li1,2
+Xiao Chen2
+Zihao Zhang2
+Jiazheng Liu3
+Ping Tan1,†
+1The Hong Kong University of Science and Technology
+2LightIllusion
+3Beihang University
+†Corresponding author.
+Assemble
+Input image
+Input image
+Neural generation
+Procedural modeling
+DuetCrafter
+Inspect
+Reasoning
+Justify
+Fig. 1.
+Overview of DuetCrafter. Left: Given a single reference image, an LLM agent coordinates visual planning, part generation,
+and geometric refinement to assemble detailed components into a coherent, well-fitted 3D object. Right: Examples highlight the fine
+geometric detail of the generated models. Solid-shaded parts are produced by native 3D generation, while wireframe parts are constructed
+procedurally. The agent selects the modeling strategy for each part.
+Abstract
+Agentic coding has made 3D modeling increasingly interac-
+tive, yet existing modeling agents rely primarily on procedu-
+ral scripts and struggle to represent intricate free-form ge-
+ometry. We present DuetCrafter, a hybrid agentic 3D mod-
+eling framework that integrates native 3D generation as a
+first-class primitive alongside procedural modeling, linking
+high-level visual reasoning with geometry-aware manipu-
+lation through three components. First, a whole-to-part vi-
+sual planner uses whole-object multi-view images as shared
+context to guide multi-view part completion. The resulting
+part images condition native 3D generation, promoting spa-
+tial and geometric consistency across independently gener-
+ated 3D components. Second, agent-accessible geometric
+tools operate directly on generated meshes: contact-region
+alignment estimates rigid placement from rendered surface
+correspondences, while as-rigid-as-possible (ARAP) defor-
+mation resolves residual interpenetrations and surface mis-
+matches. Third, an agentic orchestrator coordinates hybrid
+part selection, typed assembly relations, and rendered feed-
+back, supported by dependency-aware execution and a four-
+step distilled native generator to curb per-part inference
+cost. Across a diverse benchmark, DuetCrafter outperforms
+both 3D-code agents and recent part-level generation mod-
+els in geometric quality, aesthetics, and alignment with the
+input image. Project page: https://liuliujerry.
+github.io/DuetCrafter-project/.
+1. Introduction
+A practical 3D modeling workflow should produce detailed
+geometry, preserve meaningful part structures, and allow it-
+erative editing of individual components.
+Recent work has explored complementary paradigms to-
+ward this goal. Large language models (LLMs) can perform
+3D modeling and detailed revisions through natural lan-
+guage instructions, executable modeling programs, and vi-
+sual feedback [7, 15]. However, constructing detailed free-
+form geometries remains challenging, as complex shapes
+are difficult to express through a manageable sequence of
+modeling operations.
+In contrast, native 3D generators
+learn geometric priors directly from 3D assets and can syn-
+1
+arXiv:2612.06105v1  [cs.CV]  3 Dec 2026
+
+
+Tab. 1. Modeling capabilities by formulation. Graphical icons
+distinguish supported, limited support, and unsupported.
+Method category
+Complex
+surfaces
+Meaningful
+decomposition
+Flexible
+revision
+Whole-object native 3D
+Part generation
+Program-only agent
+Ours (hybrid)
+Supported
+Limited support
+Not supported
+thesize complex meshes from images [45]. However, ex-
+isting approaches typically rely on fixed-dimensional la-
+tent representations and generate geometry through largely
+monolithic processes. Such pipelines are often decoupled
+from the agent’s iterative control, limiting their suitabil-
+ity for fine-grained, part-aware modeling. Moreover, rep-
+resenting increasingly complex geometries within a fixed-
+dimensional latent space can constrain geometric fidelity,
+potentially degrading the quality of intricate details. Re-
+cent part-level generation methods introduce meaningful se-
+mantic control and explicitly represent inter-part relation-
+ships.
+Nevertheless, they still lack the flexibility to in-
+dependently revise individual parts after assembly. Flex-
+Part [11] supports part generation through point, box, and
+mask prompts, but still lacks local geometric revision. Full-
+Part [6] improves part-level detail through dedicated full-
+resolution grids, yet its demonstrated editing interface pri-
+marily operates on 3D bounding-box layouts rather than lo-
+cal surface constraints; Furthermore, those methods rely on
+part-annotated 3D training data, potentially limiting gener-
+alization to unfamiliar part geometries and compositions.
+Despite this progress, none of the compared methods fully
+satisfies all these requirements, as summarized in Tab. 1.
+These limitations motivate a hybrid modeling paradigm
+that combines the complementary strengths of procedural
+modeling and native 3D generation. In this paradigm, na-
+tive 3D generation serves as a low-level modeling primitive
+within the agent’s action space, enabling the agent to adap-
+tively select a construction strategy for each part, assemble
+the resulting components, and iteratively refine their geom-
+etry. However, realizing such a workflow introduces a fun-
+damental challenge: components within an object are often
+tightly coupled through spatial and geometric relationships.
+Generating parts independently can lead to inconsistent pro-
+portions, misaligned boundaries, and mismatched contact
+regions, compromising the coherence of the assembled ob-
+ject. Addressing this challenge requires a bidirectional in-
+terface between the high-level agent and the low-level gen-
+erative model. The agent must be able to convey its design
+intent and structural constraints to guide geometry gener-
+ation, while the resulting geometry must be exposed in a
+structured and editable form, allowing the agent to inspect,
+evaluate, and revise individual components.
+We introduce DuetCrafter, a framework for complex 3D
+object modeling that consists of three key components: cas-
+caded multi-view visual planning, agent-accessible geomet-
+ric processing tools, and an agentic system that coordinates
+their execution. First, we develop a coarse-to-fine visual
+planning strategy that establishes a shared global under-
+standing of the object and uses it to guide local part gen-
+eration. An image generation model first produces multiple
+views of the complete object. A subsequent part-level im-
+age generation model synthesizes local views conditioned
+on the global views and semantically grounded part descrip-
+tions. Hierarchical generation process propagates both part
+shape imagination and global spatial context into the vi-
+sual targets for individual parts, thereby providing spatially
+consistent guidance for subsequent 3D generation. Second,
+we provide agent-accessible geometric processing tools that
+enable the agent to directly manipulate generated meshes
+through compact visual annotations. Specifically, contact
+annotations placed on renderings of the actual meshes guide
+rigid placement and alignment, while residual geometric in-
+tersections can trigger as-rigid-as-possible (ARAP) defor-
+mation [36] to adapt deformable components to their assem-
+bled surroundings.
+These operations translate high-level
+semantic decisions about component connections and sur-
+face compatibility into concrete geometric transformations.
+Third, we develop an agentic modeling system that inte-
+grates visual planning and geometric processing into a uni-
+fied workflow. We introduce typed geometric relations that
+distinguish interface joining, extended surface fitting, and
+localized attachment. These relations provide structured ob-
+jectives for selecting appropriate geometric operations and
+determining assembly constraints. Furthermore, we investi-
+gate model distillation for local native 3D inference, evalu-
+ating its quality–latency trade-off in conjunction with down-
+stream assembly performance.
+We summarize our contributions as follows:
+• Visual planning for consistent part generation.
+We
+introduce a hierarchical generation strategy that com-
+bines whole-object multi-view generation with context-
+conditioned part-level views, providing spatially consis-
+tent visual targets for geometrically coupled components.
+• Agent-accessible geometric processing.
+We develop
+geometry-aware tools that translate contact-region spec-
+ifications and sparse deformation constraints into rigid
+alignment and ARAP-based surface adaptation, enabling
+direct geometric manipulation of generated meshes.
+• Hybrid agentic 3D modeling.
+We develop an agentic
+system that coordinates procedural modeling and native
+3D generation through adaptive representation selection,
+typed assembly relations, and dependency-aware execu-
+tion. We further investigate local model distillation to im-
+2
+
+
+prove inference efficiency while preserving downstream
+modeling quality.
+2. Related Work
+2.1. Agentic 3D Modeling
+Language and vision-language agents connect perception
+and reasoning with executable actions, supporting robotic
+manipulation, motion planning, and policy synthesis [8,
+16, 24, 34].
+In graphics, agent-based approaches trans-
+late semantic instructions into executable modeling pro-
+grams. Early work attempts to write Blender code using
+language models [7, 12, 15]. with BlenderLLM [7] fine-
+tuning LLMs via self-improvement and BlenderGym [12]
+studying compute allocation between generation and veri-
+fication. Subsequent systems broaden the representation to
+CAD programs [1, 9, 35], URDF-based articulated assem-
+blies [55], structured modeling DSLs with assembly con-
+straints [26, 43], and Three.js reconstructions verified by
+rendering [18]. Articraft [55] exposes a part-and-joint SDK,
+while Procedura [26] and aDSL [43] support assembly con-
+straints and iterative refinement through structured model-
+ing interfaces. Img2threejs [18] translates reference images
+into procedural Three.js programs, using rendered feedback
+to assess reconstruction quality.
+At the scene level, LLMs generate structured spatial lay-
+outs with variable numbers of components [10, 14, 47].
+SceneSmith [33] coordinates agents for asset generation
+and retrieval, placement, and physical validation to auto-
+mate indoor scene construction. Scenethesis [27] combines
+language-based planning with visual layout refinement and
+physics-aware pose optimization. LiteReality-Agent [17]
+reconstructs interactable indoor scenes from RGB-D scans
+through iterative editing of executable scene programs.
+These works demonstrate agents’ ability to reason about
+spatial relationships. Building on this capability, we focus
+on high-fidelity modeling of complex objects.
+Such ob-
+jects often contain detailed free-form parts that are difficult
+to express through compact, primitive-based modeling pro-
+grams. This motivates combining native 3D synthesis with
+agent-driven part decomposition, planning, contact align-
+ment, and geometric refinement.
+2.2. Native and Part-Based 3D Generation
+Native 3D generators learn geometric priors directly from
+3D data, enabling detailed surface synthesis that is difficult
+to express through compact procedural programs. Common
+representations include latent vector sets [23, 41, 51, 54]
+and spatially structured latents [45, 46]. Recent works fur-
+ther improve surface fidelity through two-stage geometric
+refinement [21], spatial sparse attention [44], normal-map
+bridging [49], or data-dependent latent flows [5]. Although
+these models synthesize intricate shapes in a single pass,
+their monolithic outputs are hard to decompose or edit lo-
+cally.
+Part-based methods introduce explicit component struc-
+ture. PartGen [4] uses multi-view diffusion for part seg-
+mentation and context-aware completion, PartCrafter [25]
+jointly generates interacting part meshes, and FullPart [6]
+allocates a full-resolution grid to each part while supporting
+localized regeneration through layout edits. FlexPart [11]
+further provides point-, box-, and mask-conditioned part
+generation, offering flexible control over individual com-
+ponents. Such layout- and prompt-level control does not
+directly specify how realized contact surfaces should be
+aligned or adapted to satisfy assembly constraints.
+Hybrid systems further connect agent reasoning with na-
+tive 3D synthesis.
+aDSL [43] conditions generation on
+procedural scaffolds, while PartBloom [3] refines agent-
+built voxel proxies with TRELLIS and decodes parts from
+a shared structured latent. Both rely on agent-constructed
+3D proxies to convey geometric intent. For intricate free-
+form parts, however, accurately constructing these proxies
+can itself be challenging, and inaccuracies in the initial ap-
+proximation may introduce misleading constraints into sub-
+sequent synthesis. Our method instead uses multi-view im-
+ages as the interface between agent reasoning and native 3D
+generation. These images convey detailed shape cues and
+inter-part context in a form directly accessible to VLMs and
+image-conditioned 3D generators, without requiring agent-
+authored geometric proxies. The resulting meshes are then
+aligned and refined using agent-accessible geometric tools.
+2.3. Geometric Registration and Editing
+Classical geometry processing provides established meth-
+ods for shape correspondence, registration, and deforma-
+tion. Iterative closest point [2] aligns shapes by alternat-
+ing correspondence estimation and rigid transformation up-
+dates. Heat Kernel Signatures [39] provide intrinsic mul-
+tiscale descriptors for shape matching, while functional
+maps [32] encode correspondences as linear operators be-
+tween function spaces.
+Laplacian surface editing [37] and Poisson-based edit-
+ing [50] propagate local edits through differential repre-
+sentations while preserving geometric detail. ARAP [36]
+penalizes deviations from local rigidity, while embedded
+deformation [38] propagates edits through a deformation
+graph.
+Green Coordinates [28] support cage-based de-
+formation, and bounded biharmonic weights [19] provide
+smooth, shape-aware influence weights for points, bones,
+and cages.
+Applying these tools to assembly requires translating
+semantic intent into geometric correspondences and con-
+straints. Our agent identifies intended contact regions, spec-
+ifies deformation controls and targets, and inspects rendered
+results, connecting semantic assembly reasoning with nu-
+3
+
+
+merical geometry processing.
+3. Method
+Given a reference image of a complex object, DuetCrafter
+constructs a part-structured 3D asset whose components
+are faithful to the input and geometrically consistent with
+one another (Fig. 2). We first synthesize spatially aligned
+3D parts via whole-to-part multi-view visual planning
+(Sec. 3.1). We then equip the agent with two geometric
+tools operating directly on the generated meshes: contact-
+region alignment for rigid placement and penetration-
+guided ARAP deformation for local surface adaptation
+(Sec. 3.2). Finally, an agentic modeling system coordinates
+hybrid part construction, typed assembly relations, and lo-
+cal inference acceleration (Sec. 3.3).
+3.1. Context-Aware 3D Part Generation
+To capture intricate details of freeform surfaces while pre-
+serving the precision required for regular shapes, we adopt a
+hybrid representation. We use native 3D generative models
+to synthesize parts with complex surfaces. These parts must
+conform to the object’s overall structure and remain geo-
+metrically consistent with one another. Procedural model-
+ing exposes the construction process through readable code
+or configuration files, whereas the internal process of na-
+tive 3D generation remains opaque to the agent. Generat-
+ing each part in a separate call can yield individually plau-
+sible components with incompatible proportions or incon-
+sistent cross-part geometry, even when each call is condi-
+tioned on a cropped view of the target part. Conditioning
+on agent-authored procedural proxies offers an alternative
+way. However, primitive-based proxies struggle to approxi-
+mate ornate shapes accurately, and the resulting approxima-
+tion errors can propagate into subsequent surface synthesis.
+We instead establish a shared spatial interface through
+hierarchical multi-view image generation. Given a refer-
+ence image Iref, we first synthesize whole-object views W
+across a set of viewpoints V to form a consistent visual plan
+of the complete object. A vision-language model (VLM)
+then parses and grounds individual components within W,
+linking each semantic part to its visible appearance, relative
+scale, and neighboring attachments in the shared layout. For
+each grounded component i, we generate part-centric views
+aligned to the same viewpoints V:
+Pi = Gpart(Iref, W, si; V) ,
+(1)
+where Pi = {Pi,v}v∈V denotes the synthesized part views,
+si ∈S is the agent’s semantic description of component i.
+We pass each view set Pi to a multi-view-conditioned
+native 3D generator built on the 3DShape2VecSet represen-
+tation [21, 51] to produce a component mesh, which is then
+assembled and refined using the tools in Sec. 3.2. Fig. 3
+highlights the effect of multi-view conditioning: while a
+single part image yields a shallow, one-sided faceplate on
+the horse’s head armor, conditioning on the multi-view plan
+Pi produces geometry that can be fitted onto the forehead
+and cheeks of the horse, demonstrating that the context-
+aware part generation design effectively enhances the ge-
+ometric consistency across components.
+3.2. Tools for Agentic 3D Part Assembly
+Even with shared multi-view guidance, stochastic image
+and 3D synthesis can yield component meshes with slightly
+mismatched proportions or interfaces. Reliable assembly
+therefore cannot rely solely on visual pose estimation and
+must inspect and operate on the actual mesh geometry. We
+provide two geometric tools that translate the agent’s vi-
+sual diagnoses on rendered meshes into numerical oper-
+ations: contact-region alignment for rigid placement and
+penetration-guided ARAP deformation for local surface
+adaptation.
+Contact-region alignment.
+Predicting 3D part poses di-
+rectly with a VLM inevitably introduces placement errors,
+and exact alignment with image-inferred poses can con-
+flict with physical contact between adjacent components.
+In these cases, preserving intended inter-part contacts takes
+precedence over matching absolute view-projected poses.
+Because our components are arbitrary free-form meshes
+without predefined joints, identifying which regions should
+meet is nontrivial. We resolve this by leveraging VLM rea-
+soning directly on rendered geometry: given a pair of can-
+didate meshes, we render both parts, maintain pixel-to-face
+correspondences, and feed the renders alongside the global
+views to the VLM to annotate the mating regions. Back-
+projecting these pixel annotations onto the meshes yields
+vertex-level contact sets Ci and Cj, from which we compute
+the relative rigid transformation:
+T ⋆= arg min
+T ∈SE(3)
+Econtact(TCi, Cj) ,
+(2)
+where Econtact measures the discrepancy between the two
+interface regions and is minimized via least-squares align-
+ment. Grounding placement directly on generated surface
+vertices gives the agent a concrete geometric target, as il-
+lustrated in Fig. 2(B, top), where three hanging ornaments
+are snapped onto their annotated contact patches on the sad-
+dle pad.
+Penetration-guided ARAP deformation.
+When two sur-
+faces have incompatible curvature or slight proportional
+mismatches, rigid placement alone cannot eliminate inter-
+penetration. We therefore enable agent-driven surface adap-
+tation by converting 2D visual annotations into 3D defor-
+mation constraints. Specifically, we render the assembled
+4
+
+
+A
+Context-aware part generation (Sec. 3.1)
+Reference
+Global image generation
+Front
+Left
+Back
+Right
+Shared object context
+Part descriptions
+Context-aware part image generation
+Head armor
+Saddle pad
+Part generation
+Neural generation
+Procedural modeling
+Head armor
+Reins
+B
+Geometric assembly tools (Sec. 3.2)
+1  Contact-region alignment
+Pad contact regions
+Ornament contact regions
+Raw placement
+Contact-aligned assembly
+Contact regions annotation
+2  Penetration-guided ARAP
+Pull the reins outside the neck armor; retain their endpoints
+Before + sparse controls
+After ARAP
+Move local handles
+Retain fixed anchors
+C
+Agentic modeling (Sec. 3.3)
+Dependency-aware organization
+Horse body
+Head armor
+Saddle pad
+Neck armor
+fit
+fit
+Generation model distillation
+Teacher model
+Student model
+Distillation
+Assemble context
+Part renders
+Assembly views
+Reference crops
+Part-structured assembly
+Textured asset
+Part-by-part assembly
+Current part i
+Render
+Diagnose
+Verify
+Pass
+Revise with tools
+Fail
+hang
+Fig. 2. Overview of DuetCrafter, illustrated with a horse model. (A) Context-aware planning guides hybrid part generation through neural
+generation and procedural modeling. (B) Geometry-aware editing tools enable the agent to refine assemblies through rigid contact-region
+alignment and ARAP-based surface deformation. (C) The agentic modeling system coordinates hybrid part construction, relation-aware
+assembly, and feedback-driven refinement.
+Reference image
+Single-view part images
+Gold Head
+Ornament
+Global multi-view images
+Multi-view part images
+Fig. 3. Qualitative example of head-armor geometry. The single-
+view face plate is one-sided, whereas the multi-view head tack
+extends across the forehead and both sides of the head.
+region showing the interpenetration, and the agent marks
+control handles together with intended displacement direc-
+tions and fixed anchors in image space.
+We project the
+selected pixels onto the deformable mesh surface and tri-
+angulate 3D displacement targets via multi-view epipolar
+constraints, turning visual diagnoses—such as a flexible
+strap clipping into underlying armor—into sparse geometric
+boundary conditions.
+We then deform the entire component via as-rigid-as-
+possible (ARAP) surface deformation [36]. Let pa and xa
+denote the original and deformed vertex positions of the
+component in its assembly pose. ARAP minimizes the local
+rigidity energy
+EARAP =
+X
+a
+X
+b∈N (a)
+wab
+(xa −xb) −Ra(pa −pb)
+2
+2,
+(3)
+over edited positions and local rotations Ra ∈SO(3) sub-
+ject to the control-point targets and fixed anchors, where
+N(a) is the vertex neighborhood and wab are the edge
+weights.
+Here ARAP acts as a geometric regularizer
+around the agent’s sparse edit, coupling high-level seman-
+tic judgment with smooth, detail-preserving optimization.
+As shown in Fig. 2(B, bottom), when the reins intersect the
+horse’s neck armor, the agent places control points near the
+penetration while anchoring the endpoints, pulling the reins
+outside the armor while leaving the rest intact.
+3.3. Agentic Modeling System
+Our agentic orchestrator unifies visual planning, hybrid part
+generation, and geometric tools into an iterative modeling
+loop. It selects an appropriate representation per compo-
+nent, encodes structural dependencies, and guides tool se-
+lection and verification from rendered feedback.
+5
+
+
+Part structure definition.
+We represent each object as a
+typed assembly graph T = (U, E), comprising a rooted as-
+sembly tree and additional neighbor edges that encode con-
+tact relationships. Each node in U stores a component’s
+semantic description, multi-view targets, generated mesh,
+and deformation eligibility, while repeated or symmetric
+components can share a single generated mesh across in-
+stances. The root serves as the global reference frame, and
+each directed parent-to-child edge specifies both an attach-
+ment dependency (requiring the parent to be placed before
+its child) and one of three geometric relation types: slot
+aligns designated mating interfaces via rigid contact-region
+alignment; fit conforms a component onto an extended
+supporting surface, invoking penetration-guided ARAP de-
+formation when rigid alignment leaves intersections on eli-
+gible parts; and hang attaches a component at a localized
+support patch while preserving its gravity-aligned orienta-
+tion from the global views.
+Relation-aware modeling workflow.
+Given a reference
+image, the agent first generates the whole-object views W
+and parses the asset into component nodes and typed edges.
+For each node, it selects either procedural scripting (for reg-
+ular geometric structures) or native 3D synthesis driven by
+context-aware part views (Sec. 3.1), executing independent
+branches in parallel according to tree dependencies. Assem-
+bly then proceeds top-down from the root: for each child,
+the agent initializes scale and pose from the visual plan,
+invokes the geometric tools (Sec. 3.2) dictated by its edge
+type, and inspects the rendered assembly to decide whether
+to accept the placement or iterate further.
+Accelerating native 3D generation.
+For assets compris-
+ing dozens of components, running multi-step diffusion per
+part becomes costly. We additionally employ Simplified
+Matching Distillation (SMD) [52], an on-policy velocity-
+regression framework, to distill a pretrained flow-matching
+teacher into a four-step student. At inference time, the stu-
+dent performs four Euler steps with a single conditional
+model evaluation per step, eliminating the additional uncon-
+ditional pass required by classifier-free guidance.
+These designs enable agentic systems to imagine and
+generate individual components, and assemble them into a
+3D model in a stable and semantically coherent way.
+4. Experiments
+We evaluate DuetCrafter on overall asset quality against ex-
+isting agentic 3D modeling pipelines, compare against re-
+cent part-based 3D generators, and ablate our planning and
+geometric assembly modules. Tabs. 2 and 3 summarize the
+quantitative comparisons.
+4.1. Experimental Setup
+Benchmark and metrics.
+We curate a benchmark span-
+ning diverse task categories and levels of complexity. All
+metrics reported in this section are computed on this bench-
+mark. Following Procedura [26], each generated asset is
+centered and uniformly scaled so that its longest bounding-
+box dimension has unit length. We render each asset from
+four orthographic views using a shared, clay material.
+We report text-to-render similarity (CLIP-T) and image-
+to-render similarity (CLIP-I), averaged over the four views,
+to assess semantic alignment with the text description and
+visual alignment with the reference image, respectively.
+We also report SigLIP-2-I as a complementary measure of
+image-to-render similarity, using SigLIP 2 So400m/16 at
+384 × 384 resolution [42].
+Following Procedura [26], we additionally use a vision-
+language model judge (VLM Judge) to evaluate the four
+clay renders. We report normalized scores for geometric
+quality (Geo), aesthetics (Aes), and semantic fidelity (Sem).
+Detailed definitions are provided in the supplementary.
+4.2. Quantitative Comparison
+We first compare DuetCrafter against recent agentic 3D
+modeling systems—Procedura [26], Articraft [55], Part-
+Bloom [3], and img2threejs [18]—all driven by GPT6-
+Astra (high), as well as standalone GPT6-Astra (high) gen-
+erating procedural Blender scripts directly (GPT-Astra).
+To assess robustness across reasoning backbones, we also
+evaluate DuetCrafter with GPT6.1-Sol (high) (Ours (Sol)).
+As shown in Tab. 2, Ours (Astra) achieves the highest
+scores across most metrics, demonstrating its effectiveness.
+Ours (Sol) achieves the highest semantic score and sec-
+ond best scores in other dimension, confirming that our hy-
+brid pipeline generalizes well across different VLM plan-
+ners. By contrast, pure procedural baselines (GPT-Astra,
+img2threejs) struggle with ornate organic shapes, while
+PartBloom’s proxy-guided voxel refinement degrades fine
+part detail.
+We next compare against native part-level 3D generators.
+covering compositional diffusion (PartCrafter [25]), dual
+volume packing (PartPacker [40]), mask-guided generation
+(OmniPart [48]), full-resolution part grids (FullPart [6]),
+and variable-granularity generation (FlexPart [11]).
+For
+OmniPart, we extract 2D part masks using its default
+segmentation pipeline [20].
+Because FullPart’s end-to-
+end layout predictor is unreleased, we evaluate its layout-
+conditioned stage using 3D bounding boxes estimated
+by GPT6-Astra (high), and similarly supply GPT6-Astra
+(high) 2D bounding boxes for FlexPart.
+As reported in
+Tab. 3, DuetCrafter outperforms all part-based generators
+across every metric despite taking only the single reference
+image I. Because one-shot part generators synthesize all
+components jointly, they frequently exhibit missing orna-
+6
+
+
+Reference
+Articraft
+Procedura
+Ours 
+GPT-Astra
+Fig. 4. Qualitative comparison with agentic 3D modeling methods. Colors distinguish individual parts. Our procedural components use
+white faces with part-colored wireframes.
+ments, coarse proportions, or misaligned part boundaries on
+complex multi-part assets.
+4.3. Qualitative Comparison
+Fig. 4 compares DuetCrafter against Articraft, Procedura,
+and standalone GPT-Astra under the shared rendering setup
+(additional examples appear in the supplement). Whereas
+procedural baselines simplify intricate structures into coarse
+primitives or distort relative proportions, DuetCrafter pre-
+serves fine free-form surface detail alongside clean proce-
+dural subcomponents (rendered in white with colored wire-
+frames) in a coherent, part-structured assembly.
+Fig. 5 presents a comparison between our results and
+those from part-based 3D generative models. Our approach
+produces results with finer part segmentations, while also
+yielding individual parts of higher quality and greater de-
+tail.
+4.4. Ablation Study
+We ablate our three core design choices on the same bench-
+mark using GPT6.1-Sol (high) as the reasoning model
+Semantic Metrics
+VLM Judge
+Method
+CLIP-T↑CLIP-I↑SigLIP-2-I↑Geo↑Aes↑Sem↑
+Procedura [26]
+71.15
+184.64
+0.7798
+0.770 0.733 0.837
+Articraft [55]
+72.40
+185.24
+0.7671
+0.652 0.548 0.822
+PartBloom [3]
+68.53
+181.10
+0.7392
+0.467 0.496 0.756
+GPT-Astra†
+69.83
+182.69
+0.7513
+0.652 0.593 0.815
+Img2threejs [18]
+65.75
+175.36
+0.7012
+0.541 0.400 0.681
+Ours (Astra)
+72.96
+190.35
+0.7932
+0.822 0.815 0.844
+Ours (Sol)
+72.92
+189.60
+0.7901
+0.785 0.793 0.859
+Tab. 2. Quantitative comparison. Bold and underlined values indi-
+cate the best and second-best results, respectively. All agent-based
+methods use GPT6-Astra (high) as their reasoning model, except
+Ours (Sol), which uses GPT6.1-Sol (high).
+(Tab. 4). First, replacing our hierarchical multi-view plan-
+ner with a Single-view planner (regenerating each native
+part from its front view while retaining contact alignment
+and ARAP) causes a sharp drop in Geo, Aes, and CLIP-T,
+7
+
+
+Reference
+PartCrafter
+PartPacker
+OmniPart
+FullPart
+FlexPart
+Ours
+Fig. 5. Qualitative comparison with part-based 3D generation methods. Each result retains its exported geometry and part representation.
+White faces with part-colored wireframes denote our procedural components.
+Semantic Metrics
+VLM Judge
+Method
+Input
+CLIP-T↑CLIP-I↑SigLIP-2-I↑Geo↑Aes↑Sem↑
+PartCrafter [25] I + N
+69.14
+181.95
+0.7219
+0.333 0.415 0.689
+PartPacker [40] I
+70.47
+185.67
+0.7531
+0.600 0.519 0.748
+OmniPart [48]
+I + M
+68.06
+181.03
+0.7604
+0.489 0.496 0.748
+FullPart† [6]
+I + B3
+70.03
+184.47
+0.7600
+0.496 0.489 0.726
+FlexPart† [11]
+I + G
+69.16
+180.76
+0.7304
+0.378 0.415 0.704
+Ours
+I
+72.96
+190.35
+0.7932
+0.822 0.815 0.844
+Tab. 3. Part-based generation comparison on the benchmark. Input
+lists the released interfaces: I, reference image; N, requested part
+count; M, 2D part masks; B3, 3D part boxes; G, 2D point, box,
+or mask prompts. †: We annotate 3D part boxes and 2D boxes for
+FullPart [6] and FlexPart [11] with GPT6-Astra.
+confirming that single-view part conditioning leaves back
+and side geometry ambiguous and incompatible across
+parts.
+Second, disabling contact-region grounding (w/o
+contact region) reduces Geo to 0.674: generative image
+and 3D synthesis are stochastic, relying solely on image-
+inferred poses often leaves parts floating or misaligned.
+Finally, removing ARAP refinement (w/o ARAP) also de-
+grades most of the metrics; notably, w/o ARAP attains a
+slightly higher Sem score because leaving parts undeformed
+avoids subtle silhouette shifts at the cost of unresolved local
+interpenetrations.
+5. Applications
+Part-level
+editing.
+The
+explicit
+part
+structure
+of
+DuetCrafter enables straightforward editing of a modeled
+object through a natural-language edit instruction. Given
+this input, the VLM first invokes an image generation
+model to edit the target part’s four-view images, then
+regenerates its mesh from the edited views. The updated
+Semantic Metrics
+VLM Judge
+Variant
+CLIP-T↑CLIP-I↑SigLIP-2-I↑Geo↑Aes↑Sem↑
+Full method
+72.92
+189.60
+0.7901
+0.785 0.793 0.859
+Single-view planner
+70.55
+187.18
+0.7754
+0.681 0.719 0.859
+w/o contact region
+71.24
+188.59
+0.7864
+0.674 0.733 0.844
+w/o ARAP
+71.82
+189.28
+0.7828
+0.770 0.785 0.867
+Tab. 4. Ablation study of our core design choices. All variants use
+GPT6.1-Sol (high) as the reasoning model. The w/o contact region
+and w/o ARAP variants disable corresponding stage respectively,
+while keeping all other stages enabled.
+Original
+“Replace the long coat with a short 
+jacket.”
+“Make the hat pointed and remove its 
+lantern.”
+Fig. 6. Part-level editing of a pumpkin character. We performed
+two consecutive edits, each using a single sentence as input.
+mesh is reassembled into the object, and the relative
+placements of its child parts are adjusted to accommodate
+the new geometry.
+Fig. 6 shows the original pumpkin
+character and two successive edits. The second edit retains
+the short jacket from the first, illustrating how the part
+structure supports incremental revisions.
+6. Conclusion
+We presented DuetCrafter, a hybrid agentic framework that
+integrates multi-view visual planning, agent-accessible ge-
+ometric tools, and relation-aware orchestration for com-
+plex 3D modeling.
+By combining procedural scripting
+8
+
+
+and native 3D synthesis with contact-region alignment and
+penetration-guided ARAP deformation, DuetCrafter con-
+structs detailed, part-structured assemblies with consistent
+proportions and clean inter-part contacts.
+Despite the aforementioned progress, several limitations
+remain. VLM-based contact annotation can occasionally
+misidentify mating patches on thin or cluttered parts. While
+ARAP effectively resolves localized clipping, extensive in-
+terpenetration can leave the agent unable to determine ap-
+propriate deformation constraints, leading to incorrect re-
+pairs. Exploring tighter feedback between geometric colli-
+sion checks and distilled local synthesis remains a promis-
+ing avenue for faster and more reliable agentic 3D creation.
+References
+[1] Jesse Barkley, Rumi Loghmani, and Amir Barati Fa-
+rimani.
+CADSmith:
+Multi-agent
+CAD
+generation
+with programmatic geometric validation.
+arXiv preprint
+arXiv:2603.26512, 2026. 3
+[2] Paul J. Besl and Neil D. McKay. A method for registration
+of 3-d shapes. IEEE Transactions on Pattern Analysis and
+Machine Intelligence, 14(2):239–256, 1992. 3
+[3] brain-labbb. PartBloom. GitHub repository, 2026. Accessed:
+2026-11-10. 3, 6, 7
+[4] Minghao Chen, Roman Shapovalov, Iro Laina, Tom Mon-
+nier, Jianyuan Wang, David Novotny, and Andrea Vedaldi.
+PartGen: Part-level 3D Generation and Reconstruction with
+Multi-View Diffusion Models.
+In Proceedings of the
+IEEE/CVF Conference on Computer Vision and Pattern
+Recognition, 2025. 3
+[5] Ken Deng, Yuan-Chen Guo, Jingxiang Sun, Zi-Xin Zou,
+Yangguang Li, Xin Cai, Yan-Pei Cao, Yebin Liu, and Ding
+Liang. DetailGen3D: Generative 3D geometry enhancement
+via data-dependent flow. In International Conference on 3D
+Vision, 2026. 3
+[6] Lihe Ding, Shaocong Dong, Yaokun Li, Chenjian Gao, Xiao
+Chen, Rui Han, Yihao Kuang, Hong Zhang, Bo Huang,
+Zhanpeng Huang, Zibin Wang, Dan Xu, and Tianfan Xue.
+FullPart: Generating each 3D Part at Full Resolution. In In-
+ternational Conference on Learning Representations, 2026.
+2, 3, 6, 8
+[7] Yuhao Du, Shunian Chen, Wenbo Zan, Peizhao Li, Mingx-
+uan Wang, Dingjie Song, Bo Li, Yan Hu, and Benyou
+Wang.
+BlenderLLM: Training large language models
+for computer-aided design with self-improvement.
+arXiv
+preprint arXiv:2412.14203, 2024. 1, 3
+[8] Karim Elmaaroufi, Justin Svegliato, Sarunas Kalade, Gra-
+ham Schelle, Sanjit A. Seshia, and Matei Zaharia. RHO:
+Your coding agent is secretly a roboticist.
+arXiv preprint
+arXiv:2606.16458, 2026. 3
+[9] Fengxiao Fan, Jingzhe Ni, Xiaolong Yin, Sirui Wang,
+Xingyu Lu, Qiang Zou, Ruofeng Tong, Min Tang, and Peng
+Du. CADDesigner: Conceptual CAD model generation with
+a general-purpose agent. arXiv preprint arXiv:2508.01031,
+2025. 3
+[10] Weixi Feng, Wanrong Zhu, Tsu-Jui Fu, Varun Jampani, Ar-
+jun Akula, Xuehai He, Sugato Basu, Xin Eric Wang, and
+William Yang Wang.
+LayoutGPT: Compositional visual
+planning and generation with large language models.
+In
+Advances in Neural Information Processing Systems, pages
+18225–18250, 2023. 3
+[11] Qiwen Gu, Xin Zhou, Xiwu Chen, Zhongyang Zhu, Zhuo
+Zhang, and Junqiao Zhao. A unified framework for image-
+to-3D part generation via variable granularity, 2026. 2, 3, 6,
+8
+[12] Yunqi Gu, Ian Huang, Jihyeon Je, Guandao Yang, and
+Leonidas Guibas.
+BlenderGym: Benchmarking Founda-
+tional Model Systems for Graphics Editing. In Proceedings
+of the IEEE/CVF Conference on Computer Vision and Pat-
+tern Recognition, 2025. 3
+[13] Jack Hessel, Ari Holtzman, Maxwell Forbes, Ronan Le Bras,
+and Yejin Choi. Clipscore: A reference-free evaluation met-
+ric for image captioning. In Proceedings of the 2021 Confer-
+ence on Empirical Methods in Natural Language Processing,
+pages 7514–7528, 2021.
+[14] Ziniu Hu, Ahmet Iscen, Aashi Jain, Thomas Kipf, Yisong
+Yue, David A. Ross, Cordelia Schmid, and Alireza Fathi.
+SceneCraft: An LLM agent for synthesizing 3D scenes as
+blender code. In Proceedings of the 41st International Con-
+ference on Machine Learning, pages 19252–19282, 2024. 3
+[15] Ian Huang, Guandao Yang, and Leonidas Guibas. Blender-
+Alchemy: Editing 3D graphics with vision-language models.
+arXiv preprint arXiv:2404.17672, 2024. 1, 3
+[16] Wenlong Huang, Chen Wang, Ruohan Zhang, Yunzhu Li, Ji-
+ajun Wu, and Li Fei-Fei. VoxPoser: Composable 3D value
+maps for robotic manipulation with language models.
+In
+Conference on Robot Learning, 2023. 3
+[17] Zhening Huang, Yueyan Li, Johnathan Chiu, Xiaoyang Lyu,
+Matt Zhou, Yuxin Yao, Joan Lasenby, and Shangzhe Wu.
+LiteReality-Agent: An agentic system for interactable 3D in-
+door scene reconstruction. arXiv preprint arXiv:2610.01863,
+2026. 3
+[18] img2threejs Contributors. img2threejs. GitHub repository,
+2026. Accessed: 2026-11-15. 3, 6, 7
+[19] Alec Jacobson, Ilya Baran, Jovan Popovi´c, and Olga Sorkine.
+Bounded biharmonic weights for real-time deformation.
+ACM Transactions on Graphics, 30(4):78:1–78:8, 2011. 3
+[20] Alexander Kirillov, Eric Mintun, Nikhila Ravi, Hanzi Mao,
+Chloe Rolland, Laura Gustafson, Tete Xiao, Spencer White-
+head, Alexander C. Berg, Wan-Yen Lo, Piotr Dollár, and
+Ross Girshick. Segment anything. In Proceedings of the
+IEEE/CVF International Conference on Computer Vision,
+pages 4015–4026, 2023. 6
+[21] Weiyu Li, Jiarui Liu, Hongyu Yan, Rui Chen, Yixun Liang,
+Xuelin Chen, Ping Tan, and Xiaoxiao Long.
+Crafts-
+Man3D: High-fidelity mesh generation with 3D native dif-
+fusion and interactive geometry refiner. In Proceedings of
+the IEEE/CVF Conference on Computer Vision and Pattern
+Recognition, pages 5307–5317, 2025. 3, 4
+[22] Weiyu Li, Xuanyang Zhang, Zheng Sun, Di Qi, Hao Li,
+Wei Cheng, Weiwei Cai, Shihao Wu, Jiarui Liu, Zihao
+Wang, et al.
+Step1X-3D: Towards high-fidelity and con-
+9
+
+
+trollable generation of textured 3D assets.
+arXiv preprint
+arXiv:2505.07747, 2025.
+[23] Yangguang Li, Zi-Xin Zou, Zexiang Liu, Dehu Wang, Yuan
+Liang, Zhipeng Yu, Xingchao Liu, Yuan-Chen Guo, Ding
+Liang, Wanli Ouyang, and Yan-Pei Cao.
+TripoSG: High-
+Fidelity 3D Shape Synthesis using Large-Scale Rectified
+Flow Models. arXiv preprint arXiv:2502.06608, 2025. 3
+[24] Jacky Liang, Wenlong Huang, Fei Xia, Peng Xu, Karol
+Hausman, Brian Ichter, Pete Florence, and Andy Zeng. Code
+as policies: Language model programs for embodied control.
+arXiv preprint arXiv:2209.07753, 2022. 3
+[25] Yuchen Lin, Chenguo Lin, Panwang Pan, Honglei Yan,
+Yiqiang Feng, Yadong Mu, and Katerina Fragkiadaki.
+PartCrafter: Structured 3D Mesh Generation via Composi-
+tional Latent Diffusion Transformers. In Advances in Neural
+Information Processing Systems, 2025. 3, 6, 8
+[26] Youtian Lin, Yikang Yang, Zhanpeng Hu, Mengqi Zhou,
+Feihu Zhang, Xun Cao, Jiaheng Liu, and Yao Yao. Proce-
+dura: Agentic 3D modeling with procedural control. arXiv
+preprint arXiv:2608.26238, 2026. 3, 6, 7
+[27] Lu Ling, Chen-Hsuan Lin, Tsung-Yi Lin, Yifan Ding, Yu
+Zeng, Yichen Sheng, Yunhao Ge, Ming-Yu Liu, Aniket Bera,
+and Zhaoshuo Li.
+Scenethesis:
+A language and vision
+agentic framework for 3D scene generation. arXiv preprint
+arXiv:2505.02836, 2025. 3
+[28] Yaron Lipman, David Levin, and Daniel Cohen-Or. Green
+coordinates. ACM Transactions on Graphics, 27(3):78:1–
+78:10, 2008. 3
+[29] Mesh2Motion.
+Human walk animation.
+https :
+/ / github . com / Mesh2Motion / mesh2motion -
+app,
+2026.
+Public
+Human
+Walk
+asset,
+static/assets/human/animations/walk.glb,
+CC0.
+[30] OpenAI.
+Image generation.
+https : / / learn .
+chatgpt.com/docs/image- generation, 2026.
+Official documentation for built-in image generation in
+Codex; accessed November 20, 2026.
+[31] Maxime Oquab, Timothée Darcet, Théo Moutakanni, Huy
+Vo, Marc Szafraniec, Vasil Khalidov, Pierre Fernandez,
+Daniel Haziza, Francisco Massa, Alaaeldin El-Nouby, et al.
+Dinov2: Learning robust visual features without supervision.
+arXiv preprint arXiv:2304.07193, 2023.
+[32] Maks Ovsjanikov, Mirela Ben-Chen, Justin Solomon, Adrian
+Butscher, and Leonidas Guibas. Functional maps: A flexible
+representation of maps between shapes. ACM Transactions
+on Graphics, 2012. 3
+[33] Nicholas Pfaff, Thomas Cohn, Sergey Zakharov, Rick Cory,
+and Russ Tedrake.
+SceneSmith:
+Agentic generation of
+simulation-ready indoor scenes.
+In Proceedings of the
+43rd International Conference on Machine Learning, pages
+98499–98567. PMLR, 2026. 3
+[34] Junyao Shi, Rujia Yang, Kaitian Chao, Selina Bingqing Wan,
+Yifei Shao, Jiahui Lei, Jianing Qian, Long Le, Pratik Chaud-
+hari, Kostas Daniilidis, Chuan Wen, and Dinesh Jayara-
+man. MAESTRO: Orchestrating robotics modules with cod-
+ing agents for zero-shot generalist robots. In Conference on
+Robot Learning, 2026. 3
+[35] Yuan Shui, Yandong Guan, Zhanwei Zhang, Juncheng Hu,
+Jing Zhang, Dong Xu, and Qian Yu.
+ArtiCAD: Articu-
+lated CAD assembly design via multi-agent code generation.
+arXiv preprint arXiv:2604.10992, 2026. 3
+[36] Olga Sorkine and Marc Alexa. As-rigid-as-possible surface
+modeling. In Proceedings of the Eurographics Symposium
+on Geometry Processing, pages 109–116. The Eurographics
+Association, 2007. 2, 3, 5
+[37] Olga Sorkine, Daniel Cohen-Or, Yaron Lipman, Marc Alexa,
+Christian Rössl, and Hans-Peter Seidel. Laplacian surface
+editing. In Symposium on Geometry Processing, pages 179–
+188. The Eurographics Association, 2004. 3
+[38] Robert W. Sumner, Johannes Schmid, and Mark Pauly. Em-
+bedded deformation for shape manipulation. ACM Transac-
+tions on Graphics, 26(3):80, 2007. 3
+[39] Jian Sun, Maks Ovsjanikov, and Leonidas Guibas. A con-
+cise and provably informative multi-scale signature based
+on heat diffusion. Computer Graphics Forum, 28(5):1383–
+1392, 2009. 3
+[40] Jiaxiang Tang, Ruijie Lu, Zhaoshuo Li, Zekun Hao, Xuan
+Li, Fangyin Wei, Shuran Song, Gang Zeng, Ming-Yu Liu,
+and Tsung-Yi Lin. Efficient part-level 3D object generation
+via dual volume packing, 2025. 6, 8
+[41] Team Hunyuan3D et al. Hunyuan3D 2.1: From images to
+high-fidelity 3D assets with production-ready PBR material.
+arXiv preprint arXiv:2506.15442, 2025. 3
+[42] Michael Tschannen, Alexey Gritsenko, Xiao Wang, Muham-
+mad
+Ferjad
+Naeem,
+Ibrahim
+Alabdulmohsin,
+Nikhil
+Parthasarathy, Talfan Evans, Lucas Beyer, Ye Xia, Basil
+Mustafa,
+Olivier Hénaff,
+Jeremiah Harmsen,
+Andreas
+Steiner, and Xiaohua Zhai.
+SigLIP 2:
+Multilingual
+vision-language encoders with improved semantic under-
+standing, localization, and dense features.
+arXiv preprint
+arXiv:2502.14786, 2025. 6
+[43] Rui-Huan Wang, Si-Tong Wei, Jia-Qi He, Heng-Yi Wei,
+Baoquan Chen, and Peng-Shuai Wang. aDSL: Agentic 3D
+Creation via Joint Agent-Program Design.
+arXiv preprint
+arXiv:2608.17975, 2026. 3
+[44] Shuang Wu, Youtian Lin, Feihu Zhang, Yifei Zeng, Yikang
+Yang, Yajie Bao, Jiachen Qian, Siyu Zhu, Xun Cao, Philip
+Torr, and Yao Yao.
+Direct3D-S2: Gigascale 3D genera-
+tion made easy with spatial sparse attention. arXiv preprint
+arXiv:2505.17412, 2025. 3
+[45] Jianfeng Xiang, Xiaoxue Chen, Sicheng Xu, Ruicheng
+Wang, Zelong Lv, Yu Deng, Hongyuan Zhu, Yue Dong, Hao
+Zhao, Nicholas Jing Yuan, and Jiaolong Yang. Native and
+compact structured latents for 3D generation. arXiv preprint
+arXiv:2512.14692, 2025. 2, 3
+[46] Jianfeng Xiang, Zelong Lv, Sicheng Xu, Yu Deng, Ruicheng
+Wang, Bowen Zhang, Dong Chen, Xin Tong, and Jiaolong
+Yang. Structured 3D Latents for Scalable and Versatile 3D
+Generation. In Proceedings of the IEEE/CVF Conference on
+Computer Vision and Pattern Recognition, 2025. 3
+[47] Yue Yang, Fan-Yun Sun, Luca Weihs, Eli VanderBilt, Al-
+varo Herrasti, Winson Han, Jiajun Wu, Nick Haber, Ranjay
+Krishna, Lingjie Liu, Chris Callison-Burch, Mark Yatskar,
+Aniruddha Kembhavi, and Christopher Clark.
+Holodeck:
+10
+
+
+Language guided generation of 3D embodied AI environ-
+ments. In Proceedings of the IEEE/CVF Conference on Com-
+puter Vision and Pattern Recognition, pages 16227–16237,
+2024. 3
+[48] Yunhan Yang, Yufan Zhou, Yuan-Chen Guo, Zi-Xin Zou,
+Yukun Huang, Ying-Tian Liu, Hao Xu, Ding Liang, Yan-Pei
+Cao, and Xihui Liu. OmniPart: Part-aware 3D generation
+with semantic decoupling and structural cohesion, 2025. 6,
+8
+[49] Chongjie Ye, Yushuang Wu, Ziteng Lu, Jiahao Chang, Xi-
+aoyang Guo, Jiaqing Zhou, Hao Zhao, and Xiaoguang Han.
+Hi3DGen: High-fidelity 3D geometry generation from im-
+ages via normal bridging. arXiv preprint arXiv:2503.22236,
+2025. 3
+[50] Yizhou Yu, Kun Zhou, Dong Xu, Xiaohan Shi, Hujun Bao,
+Baining Guo, and Heung-Yeung Shum. Mesh editing with
+Poisson-based gradient field manipulation. ACM Transac-
+tions on Graphics, 2004. 3
+[51] Biao Zhang, Jiapeng Tang, Matthias Nießner, and Peter
+Wonka. 3DShape2VecSet: A 3D shape representation for
+neural fields and generative diffusion models. ACM Trans-
+actions on Graphics, 42(4), 2023. 3, 4
+[52] Jiawei Zhang, Ziyu Wan, Nanye Ma, Long Zhao, Dong
+Chen, Hongyu Liu, Qifeng Chen, and Dongdong Chen. Sim-
+plifying and improving on-policy distillation for few-step
+diffusion. arXiv preprint arXiv:2610.18472, 2026. 6
+[53] Jia-Peng Zhang, Cheng-Feng Pu, Meng-Hao Guo, Yan-Pei
+Cao, and Shi-Min Hu. One model to rig them all: Diverse
+skeleton rigging with UniRig. ACM Transactions on Graph-
+ics, 44(4):123:1–123:18, 2025.
+[54] Longwen Zhang, Ziyu Wang, Qixuan Zhang, Qiwei Qiu,
+Anqi Pang, Haoran Jiang, Wei Yang, Lan Xu, and Jingyi Yu.
+CLAY: A controllable large-scale generative model for creat-
+ing high-quality 3D assets. ACM Transactions on Graphics,
+43(4), 2024. 3
+[55] Matt Zhou, Ruining Li, Xiaoyang Lyu, Zhaomou Song,
+Zhening Huang, Chuanxia Zheng, Christian Rupprecht, An-
+drea Vedaldi, and Shangzhe Wu. Articraft: An Agentic Sys-
+tem for Scalable Articulated 3D Asset Generation.
+arXiv
+preprint arXiv:2605.15187, 2026. 3, 6, 7
+11
+
+
+DuetCrafter: Agentic Hybrid 3D Modeling with Geometric Tools
+for High-Fidelity Mesh Generation
+Supplementary Material
+7. Implementation Details
+Multi-view conditioned 3D generation training and dis-
+tillation.
+We use Step1X-3D [6] as our native 3D back-
+bone and fine-tune it with four-view image conditioning.
+The model conditions on front, right, back, and left RGB
+images. We encode canonical view indices using sinusoidal
+embeddings, inject them into DINOv2 [11] features through
+learned gated affine modulation, and concatenate the result-
+ing view tokens as cross-attention conditions for the shape
+denoiser. Our dataset contains approximately 650k 3D as-
+sets. Multi-view training runs for 27,000 steps on 32 GPUs,
+with a per-GPU batch size of 4. We use Muon as the opti-
+mizer with a learning rate of 10−5 and ϵ = 10−6. Gradients
+are clipped to a norm of 1. We optimize a mean-squared-
+error flow-matching objective with logit-normal timestep
+sampling (mean 0, standard deviation 1).
+We subsequently apply Simplified Matching Distillation
+(SMD) [15] to obtain a four-step student. Distillation runs
+for 6,000 iterations on 32 GPUs, using a per-GPU batch size
+of 8 without gradient accumulation. We use AdamW with a
+learning rate of 10−5, β1 = 0.9, β2 = 0.999, ϵ = 10−8, and
+no weight decay. We use a teacher classifier-free guidance
+scale of 5 and four randomly sampled pivot query points
+per trajectory segment, with the teacher-repulsion term dis-
+abled. At inference, the student uses four Euler steps with-
+out unconditional model evaluation.
+Image generation model.
+Both global four-view im-
+age generation and context-aware part-view generation use
+OpenAI’s built-in image-generation tool, documented as
+GPT Image 2 (gpt-image-2) [10]. The global stage con-
+ditions on the original image and its saved description; the
+part stage conditions on the complete global views together
+with detailed part descriptions. Before generation, we ask
+vision-language models to describe each part’s shape and
+relationships with neighboring parts in detail, and feed these
+descriptions to the image-generation model as additional
+conditioning. Both Astra- and Sol-based agents invoke this
+same image-generation interface.
+Benchmark.
+We collect 16 representative examples span-
+ning human characters, animals, furniture, architecture, and
+other object categories as our benchmark. This benchmark
+includes objects with diverse geometric properties, includ-
+ing regular shapes, organic forms with intricate surface de-
+tail, and many structurally complex assemblies combining
+heterogeneous components. We will release our benchmark
+as well as the evaluation tools.
+Evaluation metrics.
+We report three metrics to evalu-
+ate the semantic consistency of our methods. Text-render
+(CLIP-T) and reference-image-render (CLIP-I) alignment
+use a frozen ViT-B/32 model and L2-normalized embed-
+dings. CLIP-T averages the four render–text cosine sim-
+ilarities using a GPT-generated description of each refer-
+ence image. CLIP-I averages the four render–reference co-
+sine similarities against the original reference image. Both
+scores use the 100 × 2.5 reporting scale inspired by cap-
+tion CLIPScore [4]. SigLIP-2-I uses the frozen SigLIP 2
+So400m/16 model at 384 × 384 resolution [13]. For ob-
+ject i, the score is 1
+4
+P4
+v=1 ˆf(Ri,v)⊤ˆf(Ii), where ˆf is the
+L2-normalized image embedding.
+For perceptual evaluation, we follow Procedura [8] in
+using vision-language models to assess geometric quality,
+aesthetics, and semantic fidelity. During evaluation, a vi-
+sual judge scores each four-view set and its fixed reference-
+derived description jointly on three 1–10 axes, normalized
+as clip((s −1)/9, 0, 1). We instruct the judge to assess
+each axis independently. Geo focuses on geometric com-
+pleteness, well-formed surfaces, plausible proportions and
+attachments, and the absence of visible unintended inter-
+sections or floating components. Aes focuses on the visual
+quality and clarity of the object’s shape and details. Sem
+focuses on fidelity to the reference-derived description, in-
+cluding major structures, inter-part relationships, pose, and
+identifying details.
+8. Runtime Analysis
+In the recorded timing comparison, DuetCrafter operates
+on a similar time scale to Articraft and PartBloom, with
+substantially lower recorded costs than Procedura, while
+achieving stronger geometric quality, aesthetics, and image
+alignment in the main-paper evaluation. We measure run-
+time using a single H100 GPU for geometry and texture
+generation.
+Stage costs.
+Fig. 8 further breaks down the recorded costs
+of Ours (Astra) into global planning, part-view synthesis,
+native/procedural mesh generation, and contact-based as-
+sembly.
+Assembly dominates recorded work because of
+the cost of contact-region processing and iterative mesh de-
+formation. Generation is the second most time-consuming
+12
+
+
+stage, with geometry generation, texture generation, and
+post-processing performed sequentially for each part.
+Procedura
+Articraft
+PartBloom
+GPT-Astra
+Img2threejs
+Ours (Astra)
+Ours (Sol)
+0
+25
+50
+75
+100
+125
+150
+175
+Mean time (minutes)
+2h 49m 31s
+1h 02m 58s
+58m 45s
+9m 12s
+24m 23s
+1h 06m 55s
+1h 07m 39s
+Fig. 7. Mean recorded runtime for Procedura [8], Articraft [17],
+PartBloom [1], GPT-Astra, Img2threejs [5], and our method.
+3.7%
+12.6%
+28.4%
+55.4%
+Planning  (2m 27s)
+Decomposition  (8m 25s)
+Generation  (19m 04s)
+Assembly  (37m 07s)
+Fig. 8. Mean recorded time per stage for Ours (Astra).
+9. Additional Results
+Additional
+visualization.
+Fig.
+9
+illustrates
+selected
+stages of locomotive assembly, with magnified views of
+component geometry after placement. Fig. 10 presents ad-
+ditional modeling results from our benchmark, produced by
+our Astra-driven pipeline. The system employs procedural
+modeling for regular, angular components, while delegating
+complex freeform surfaces to native 3D generation models.
+More visual comparisons.
+To evaluate our assembly har-
+ness, we ask Astra to assemble the same generated part
+meshes directly and compare the result with our Astra-
+driven harness in Fig. 11. Both settings receive identical in-
+put information: the parsed graph.json, the four whole-
+object reference views, and each part’s mesh and rendered
+views. By enforcing part relationships and providing our
+dedicated geometry tools, our harness coordinates densely
+contacting components, avoiding the visible inter-part pen-
+etrations (such as those between the belt and the coat) or
+gaps at connections (at the right hand) seen in the direct
+assembly. Together, these constraints produce a more co-
+herent assembly in the crowded waist region highlighted in
+the figure.
+Fig. 12 presents additional selected examples, comple-
+menting the examples in the main paper.
+Our method
+consistently outperforms the compared methods, produc-
+ing smoother mesh surfaces and more semantically mean-
+ingful components. Fig. 13 compares more examples with
+part-level generation methods [2, 3, 7, 12, 14]. Our method
+generates geometry with finer-grained part decompositions
+while avoiding inter-part intersections.
+10. More Applications
+Part-aware rigging.
+We use UniRig [16] to predict a
+skeleton and initial skinning weights on a simplified infer-
+ence copy with 50,000 faces, then transfer the weights to the
+original high-resolution meshes while retaining their part
+Reference image
+Fig. 9. Reference image followed by selected stages of locomotive assembly. Procedural components use colored wireframes, while neural
+components use solid part colors.
+13
+
+
+Reference
+Decomposed parts
+Procedural
+Neural
+Assembly results
+View 1
+View 2
+…
+…
+…
+…
+…
+…
+…
+…
+Fig. 10. Additional assemblies produced by DuetCrafter with Astra. Each row shows a reference image, decomposed parts, and assembled
+part-colored and textured results from two viewpoints.
+(a) Assembled by Astra
+Intersected components
+(b) Assembled by Ours (Astra)
+Proper layout
+Reference image
+Fig. 11.
+Assembly comparison using the same generated part
+meshes: (a) direct assembly by Astra and (b) our Astra-driven as-
+sembly harness. Our assembly harness ensures proper layout and
+prevents inter-part penetrations.
+identities. For each example, we specify an explicit part-to-
+bone mapping using the part descriptions, mesh geometry,
+and predicted joint location. The nodes and direct attach-
+ment edges in graph.json constrain the permitted in-
+fluences: deformable parts retain their assigned bones, and
+cross-part blending is allowed only for explicitly selected,
+directly connected neighbors within a local rest-pose con-
+tact region. Rigid parts, such as the pumpkin head and staff,
+receive unit weight on a single driver bone. Finally, we re-
+target Mesh2Motion’s public Human Walk animation [9] to
+each skeleton. Fig. 14 shows matched phases of the same
+walking animation.
+11. Detailed Harness Workflow
+Algorithm 1 details the design our our harness, from a sin-
+gle reference to the exported assembly.
+Reference planning and component structure parsing
+(A).
+Observations of the original image describe appear-
+ance, pose, attachments, and occlusions, providing condi-
+tioning for front, back, left, and right whole-object refer-
+ence views. The agent constructs a typed assembly graph
+whose nodes represent components and whose edges com-
+prise parent–child assembly edges and additional neigh-
+bor edges.
+The parent–child edges form a rooted as-
+sembly tree:
+each non-root component has one assem-
+bly parent, and its tree edge encodes an attachment de-
+pendency and a typed fit/slot/hang relation. Neigh-
+bor edges supplement the tree by recording contact rela-
+14
+
+
+Reference
+Articraft
+Procedura
+Ours 
+GPT-Astra
+Fig. 12. Additional qualitative comparisons with agentic 3D modeling methods. All models use GPT6-Astra as the base model with the
+reasoning level set to high. Mesh faces overlaid with wireframes denote our procedural components.
+Reference
+PartCrafter
+PartPacker
+OmniPart
+FullPart
+FlexPart
+Ours
+Fig. 13. Qualitative comparison with part-based 3D generation methods. Each result retains its part representation, with different colors
+distinguishing parts.
+15
+
+
+t = 0.00 s
+t = 0.33 s
+t = 0.67 s
+t = 1.00 s
+t = 1.33 s
+Fig. 14. Part-aware rigging using UniRig [16] with graph-constrained skinning weights. Each row shows one character at successive times
+in the same Human Walk animation [9].
+Algorithm 1 Multiview hybrid modeling and assembly
+Input: Reference image I.
+Output: Textured assembly and component
+graph G.
+A. Whole-object planning
+1 Observe I and generate four whole-object reference views.
+2 Parse G: parts, parent–child relations, neighbor contacts, shared
+groups, and deformation permissions.
+3 Check missing parts and establish assembly precedence.
+B–C. Component generation
+4 For each canonical part in G:
+5
+Route regular parts to procedural modeling using reference
+crops.
+6
+Route other parts to native 3D generation using generated four-
+view part images.
+7
+Validate the mesh, cache actual mesh renders, and generate tex-
+tures.
+8 Reuse canonical assets for shared instances.
+D. Sequential assembly
+9 For each part in assembly order:
+10
+Initialize pose and scale using references and mesh renders.
+11
+For fit, inspect mounting orientation and refine placement.
+12
+For slot/hang, annotate paired contact regions, back-project,
+and place the part.
+13
+Render all views; inspect contacts and placement.
+14
+If penetration is confirmed and deformation is permitted within
+budget:
+15
+Annotate fixed/moving controls and multiview pixel offsets;
+validate constraints and solve local ARAP.
+16
+Render the candidate and recheck contacts.
+17
+Explicitly retain or reject the candidate; commit the selected
+mesh.
+18 Render and export the completed assembly.
+tionships with components other than the assembly par-
+ent. Thus, the tree defines the assembly hierarchy, while
+the tree edges and neighbor edges together form the full
+graph of inter-part relationships. The graph also records
+semantic/structural part boundaries, shared groups, and ex-
+plicit deformation permissions. Assembly respects parent-
+before-child, canonical-before-instance, and inner-before-
+covering precedence. A second pass checks for missing
+parts and recognizes repetitive patterns.
+Component view generation (B).
+Each part is annotated
+with detailed and directional descriptions, including deco-
+rations and neighboring parts to exclude, to condition gen-
+eration together with the complete reference views. Parts
+generated using the native 3D generation model require four
+views of the complete part as conditioning inputs. For pro-
+cedural modeling, we use a crop of the part from the com-
+plete view. Image-generation sessions run concurrently.
+Hybrid geometry and texture generation (B–C).
+Regu-
+lar canonical parts use unscaled cropped images and Python
+mesh programs, while irregular canonical parts use the na-
+tive 3D generation route. The default gate checks mesh in-
+tegrity and caches renders. Instances reuse, mirror, or repeat
+canonical geometry and textures, preserving material and
+UV provenance, while undergoing independent placement
+and connection checks.
+Relation-specific placement (D).
+We render four views
+each time a new component is assembled. During assembly,
+16
+
+
+Control point
+No penetration
+Harness
+ARAP solving
+Harness
+ARAP solving
+labeling
+labeling
+Fig. 15. Agent-guided ARAP deformation. In each step, the agent
+judges if there is any visible penetration, and labels control points
+and movement directions (red dots and arrows) for ARAP solving.
+reference images and mesh renderings guide direct transla-
+tion, rotation, and uniform scaling, with additional source-
+axis proportion adjustments for the root. We use different
+assembly procedures for different relations. For fit, the
+agent first inspects the parent’s local mounting orientation,
+then iterates pose and canonical-axis proportions within an
+adjustment budget. For slot/hang, paired surfaces are
+annotated as contact regions; back-projected overlays are
+inspected within two preflight drafts. Every candidate re-
+quires inspection and an explicit retain/reject decision from
+the agent.
+Penetration review and local deformation (D).
+Every
+explicitly deformable part undergoes an independent pen-
+etration review. Review uses part-colored scenes with real
+occlusion, reference crops, and isolated surfaces. The agent
+identifies regions penetrated by neighboring parts located
+inside or behind the current part. Confirmed issues are re-
+solved using ARAP, which requires additional control-point
+annotations and pixel offsets.
+The system validates evi-
+dence, coverage, and constraints, triangulates targets, and
+executes deformation.
+Candidates require inspection be-
+fore acceptance. This process is further demonstrated by
+Fig. 15.
+References
+[1] brain-labbb. PartBloom. GitHub repository, 2026. Accessed: 2026-
+11-10. 13
+[2] Lihe Ding, Shaocong Dong, Yaokun Li, Chenjian Gao, Xiao Chen,
+Rui Han, Yihao Kuang, Hong Zhang, Bo Huang, Zhanpeng Huang,
+Zibin Wang, Dan Xu, and Tianfan Xue. FullPart: Generating each
+3D Part at Full Resolution. In International Conference on Learning
+Representations, 2026. 13
+[3] Qiwen Gu, Xin Zhou, Xiwu Chen, Zhongyang Zhu, Zhuo Zhang, and
+Junqiao Zhao. A unified framework for image-to-3D part generation
+via variable granularity, 2026. 13
+[4] Jack Hessel, Ari Holtzman, Maxwell Forbes, Ronan Le Bras, and
+Yejin Choi. Clipscore: A reference-free evaluation metric for image
+captioning.
+In Proceedings of the 2021 Conference on Empirical
+Methods in Natural Language Processing, pages 7514–7528, 2021.
+12
+[5] img2threejs Contributors.
+img2threejs.
+GitHub repository, 2026.
+Accessed: 2026-11-15. 13
+[6] Weiyu Li, Xuanyang Zhang, Zheng Sun, Di Qi, Hao Li, Wei Cheng,
+Weiwei Cai, Shihao Wu, Jiarui Liu, Zihao Wang, et al.
+Step1X-
+3D: Towards high-fidelity and controllable generation of textured 3D
+assets. arXiv preprint arXiv:2505.07747, 2025. 12
+[7] Yuchen Lin, Chenguo Lin, Panwang Pan, Honglei Yan, Yiqiang
+Feng, Yadong Mu, and Katerina Fragkiadaki. PartCrafter: Structured
+3D Mesh Generation via Compositional Latent Diffusion Transform-
+ers. In Advances in Neural Information Processing Systems, 2025.
+13
+[8] Youtian Lin, Yikang Yang, Zhanpeng Hu, Mengqi Zhou, Feihu
+Zhang, Xun Cao, Jiaheng Liu, and Yao Yao. Procedura: Agentic 3D
+modeling with procedural control. arXiv preprint arXiv:2608.26238,
+2026. 12, 13
+[9] Mesh2Motion. Human walk animation. https://github.com/
+Mesh2Motion/mesh2motion-app, 2026. Public Human Walk
+asset,
+static/assets/human/animations/walk.glb,
+CC0. 14, 16
+[10] OpenAI. Image generation. https://learn.chatgpt.com/
+docs/image-generation, 2026. Official documentation for
+built-in image generation in Codex; accessed November 20, 2026.
+12
+[11] Maxime Oquab, Timothée Darcet, Théo Moutakanni, Huy Vo, Marc
+Szafraniec, Vasil Khalidov, Pierre Fernandez, Daniel Haziza, Fran-
+cisco Massa, Alaaeldin El-Nouby, et al. Dinov2: Learning robust vi-
+sual features without supervision. arXiv preprint arXiv:2304.07193,
+2023. 12
+[12] Jiaxiang Tang, Ruijie Lu, Zhaoshuo Li, Zekun Hao, Xuan Li,
+Fangyin Wei, Shuran Song, Gang Zeng, Ming-Yu Liu, and Tsung-
+Yi Lin. Efficient part-level 3D object generation via dual volume
+packing, 2025. 13
+[13] Michael Tschannen, Alexey Gritsenko, Xiao Wang, Muhammad Fer-
+jad Naeem, Ibrahim Alabdulmohsin, Nikhil Parthasarathy, Tal-
+fan Evans, Lucas Beyer, Ye Xia, Basil Mustafa, Olivier Hénaff,
+Jeremiah Harmsen, Andreas Steiner, and Xiaohua Zhai.
+SigLIP
+2: Multilingual vision-language encoders with improved seman-
+tic understanding, localization, and dense features. arXiv preprint
+arXiv:2502.14786, 2025. 12
+[14] Yunhan Yang, Yufan Zhou, Yuan-Chen Guo, Zi-Xin Zou, Yukun
+Huang, Ying-Tian Liu, Hao Xu, Ding Liang, Yan-Pei Cao, and Xihui
+Liu. OmniPart: Part-aware 3D generation with semantic decoupling
+and structural cohesion, 2025. 13
+[15] Jiawei Zhang, Ziyu Wan, Nanye Ma, Long Zhao, Dong Chen,
+Hongyu Liu, Qifeng Chen, and Dongdong Chen.
+Simplifying
+and improving on-policy distillation for few-step diffusion. arXiv
+preprint arXiv:2610.18472, 2026. 12
+[16] Jia-Peng Zhang, Cheng-Feng Pu, Meng-Hao Guo, Yan-Pei Cao, and
+Shi-Min Hu. One model to rig them all: Diverse skeleton rigging
+with UniRig. ACM Transactions on Graphics, 44(4):123:1–123:18,
+2025. 13, 16
+[17] Matt Zhou, Ruining Li, Xiaoyang Lyu, Zhaomou Song, Zhening
+Huang, Chuanxia Zheng, Christian Rupprecht, Andrea Vedaldi, and
+Shangzhe Wu. Articraft: An Agentic System for Scalable Articu-
+lated 3D Asset Generation. arXiv preprint arXiv:2605.15187, 2026.
+13
+17

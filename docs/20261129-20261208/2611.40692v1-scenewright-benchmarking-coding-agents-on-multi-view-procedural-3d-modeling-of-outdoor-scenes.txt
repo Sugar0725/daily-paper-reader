@@ -1,0 +1,1578 @@
+SceneWright
+Benchmarking Coding Agents on Multi-View
+Procedural 3D Modeling of Outdoor Scenes
+Yuning Zhang1,5*
+Haotian Chen1,5*
+Yangmiao Zhang2,5*
+Tiexin Li3
+Yuanbin Zhu4
+Xiaosong Gao4
+Binxuan Hu4
+Linxi Yu4
+Weikai Huang6
+Xinke Li3 ✉
+1USTC
+2UESTC
+3CityUHK
+4SoTALab
+5LLLab
+6SJTU
+Can a coding agent reconstruct an outdoor scene in code from calibrated views? We study multi-view procedural 3D
+modeling, in which an agent writes Blender code to build class-labeled entities in the metric frame of posed cameras.
+Existing evaluations fall short in this setting: scoring 2D rendered views can hide flawed 3D geometry, while aligning
+predicted meshes to ground truth leaves pose and scale untested. We introduce SceneWright, a benchmark of 50 script-
+built outdoor scenes paired with exact Blender ground truth. Each scene is posed as both a sparse-view image task
+and a dense survey-video task, for 100 tasks in total. Submitted scenes are scored directly against ground truth across
+four dimensions: layout, semantic composition, and geometric and visual fidelity. We test 11 models, each under its
+vendor CLI and under OpenCode, for 22 configurations. Our results show that the underlying model largely dictates
+the performance tier, while the effect of the agent harness varies from model to model, and higher token spend does not
+translate to better reconstructions. Agents differ far more in metric structure than in surface appearance, and under the
+current interface they gain little from a dense survey video over sparse views, using under 1% of its frames. Finally,
+turning the inspection, iterative refinement, and photogrammetric practices of top-performing agents into harness skills
+lifts two weaker models without weight updates, pointing to the harness as a lever worth exploring.
+B Y
+Z H I H U
+Leaderboard
+Overall score J of the 22 model + harness configurations on the 100 tasks, each bar split into the shares of ¯E1– ¯E4.
+Harness / Model
+Overall
+Codex CLI / GPT-6 Astra
+0.654
+OpenCode / GPT-6 Astra
+0.633
+OpenCode / Gemini 4 Argon
+0.610
+Gemini CLI / Gemini 4 Argon
+0.600
+OpenCode / Claude Opus 5.5
+0.499
+Claude Code / Claude Opus 5.5
+0.495
+Claude Code / Claude Sonnet 5.5
+0.480
+Qwen Code / Qwen-3.8-Max
+0.431
+Codex CLI / GPT-6 Sol
+0.431
+OpenCode / Claude Sonnet 5.5
+0.424
+OpenCode / Qwen-3.8-Max
+0.415
+OpenCode / Gemini 3.8 Flash
+0.402
+OpenCode / HY-4
+0.393
+Gemini CLI / Gemini 3.8 Flash
+0.390
+OpenCode / GPT-6 Sol
+0.383
+DeepSeek CLI / DeepSeek-V4.1-Flash
+0.379
+CodeBuddy / HY-4
+0.371
+OpenCode / DeepSeek-V4.1-Flash
+0.355
+OpenCode / GLM-5.3-Flash
+0.322
+OpenCode / Seed Doubao 2.1 Pro
+0.306
+ZCode / GLM-5.3-Flash
+0.304
+veCLI / Seed Doubao 2.1 Pro
+0.287
+0
+0.2
+0.4
+0.6
+𝐸1 Layout
+𝐸2 Semantic composition
+𝐸3 Geometric fidelity
+𝐸4 Visual fidelity
+arXiv:2611.40692v1  [cs.CV]  30 Nov 2026
+
+
+SceneWright
+Images
+Video
+S1
+Straight
+Street
+S2
+L-Corner
+S3
+Crossroads
+S4
+Organic
+Scene
+S5
+Natural
+Scene
+Figure 1 SceneWright. A coding agent models an outdoor scene in Blender from calibrated observations, either selected images
+(T1, sparse views) or a survey video (T2, dense views), and submits it as an editable 3D model; the scene in the center is shown
+as plain geometry and with its materials. The 50 scenes are urban, in four layout types (S1–S4: straight street, L-shaped corner,
+crossroads, and organic scene), or natural (S5); each card shows an example scene with the ring of its input views.
+1
+Introduction
+Building 3D models of outdoor environments, from city streets [1, 27] to natural terrain [23], is important for interactive
+gaming and embodied simulation. These applications require scenes with both clear semantic structure and real-world
+physical scale, a combination long studied in procedural modeling [6, 20]. Recently, multimodal coding agents have
+begun creating 3D scenes by writing executable programs in graphics software [5, 15, 34], taking text prompts and,
+in some systems, reference images as input [4, 32, 34]. To test whether coding agents can faithfully model a specific
+observed 3D scene rather than generate a plausible one, we borrow the setting of multi-view reconstruction [7, 17, 25],
+where posed cameras define a shared coordinate frame. The question is whether these agents can reason in 3D from
+calibrated views of an outdoor site and procedurally build semantically structured scenes aligned in a unified coordinate
+frame.
+We define this problem as multi-view procedural 3D modeling and focus on outdoor environments, especially urban
+street scenes. Existing agentic 3D benchmarks mainly target single objects or enclosed indoor rooms [2, 3, 13, 31, 36];
+in contrast, outdoor and urban scenes involve much larger spatial extents, irregular road networks and terrain relief,
+and rich cross-scale semantic hierarchies, placing higher demands on global spatial reasoning. Many benchmarks also
+rely on brief prompts or single images [10, 11, 16, 19, 37], which leave much of the 3D scene unspecified and allow
+agents to synthesize any plausible layout. Multi-view capture instead imposes strict geometric constraints across views,
+requiring the agent to place roads or terrain, buildings, and objects at consistent positions, sizes, and orientations within
+a unified coordinate frame.
+Benchmarks driven by text prompts or single images only need to check whether a synthesized scene looks plausible,
+while modeling a site from calibrated views requires verifying an exact 3D match against a unique ground truth.
+Existing protocols often score only rendered 2D views via image similarity or VLM judges [2, 3, 28], which can miss
+geometric errors hidden behind plausible appearances [10, 33]. 3D evaluations that align predicted meshes to ground
+truth before scoring [13, 36] leave pose and scale errors untested. A faithful evaluation must instead compare the
+submitted 3D scene directly against ground truth in the unified coordinate frame, and test appearance from held-out
+*Equal contribution.
+✉Corresponding author.
+This work was supported by SoTALab.
+2
+
+
+001
+002
+003
+004
+005
+006
+007
+008
+009
+010
+S1
+S2
+S3
+S4
+S5
+Figure 2 Overview of the 50 scenes. Rows give the scene type (S1–S5) and columns the scene number.
+viewpoints. Such evaluation requires complete, unoccluded, and semantically labeled 3D ground truth. Because real-
+world outdoor scans rarely provide this, we construct a controlled synthetic environment where the ground truth is
+exact by construction.
+We introduce SceneWright, a benchmark for multi-view procedural 3D modeling across 50 script-built outdoor scenes
+ranging up to 189 m, each with exact Blender ground truth. Following standard multi-view capture regimes [14, 18, 25],
+every scene is paired with sparse multi-view images (T1) and a dense survey video (T2), forming 100 tasks. Starting
+from an empty Blender file without external 3D assets, the agent writes Python code to build the scene, which we score
+in the unified coordinate frame without registration across layout (E1), semantic composition (E2), and geometric (E3)
+and held-out visual (E4) fidelity.
+We evaluate 11 frontier models under their vendor CLIs and the OpenCode harness [21]. First, the model largely sets
+the performance tier, while the effect of changing the harness varies from model to model and token cost does not
+predict quality; even strong agents, though their renders look plausible, struggle with accurate spatial localization and
+geometry. Second, under the current interface, a dense survey video brings little gain over sparse views, and even the
+strongest agents use under 1% of its frames. Third, trajectory analysis shows that the strongest agents rely on close
+view inspection, iterative render-and-compare refinement, and measurement from the given cameras; turning these
+practices into three harness skills improves two weaker models without updating model weights. Our contributions
+are:
+• SceneWright, a controlled benchmark for multi-view procedural 3D modeling across 50 urban and natural outdoor
+scenes under sparse and dense capture, with exact, class-labeled 3D ground truth in a unified coordinate frame;
+• A registration-free, scene-level evaluation protocol spanning layout, semantic composition, and geometric and held-
+out visual fidelity, verified on reference scenes with known errors; and
+• A study of 22 model-harness configurations that identifies bottlenecks in accurate spatial localization and dense
+multi-view utilization, and shows that harness skills drawn from strong trajectories can improve weaker agents with-
+out weight updates.
+2
+Related Work
+Structured and procedural modeling of outdoor scenes. Structured models of cities and landscapes have long
+been built by procedural rules or fitted to measurements. BigSUR [6] fuses street-level imagery, GIS footprints, and
+a coarse mesh in a global optimization and outputs city blocks as footprints, profiles, and facades with their windows,
+balconies, and roofs. Nishida et al. [20] recover a procedural grammar from a single photograph of a building, from
+the building mass to its windows and doors. Urban digital twins generate building context procedurally from aerial
+imagery, footprints, and LiDAR [27]. These methods output labeled, editable scenes in metric units, as SceneWright
+expects, but rely on rules or optimizers designed for their domain. In SceneWright, a general-purpose coding agent
+must infer the structure and write the program itself, from calibrated views alone.
+Multi-view reconstruction. Multi-view stereo recovers dense depth and normals from posed images [25], and neural
+radiance fields [17] and 3D Gaussian splatting [7] optimize a scene representation so that its renders match the input
+3
+
+
+images. With few views these methods lose geometry, which RegNeRF [18] counters by regularizing patches ren-
+dered from unobserved viewpoints and SparseNeuS [14] by learned priors. Their evaluation compares surfaces within
+distance tolerances, as in the F-score of Tanks and Temples [8], and renders from held-out viewpoints. SceneWright
+adopts their calibrated cameras and both kinds of comparison, but the agent writes a program of labeled entities that
+cannot match the images pixel by pixel, so appearance is compared through features and color histograms rather than
+pixel-wise differences (Sec. 3.4).
+Code-driven 3D modeling and its benchmarks. Agents increasingly create 3D content by programming graphics
+software [5, 15, 29], and some systems take reference images as input [4, 32, 34]. These systems close the loop by
+comparing renders with the goal, and they succeed when the scene agrees with a prompt or a single image, which a
+plausible scene of roughly the right shape can achieve. SceneWright requires agreement with several calibrated views
+in metric 3D, so the agent must also measure; our skills (Sec. 4) make both render comparison and measurement
+systematic. Benchmarks cover single objects and scene edits [2, 3, 13, 31], scenes from single images [10, 11],
+indoor scenes from uncalibrated videos [28], dynamic scenes from videos [26], game-engine scenes [33], worlds from
+language [16, 19, 37], and rooms from calibrated views [36]. SceneWright targets a whole outdoor scene, from sparse
+views or a survey video, in the cameras’ metric frame and without external 3D assets, the two observation regimes of
+sparse-view reconstruction [14, 18] and multi-view stereo [25].
+Evaluating 3D outputs. Many benchmarks score renders by image similarity such as SSIM or LPIPS [30, 35], VLM
+judges, or human preference [2, 3, 13, 28], which can hide structural errors [33]; VLM judges pick the geometrically
+better of two renders at chance level [10]. Others inspect the scene [33], compare aligned geometry [13, 36], or score
+visible surfaces without registration [10]; SceneWright combines these, scoring the complete scene’s visible surfaces
+without registration, per class, and appearance from held-out viewpoints (Sec. 3.4).
+Agent harnesses. A model can perform differently under different harnesses, the code running its agent loop and
+tools [9, 12]. Benchmarks of 3D agents share one harness across models [28, 36], run each model in its vendor
+CLI [13], or mix harnesses [26, 33]. SceneActBench compared one model under two harnesses [36]; we compare 11
+models under their vendor CLIs and OpenCode [21], and use the harness to carry expert-inspired skills.
+3
+SceneWright Benchmark
+SceneWright presents multi-view procedural 3D modeling on outdoor scenes (Fig. 3). We define the task (Sec. 3.1)
+and describe the 50 scenes (Fig. 1 and Sec. 3.2), the sparse-view task T1 and the dense-view task T2 posed on each,
+with the quality control and coverage of the resulting 100 tasks (Sec. 3.3). The submitted scene is compared directly
+with the ground truth using four complementary scores (Sec. 3.4), comprising layout (E1), semantic composition (E2),
+geometric fidelity (E3), and visual fidelity (E4).
+3.1
+Task Formulation
+In multi-view procedural 3D modeling, each task gives the agent calibrated observations of a scene and the extent of
+its site, with all entities within the site visible across the observations (Sec. 3.3). The agent must model the exterior of
+the scene within the site, namely its ground and everything that stands on it. It builds this model as a Blender scene
+with its own code, in the metric frame of the cameras and without external 3D assets.
+Formally, a scene is a set of entities in a metric frame, each a mesh with its materials and a class y ∈Y, with
+Y = {ground, building, object} in urban scenes and Y = {ground, water, object} in natural scenes; the ground truth
+S∗is such a scene, given as a 3D model. Task k ∈{T1, T2} provides the observations
+Ok = {(Iv, v) : v ∈Ck},
+v = (Kv, Tv),
+(1)
+where each camera v has known intrinsics Kv and a pose Tv ∈SE(3) in the metric frame of S∗, and Iv renders S∗
+from v. The agent changes its scene only by executing code: starting from an empty Blender file S0 that holds only
+the sun and sky of the inputs, its t-th program ct, written from the observations and the replies of its tools, turns the
+scene into St = ct(St−1). We evaluate a model θ together with the execution harness h it runs in, which provides the
+model with its instructions and tools, and call (θ, h) a configuration. An episode of (θ, h) thus maps the observations
+to a submission,
+ˆS = πθ,h(Ok),
+(2)
+4
+
+
+��=  ��, �  ,
+�= ��, �� 
+A. SCENE & TASK
+50 outdoor scenes
+2 tasks
+�∗
+S1
+S2
+S3
+S4
+S5
+straight
+L-shaped
+crossroads
+organic
+natural
+B. AGENT
+get_view
+submit
+render_view
+SceneWright Bench
+o = box(12, -24, h=30)
+o["sw_category"] = \
+    "building"
+execute_python
+loop
+submission
+�= ��,ℎ �� 
+1
+[…], each with its camera […]Rebuild the scene in Blender […], each where it is, at its size and turned its way.
+of every frame […]Rebuild the scene in Blender […], each where it is, at its size and turned its way.
+ ground truth            
+ in T1 image 3
+(iii) Evaluation 
+      example
+Layout
+          building: 
+darker = taller
+ 
+Semantic
+composition
+object
+ground
+building
+Geometric 
+fidelity
+missing
+extra
+matched
+C. EVAL & SKILL
+You are given 9 images of a street scene
+prompt with sparse multi-view images 
+You are given a video of a street scene […], with the camera
+prompt with survey video
+1
+2
+4
+5
+6
+7
+8
+9
+Visual 
+fidelity
+submission
+ground truth
+1
+3
+(i) Task example
+T1: sparse-view reconstruction
+T2: dense-view reconstruction
+(ii) Agent setup
+� �, ℎ =mean�∗​, � 
+ℎo →ℎo
++
+trajectory 
+analysis
+3
+Workspace
+inputs + cameras
+shell, ffmpeg
+/work files
+harness 
+vendor CLI
+Blender MCP
+submit
+get_view
+render_view
+execute_python
+tool calls
+?
+extra
+missing
+harness
+skills
+Input processing
+Plan and update
+Photogrammetry
+and localization
+A
+B
+C
+�m
+OpenCode
+Figure 3 Overview of SceneWright. (A) Scenes and tasks: 50 outdoor scenes S∗, each posed as a sparse-view task (T1) and a
+dense-view task (T2) with calibrated observations Ok. (B) The agent, a model θ under a harness h, writes and runs Blender code
+in a loop and submits a 3D model ˆS = πθ,h(Ok). (C) Evaluation and skills: ˆS is compared with the ground truth by E1–E4 and
+summarized as J(θ, h); trajectory analysis distills three skills that the harness loads (ho →h+
+o ). Below: (i) task, (ii) agent setup,
+and (iii) evaluation examples.
+the agent’s final submission, where πθ,h stands for the entire episode. Like S∗, ˆS is a 3D model of separate, labeled
+entities that can be edited, measured in meters, and rendered from any camera. Therefore, it is scored as a scene,
+sk(θ, h; S∗) =
+(
+E1, E2, E3, E4
+)
+( ˆS, S∗),
+(3)
+where all four scores compare ˆS and S∗in the metric frame of Ck without registration, and two of them are computed
+from renders at evaluation cameras Cho (Sec. 3.4). Thus, pose and scale are part of what the agent must recover.
+The agent works in Blender through tools served over MCP, among them a rendering tool that shows its current scene
+from any camera under the fixed lighting of the inputs and the rendering rules used for scoring, so that it can compare
+its work with the inputs. In T2, the agent extracts video frames with ffmpeg. Its tools and the rules of the task are
+given in Fig. 4.
+3.2
+Scenes
+Construction. Every scene is assembled deterministically by its own script, with explicit positions and orientations,
+so its Blender ground truth is exact by construction. Across all scenes, structures of different classes and sizes share
+one metric frame, and every part is inferable from the inputs. For visual realism, buildings are taken from collected
+asset kits and placed by layout scripts, each scene drawing its buildings from one style, while natural terrain is built
+from real heightmaps or scripts and populated with assets from such kits.
+Scene types. This yields 50 outdoor scenes, comprising 359 buildings and 2,015 objects, with individual sites span-
+ning up to 189 m across. The 40 urban scenes fall into four layout types of ten scenes each, with increasing geometric
+complexity. They include a straight street (S1), lined by buildings on both sides; an L-shaped corner (S2), where two
+streets meet at a right angle around a corner building; and a crossroads (S3), where two streets cross, with a corner
+building in each quadrant. The organic scenes (S4) have curved streets, oblique junctions, squares, and waterfronts,
+and their buildings are not aligned to a common grid, so that the orientation of each building must be recovered as
+well as its position. The 10 natural scenes (S5) cover five landforms, with two scenes each, mirroring the urban types:
+straight valleys, L-shaped sea channels, and confluence pools for S1, S2, and S3, and lake islands and rock fields for
+S4.
+5
+
+
+T1 prompt with sparse multi-view images
+1
+2
+3
+4
+5
+6
+7
+8
+9
+T2 prompt with survey video
+1
+5.0 s
+15.0 s
+25.0 s
+37.5 s
+50.0 s
+66.7 s
+83.3 s
+Complete prompt of S4_008, typeset from its Markdown
+T1 only
+T2 only, in place of the T1 passage above it
+all other text:
+both tasks
+Rebuild this street scene in Blender
+T1
+You are given 9 images of a street scene taken by drones, each with its
+camera: image 1 is a map view straight down from high above, rendered without
+shadows; images 2-9 look at the scene from around and along its streets, under
+one soft sun (elevation 65°, azimuth 235°). Rebuild the scene in Blender as a 3D
+scene that matches the images: the ground and the streets, every building, and the
+street furniture, trees and vehicles, each where it is, at its size and turned its way.
+You start from a scene that holds only the same sun and sky as the images, and
+build everything yourself with Python, through the MCP tools of the blender server
+(see Tools). There are no 3D models to use. Keep the sun and the sky as they
+are and add no lights, so that your own renders can be compared with the images.
+T2
+You are given a video of a street scene taken by a drone, with the camera
+of every frame, and one map view straight down from high above (image 1,
+rendered without shadows), with its camera. The drone first flies along the streets at
+about 9 m looking ahead and down, then circles the scene at about 30 m looking
+in at it, under one soft sun (elevation 65°, azimuth 235°). Rebuild the scene in
+Blender as a 3D scene that matches the video: the ground and the streets, every
+building, and the street furniture, trees and vehicles, each where it is, at its size
+and turned its way. You start from a scene that holds only the same sun and sky
+as the video, and build everything yourself with Python, through the MCP tools of
+the blender server (see Tools). There are no 3D models to use. Keep the sun and
+the sky as they are and add no lights.
+Input
+T1
+• /work/input/views/view_<i>.png (i = 1..9) and /work/input/views.json (each
+image’s camera and lighting). The tool get_view(i) returns image i with its
+camera.
+T2
+• /work/input/video/walk.mp4: the video, 109 s at 12 fps (1308 frames,
+1920x1080). /work/input/video/trajectory.json: every frame’s time, camera
+and lighting. Extract the frames you want with ffmpeg (installed), e.g. ffmpeg -i
+walk.mp4 -vf "select=eq(n\,480)" -vsync 0 f480.jpg for frame 480 (frame k
+is at k/12 s, numbered from 0); trajectory.json gives that frame’s camera.
+• /work/input/views/view_1.png and /work/input/views.json: the map view and
+its camera. The tool get_view(1) returns it too.
+• The cameras are in the scene’s frame: metres, Z up, the road surface at z = 0.
+matrix_world is camera to world (the camera looks down its local -Z with +Y up,
+as in Blender); K and world_to_camera_cv give the same projection in OpenCV
+axes. Build in this frame, so that the scene lines up with the cameras. The scene
+lies within x = -48 .. 52 m and y = -42 .. 58 m.
+Output
+Make every building, every object and every piece of ground one root object with its
+parts parented to it, and set the root’s custom property sw_category to one of:
+ground, building, object.
+• ground: roads, sidewalks, kerbs, medians, lawns, plazas, markings: everything that is
+walked or driven on;
+• building: buildings and everything fixed to them (roofs, roof equipment, balconies,
+awnings, signs on them);
+• object: everything else that stands in the street: trees, vehicles, street lights, traffic
+lights, benches, bus stops, bins, hydrants, kiosks, free-standing signs.
+A part that is not parented to a root, or a root without sw_category, is still part of
+your scene and is scored as geometry and appearance, but it has no class, so it
+counts as wrong when each class is compared on its own.
+What is scored
+Your scene and the real one are compared by a program in two ways:
+• geometry: the surfaces that can be seen from outside the scene are compared in
+3D, for the whole scene and for each class (ground, building, object) on its own.
+Things in the wrong place and things of the wrong shape both lose points, and so
+do missing and extra things. Nothing is shifted or turned to fit: build in the
+cameras’ frame. What is inside a building is never seen and never read.
+• appearance: your scene and the real one are rendered from the same cameras,
+the input cameras and others you are not given (some of them at street level), and
+the images are compared one by one.
+Only what lies within the scene’s extent (see Input) counts. How you split the scene
+into objects and what you name them does not matter.
+How your scene is rendered
+Whatever your file holds, the scene is rendered for scoring with the same sun, sky
+and render settings as the images:
+• your own lights, world, colour management (exposure, look), compositing nodes and
+camera effects are replaced, and render_view renders your scene the same way:
+what it shows is what is scored;
+• emission is switched off: every surface is lit only by the sun and the sky;
+• a surface’s Base Color is its linear reflectance (0-1); a surface without a material
+renders with Base Color 0.8, almost white;
+• textures must be packed into the .blend or saved under /work; a texture that
+cannot be found renders wrong;
+• pasting the input images, or any part of them, onto your scene as textures (whole,
+cropped or projected) is not allowed. Textures you make yourself with code are fine;
+• outside the scene’s extent everything is shown as plain grey (it still blocks the view
+if it stands in the way);
+• a scene with more than 50 million triangles is not scored.
+Tools
+Work through the MCP tools of the blender server; they are the only way to build
+and submit the scene:
+• execute_python(code): Python in Blender 4.5 (bpy), one namespace kept across
+calls.
+• get_scene_info(), get_object_info(name): a summary of your scene: its roots,
+their sw_category, footprints and heights, and any roots without a category.
+T1
+• render_view(...): a render of your scene, through an input camera or one of
+your own, as it is rendered for scoring: the same sun, sky and render settings as
+the images, your own lights and exposure left out, emission off.
+T2
+• render_view(...): a render of your scene, through a frame’s camera, the map
+view’s camera or one of your own, as it is rendered for scoring: the same sun,
+sky and render settings as the video, your own lights and exposure left out,
+emission off.
+• submit(): save the scene as your answer; the reply lists roots without a category.
+The last submission counts.
+There is no internet: do not install or download anything. One call may run at most
+8 minutes and use at most 48 GB of memory. If Blender stops, it starts again with
+the scene as it was after your last execute_python that finished, so keep helper
+code in files under /work. You have 60 minutes. Submit a first complete version early,
+then keep improving it and submit again: only the last submission counts.
+Task example: S4_008
+Figure 4 The two tasks of S4_008 in full. Top: the inputs, for T1 the nine images, each with its camera, and for T2 the same
+map view and the survey video, with the camera of every frame; seven frames are shown with their times. Bottom: both prompts,
+verbatim as the agent receives them under every harness, typeset from their Markdown; the T2 prompt equals the T1 prompt except
+for the passages on red, which replace the passages on blue before them.
+6
+
+
+3.3
+Sparse-View and Dense-View Tasks
+Task T1 provides nine widely spaced, complementary views and Task T2 a survey video; in both, the agent models one
+complete scene in code. We treat these two tasks as distinct observation regimes, not as a controlled test of the number
+of views, since T1 and T2 also differ in their viewpoints and resolution. The instructions state what matters most and
+the rules of the task, but not the scoring formulas.
+T1: sparse-view reconstruction. The nine images fall into three categories, captured by cameras placed via fixed
+rules. A top-down map view of the whole site (view 1) shows the overall layout of the scene. Four high oblique views
+from the site corners (views 2–5), each showing the whole site, capture the volumes and heights of buildings, trees,
+and terrain. Four low-altitude views (views 6–9) provide close-range details: urban scenes use street-level views, while
+natural scenes use low drone views along natural corridors.
+T2: dense-view reconstruction. T2 provides the same top-down map view as T1 alongside a survey video from a
+continuous drone flight. The drone first flies at low altitude along the streets or natural corridors, and then circles above
+the entire site looking inward. Figure 2 shows one frame of every video. The agent receives this video paired with
+per-frame camera parameters.
+Quality control. Automated checks flag implausible layouts, which we then correct; the class, pose, and size of every
+building and object are also verified against the scene file. Since every task must be solvable and fair to all agents,
+cameras are placed to ensure that every entity is observed.
+3.4
+Evaluating the Submitted Scene
+We compare the submitted scene directly with the ground truth using four complementary scores in [0, 1]. E1 and
+E2 evaluate the visible 3D surface Γ(S), whereas E3 and E4 evaluate renders from eight evaluation cameras Cho,
+comprising four eye-level views along streets, paths, or shores and four oblique views from the sides of the site.
+Both scenes are voxelized and reduced to their visible surface Γ(S), the exterior surfaces within the site seen from
+directions around and above it. Γc(S) denotes the voxels of class c ∈K, namely ground, building, and object in urban
+scenes, with a channel class replacing building in natural scenes. Per-class quantities xc are combined across classes
+by their unweighted harmonic mean,
+Hc(xc) =
+|K|
+∑
+c∈K 1/xc
+,
+(4)
+so large ground or building surfaces do not mask missing objects. Hc is zero if any xc is zero, as when no entity of the
+submission is labeled with class c.
+Layout (E1). E1 evaluates the top-down layout and heights. We project Γ(S) onto a plan grid, where each cell q takes
+the class mS(q) of its highest visible voxel; QS denotes the cells that hold visible building voxels of S, and zS(q) the
+top of these voxels in cell q. With hats and stars marking the submission and the ground truth, and IoUc the intersection
+over union of the cells of class c in ˆm and m∗, E1 averages the harmonic mean of the per-class 2D IoU on this grid
+and the mean height agreement az over the union of building cells,
+az =
+1
+| ˆQ ∪Q∗|
+∑
+q∈ˆ
+Q∩Q∗
+max
+(
+0, 1 −|ˆz(q) −z∗(q)|
+τz
+)
+,
+E1 = 1
+2
+(
+Hc(IoUc) + az
+)
+,
+(5)
+with a height tolerance τz. In natural scenes, zS(q) is the top of the ground or water in cell q, with a smaller τz.
+Semantic composition (E2). Because the top-down plan omits vertical facades and object counts, E2 averages three
+terms on the 3D visible surfaces Γc(S), with ˆPc and P ∗
+c the centers of their visible voxels of class c. The first is the
+harmonic mean of the per-class surface F-score [8] over a set T of distance tolerances for local surface accuracy. With
+the precision prc,τ, the fraction of the points of ˆPc within τ of P ∗
+c , and the recall rec,τ, the fraction of the points of P ∗
+c
+within τ of ˆPc, the F-score averages their harmonic mean over T ,
+Fc =
+1
+|T |
+∑
+τ∈T
+2 prc,τ rec,τ
+prc,τ + rec,τ
+.
+(6)
+7
+
+
+The second computes the harmonic mean of ωc = exp(−Wc/λ) from their per-class Wasserstein-1 distance Wc [24],
+with a length scale λ, to capture coarse spatial shifts. The third is the F1 score Fobj of matching object instances in
+plan. Thus
+E2 = 1
+3
+(
+Hc(Fc) + Hc(ωc) + Fobj
+)
+.
+(7)
+Geometric fidelity (E3). To test visible geometry, both scenes are rendered from Cho, which gives for every pixel ray
+r the distance dS(r) to the first surface of S along the ray and the normal nS(r) of that surface. Pooled over the eight
+cameras, Rc denotes the rays whose hit in either scene is of class c; Gc and Ac are the rays of Rc that the ground
+truth and the submission hit, Bc = Gc ∩Ac, and Mc holds the rays of Bc whose depths agree within 1 m. Per class,
+depth agreement δc is the fraction of mutually hit rays whose first-hit depths agree within each tolerance of T . Normal
+agreement νc sums the absolute dot product of surface normals on the rays of Mc, divides this sum once by |Gc| and
+once by |Ac|, and averages the two ratios, so a ray hit by only one scene counts as zero:
+δc =
+1
+|T |
+∑
+τ∈T
+|{r ∈Bc : | ˆd(r) −d∗(r)| ≤τ}|
+|Bc|
+,
+νc = 1
+2
+( 1
+|Gc| +
+1
+|Ac|
+) ∑
+r∈Mc
+||ˆn(r) · n∗(r)
+||.
+(8)
+E3 averages the harmonic means of both terms, E3 = 1
+2
+(
+Hc(δc) + Hc(νc)
+)
+.
+Visual fidelity (E4). To evaluate materials and appearance from held-out viewpoints, both scenes are rendered from
+Cho with their own materials under the inputs’ lighting. E4 averages the patchwise cosine similarity of DINOv2 [22]
+features for structure and texture with the histogram IoU of chroma-weighted CIELAB (a∗, b∗) distributions over
+foreground pixels for color. With I(S; v) the scoring render of scene S from camera v, ϕp the DINOv2 patch feature
+at grid position p ∈G, and ηS(v) the histogram of the CIELAB chromaticity (a∗, b∗) of the foreground pixels of either
+render,
+Φ =
+1
+|Cho|
+∑
+v∈Cho
+1
+|G|
+∑
+p∈G
+cos
+(
+ϕp(I( ˆS; v)), ϕp(I(S∗; v))
+)
+,
+κ =
+1
+|Cho|
+∑
+v∈Cho
+∑
+b min
+(
+η ˆS(v)b, ηS∗(v)b
+)
+∑
+b max
+(
+η ˆS(v)b, ηS∗(v)b
+),
+E4 = 1
+2(Φ + κ).
+(9)
+Aggregation. A submission is summarized by Em, the mean of E1–E4. A configuration’s result on task k averages
+each of E1–E4 and Em over the 50 scenes S with equal weight. A bar marks the mean over T1 and T2 (all 100 tasks),
+as in ¯E1, and the overall result, called Overall and written J, is ¯Em,
+Em = 1
+4
+(
+E1 + E2 + E3 + E4
+)
+,
+J(θ, h) = ¯Em(θ, h) =
+1
+2|S|
+∑
+k
+∑
+S∗∈S
+Em( ˆS, S∗).
+(10)
+Checking the scores. Reference scenes with known errors confirm that the scores do not depend on how a scene is
+split into objects and capture distinct failure modes. Gray materials lower only E4, whereas shifting an urban scene by
+1 m keeps E2 and E4 high but drops E3.
+4
+Expert-Inspired Skills
+A user can change the harness h but not the model θ. We therefore ask whether a weaker model can be improved
+through its harness. We take the two strongest models in our evaluation as experts and analyze 40 of their runs for how
+they view the inputs and measure the scene.
+4.1
+Three Skills
+Each skill is a folder in the agent’s workspace (Fig. 5).
+Skill A: Input processing. A model sees large images downscaled and a long video only through a few frames, so
+small objects and many sides of the scene go unseen. Skill A has the agent survey every view first, then read positions
+8
+
+
+harness
+skills of h+
+o
+One folder per skill in the agent’s workspace; the skills are independent of each other.
+/work/input/skills/
+A Input processing see everything in the images and the video
+A_input/
+Survey every view first, read positions on metric tiles, and choose video frames.
+SKILL.md
+Cameras from any calibration; pixel and world grids; zoomed metric tiles.
+look.py
+Frame extraction, key frames, and contact sheets.
+video.py
+B Plan and update a complete rough scene early, then rounds of updates
+B_plan_update/
+Phases with deadlines; a complete rough scene submitted by 30% of the time, then rounds of updates.
+SKILL.md
+Records the plan, its deadlines, and the progress through the phases.
+plan.py
+An input view and the render from the same camera, side by side or overlaid.
+compare.py
+C Photogrammetry and localization measure with the cameras, do not guess
+C_photogrammetry/
+Cameras, ground, footprints, heights, then a check by reprojection.
+SKILL.md
+Back-projection, triangulation, footprints, and height estimates.
+photogrammetry.py
+Appended to the instructions of the skill runs:
+## Working efficiently in Blender build meshes in bulk and reuse them instead of calling bpy.ops in loops.
+## Skills where the skills are; read every SKILL.md before you start, and apply them.
+Figure 5 The three skills. The skill folders that the agent finds in its workspace under OpenCode with the skills (h+
+o , Sec. 4.2),
+and what each file contains: each SKILL.md states a procedure, and the scripts carry out its steps. The instructions of the skill runs
+add the two paragraphs at the bottom.
+on full-resolution tiles with a metric grid and find each object in every view that shows it. In T2, it selects video frames
+by camera pose, target, or visual change and uses them as calibrated views.
+Skill B: Plan and update. Agents often spend the budget on one part of the scene or stop once a first version exists.
+Skill B has the agent submit a complete rough scene early and then revise it in rounds. In each round, the agent renders
+the scene from an input camera, compares the render with that input image, and re-measures the items that differ most.
+The agent keeps a change only if the render then matches better, and it continues until the budget is used.
+Skill C: Photogrammetry and localization. Positions and heights estimated by eye can be off by meters. Skill C has
+the agent compute them from the given cameras. The agent back-projects pixels at known heights, turns corners into
+footprints, and triangulates points across views. A measurement is accepted only after reprojection into another view,
+and every item is built from measured values rather than estimates.
+4.2
+Loading Skills through the Harness
+The skills are loaded through the harness: adding them to OpenCode (ho) turns it into h+
+o , with the model unchanged.
+They contain no ground truth, evaluator, scores, or benchmark statistics, and we test them in Sec. 5.4.
+5
+Experiments
+We describe the setup (Sec. 5.1), compare models, harnesses, and tasks (Sec. 5.2), relate scores to cost and time
+(Sec. 5.3), and test whether the practices of the strongest agents help weaker ones as skills (Sec. 5.4).
+5.1
+Setup
+Configurations. We evaluate 11 models, each under its vendor CLI and under OpenCode [21], a general-purpose
+harness that runs every model through the same interface: 22 configurations, written harness / model. The vendor CLIs
+are Claude Code for Claude Opus 5.5 and Claude Sonnet 5.5, Codex CLI for GPT-6 Astra and GPT-6 Sol, Gemini
+CLI for Gemini 4 Argon and Gemini 3.8 Flash, DeepSeek CLI for DeepSeek-V4.1-Flash, CodeBuddy for HY-4, Qwen
+Code for Qwen-3.8-Max, ZCode for GLM-5.3-Flash, and veCLI for Seed Doubao 2.1 Pro.
+Run settings. Both configurations of a model receive the same instructions, inputs, tools, and 60-minute budget and
+run in the same isolated environment, without human intervention. Every model runs at high reasoning effort. Each
+9
+
+
+Ground
+truth
+GPT-6
+Astra
+(Codex CLI)
+GPT-6 Sol
+(Codex CLI)
+Claude
+Opus 5.5
+(Claude Code)
+Claude
+Sonnet 5.5
+(Claude Code)
+Gemini
+4 Argon
+(Gemini CLI)
+Gemini
+3.8 Flash
+(Gemini CLI)
+DeepSeek-
+V4.1-Flash
+(DeepSeek CLI)
+Seed Doubao
+2.1 Pro
+(veCLI)
+Qwen-
+3.8-Max
+(Qwen Code)
+HY-4
+(CodeBuddy)
+GLM-5.3-
+Flash
+(ZCode)
+S1
+S2
+S3
+S4
+S5
+Figure 6 Submitted scenes. The ground truth and the scenes submitted in T1 by the 11 models, each under its vendor CLI, on one
+scene of each type (S1–S5), rendered from the same viewpoint.
+Table 1 Main results on SceneWright. Each model runs under its vendor CLI (upper block; Sec. 5.1) and under OpenCode (lower
+block). For each task, E1–E4 (Sec. 3.4) and their mean Em are averaged over the 50 scenes; Overall averages Em over the two
+tasks (J = ¯Em in Eq. (10)). Within each block, the best score in a column is in bold and the second best underlined; cell shading
+grows with the score, scaled per column over all 22 rows. Tok. (input tokens, including cache reads, plus output tokens) and Time
+are totals over the 100 runs of both tasks. ↑/↓: higher/lower is better.
+Model
+T1 (sparse views)
+T2 (dense views)
+Overall
+J(θ, h) ↑
+Tok.
+(M)↓
+Time
+(h)↓
+E1 ↑
+E2 ↑
+E3 ↑
+E4 ↑
+Em ↑
+E1 ↑
+E2 ↑
+E3 ↑
+E4 ↑
+Em ↑
+Vendor CLI
+GPT-6 Astra
+0.605
+0.714
+0.524
+0.751
+0.648
+0.640
+0.715
+0.551
+0.732
+0.660
+0.654
+777
+85.84
+GPT-6 Sol
+0.351
+0.496
+0.245
+0.618
+0.428
+0.364
+0.501
+0.252
+0.619
+0.434
+0.431
+1190
+68.14
+Claude Opus 5.5
+0.414
+0.539
+0.318
+0.624
+0.474
+0.485
+0.591
+0.368
+0.624
+0.517
+0.495
+2660
+68.78
+Claude Sonnet 5.5
+0.438
+0.583
+0.331
+0.581
+0.483
+0.428
+0.573
+0.319
+0.587
+0.477
+0.480
+101
+5.63
+Gemini 4 Argon
+0.572
+0.686
+0.424
+0.687
+0.592
+0.588
+0.693
+0.452
+0.698
+0.608
+0.600
+675
+91.34
+Gemini 3.8 Flash
+0.311
+0.463
+0.191
+0.551
+0.379
+0.339
+0.485
+0.213
+0.563
+0.400
+0.390
+1352
+47.04
+DeepSeek-V4.1-Flash
+0.297
+0.413
+0.186
+0.585
+0.370
+0.312
+0.436
+0.203
+0.601
+0.388
+0.379
+3315
+45.99
+Seed Doubao 2.1 Pro
+0.167
+0.290
+0.126
+0.506
+0.272
+0.216
+0.347
+0.146
+0.503
+0.303
+0.287
+1042
+73.64
+Qwen-3.8-Max
+0.368
+0.524
+0.257
+0.592
+0.435
+0.359
+0.507
+0.251
+0.593
+0.428
+0.431
+678
+71.72
+HY-4
+0.301
+0.428
+0.176
+0.572
+0.369
+0.305
+0.429
+0.185
+0.570
+0.372
+0.371
+1040
+97.66
+GLM-5.3-Flash
+0.252
+0.364
+0.141
+0.524
+0.320
+0.200
+0.322
+0.123
+0.504
+0.287
+0.304
+974
+85.91
+OpenCode
+GPT-6 Astra
+0.580
+0.716
+0.494
+0.730
+0.630
+0.600
+0.718
+0.505
+0.724
+0.637
+0.633
+941
+85.71
+GPT-6 Sol
+0.271
+0.452
+0.172
+0.592
+0.372
+0.310
+0.483
+0.198
+0.588
+0.395
+0.383
+669
+59.55
+Claude Opus 5.5
+0.408
+0.531
+0.318
+0.606
+0.466
+0.489
+0.610
+0.379
+0.652
+0.533
+0.499
+1413
+75.21
+Claude Sonnet 5.5
+0.349
+0.470
+0.260
+0.576
+0.414
+0.376
+0.497
+0.279
+0.581
+0.433
+0.424
+212
+11.78
+Gemini 4 Argon
+0.600
+0.710
+0.484
+0.702
+0.624
+0.572
+0.691
+0.449
+0.676
+0.597
+0.610
+738
+93.39
+Gemini 3.8 Flash
+0.346
+0.483
+0.208
+0.563
+0.400
+0.346
+0.493
+0.221
+0.558
+0.404
+0.402
+1442
+51.81
+DeepSeek-V4.1-Flash
+0.266
+0.400
+0.171
+0.565
+0.350
+0.274
+0.412
+0.174
+0.582
+0.360
+0.355
+2080
+47.63
+Seed Doubao 2.1 Pro
+0.209
+0.355
+0.141
+0.497
+0.300
+0.233
+0.359
+0.148
+0.510
+0.312
+0.306
+712
+93.40
+Qwen-3.8-Max
+0.344
+0.490
+0.229
+0.595
+0.414
+0.355
+0.496
+0.231
+0.584
+0.416
+0.415
+721
+69.31
+HY-4
+0.320
+0.447
+0.191
+0.584
+0.386
+0.333
+0.464
+0.214
+0.592
+0.401
+0.393
+1459
+93.15
+GLM-5.3-Flash
+0.263
+0.396
+0.153
+0.534
+0.337
+0.231
+0.347
+0.137
+0.511
+0.306
+0.322
+888
+87.99
+configuration runs all 100 tasks once, for 2,200 runs in total. Every run is scored on the scene it submitted; we report
+the four scores and their mean Em over the 50 scenes (Eq. (10)), with time and tokens.
+10
+
+
+Vendor CLI
+Pareto frontier
+Same model, two harnesses
+a
+0.2
+0.3
+0.4
+0.5
+0.6
+0.7
+1M
+3M
+10M
+30M
+Tokens per run (median, log scale)
+Overall (𝐽)
+Better
+GPT-6 Astra
+GPT-6 Astra
+Gemini 4 Argon
+Gemini 4 Argon
+Claude Sonnet 5.5
+Claude Sonnet 5.5
+DeepSeek-V4.1-Flash
+DeepSeek-V4.1-Flash
+HY-4
+HY-4
+GLM-5.3-Flash
+GLM-5.3-Flash
+Gemini 3.8 Flash
+Gemini 3.8 Flash
+Qwen-3.8-Max
+Qwen-3.8-Max
+Seed Doubao 2.1 Pro
+Seed Doubao 2.1 Pro
+Claude Opus 5.5
+Claude Opus 5.5
+GPT-6 Sol
+GPT-6 Sol
+b
+0.2
+0.3
+0.4
+0.5
+0.6
+0.7
+0
+10
+20
+30
+40
+50
+60
+Time per run (min, median)
+Overall (𝐽)
+budget
+Better
+Claude Opus 5.5
+Claude Opus 5.5
+GPT-6 Astra
+GPT-6 Astra
+Claude Sonnet 5.5
+Claude Sonnet 5.5
+GPT-6 Sol
+GPT-6 Sol
+Qwen-3.8-Max
+Qwen-3.8-Max
+GLM-5.3-Flash
+GLM-5.3-Flash
+Seed Doubao 2.1 Pro
+Seed Doubao 2.1 Pro
+HY-4
+HY-4
+DeepSeek-V4.1-Flash
+DeepSeek-V4.1-Flash
+Gemini 4 Argon
+Gemini 4 Argon
+Gemini 3.8 Flash
+Gemini 3.8 Flash
+OpenCode
+Figure 7 Score versus tokens and time. Overall score (J in Eq. (10)) of the 22 configurations against (a) the median tokens per
+run (input, including cache reads, and output) and (b) the median time per run. Larger markers and bold labels mark the observed
+Pareto frontier.
+Vendor CLI
+Interquartile range of the 10 runs
+GPT-6 Astra
+0.0
+0.2
+0.4
+0.6
+0.8
+0
+20
+40
+60
+0.66
+0.66
+Gemini 4 Argon
+0
+20
+40
+60
+0.61
+0.60
+GPT-6 Sol
+0
+20
+40
+60
+0.43
+0.39
+DeepSeek-V4.1-Flash
+0
+20
+40
+60
+0.34
+0.29
+HY-4
+0
+20
+40
+60
+0.35
+0.31
+Overall (𝐽)
+Time (min)
+OpenCode
+Figure 8 Score in hand over the hour. At each moment of the 60-minute budget, every run is scored by its latest submission (0
+before the first), and a line gives J (Eq. (10)) over 10 runs, the first scene of each type (S1–S5) in T1 and T2; it leaves the axis
+when the first of these runs submits. Bands are darker for the vendor CLI; the numbers at the right are the final values, which Tab. 1
+reports over all 100 runs.
+5.2
+Main Results and Analysis
+Models set the tier. We group the 22 configurations of Tab. 1 into four tiers by their Overall score, with representative
+submissions shown in Fig. 6. Tier 1 holds all four configurations of GPT-6 Astra and Gemini 4 Argon, tier 2 includes
+both configurations of Claude Opus 5.5 and the Claude Code / Claude Sonnet 5.5 configuration, tier 3 the eleven others,
+and tier 4 all four configurations of GLM-5.3-Flash and Seed Doubao 2.1 Pro.
+The harness effect varies by model. Changing a model’s harness moves Overall by 0.023 on average in absolute
+value and by at most 0.056 (Claude Sonnet 5.5). Neither harness is better across the board: five models score higher
+under their vendor CLI and six under OpenCode, and the vendor CLI is 0.007 higher on average. A few models are
+sensitive to the harness: Claude Sonnet 5.5 falls from tier 2 to tier 3 under OpenCode, and its 0.056 and the 0.048 of
+GPT-6 Sol are comparable to the gains from the skills (Sec. 5.4). Harnesses change ¯E1– ¯E3 about three times as much
+as ¯E4.
+Structure separates agents more than appearance. Across configurations, ¯E1– ¯E3 show score ranges of 0.40–0.43,
+compared with only 0.24 for ¯E4. Geometry remains challenging, with tier 1 scoring 0.44–0.54 on ¯E3. Agents differ
+less in how their scenes look than in where things are and what shape they have.
+The dense-view task brings limited gains. The dense-view task scores only 0.009 higher on average, mainly in
+E1–E3, and both tasks rank the configurations almost identically. Since T2 differs from T1 in more than the number
+of views (Sec. 3.3), this means only that agents gain little from the survey video under the current interface, in which
+they extract frames with ffmpeg, and that they use few of its frames (Sec. 5.4).
+5.3
+Efficiency Analysis
+Quality is weakly correlated with resource use. As Fig. 7 shows, Overall is nearly unrelated to per-run tokens
+and time. The frontier runs from Claude Code / Claude Sonnet 5.5, the configuration with the fewest tokens and the
+11
+
+
+w/o skills
+w/ skills
+Score
+0.0
+0.1
+0.2
+0.3
+0.4
+0.5
+0.6
+0.7
++12.0%
++12.0%
+𝐸m
++18.6%
++18.6%
+𝐸1
++13.9%
++13.9%
+𝐸2
++18.9%
++18.9%
+𝐸3
++4.6%
++4.6%
+𝐸4
+a GPT-6 Sol
++7.6%
++7.6%
+𝐸m
++16.3%
++16.3%
+𝐸1
++4.4%
++4.4%
+𝐸2
++17.9%
++17.9%
+𝐸3
++2.1%
++2.1%
+𝐸4
+b DeepSeek-V4.1-Flash
+0.0
+0.1
+0.2
+0.3
+0.4
+0.5
+0
+20
+40
+60
+Time (min)
+Overall (𝐽)
+w/ skills
+w/o skills
+Gain from the skills
+GPT-6 Sol
+DeepSeek-V4.1-Flash
+Figure 9 Effect of the skills. Mean scores of (a) GPT-6 Sol and
+(b) DeepSeek-V4.1-Flash under OpenCode on all 100 tasks, with-
+out (the runs of Tab. 1) and with the three skills of Sec. 4. ¯Em is
+the Overall score J (Eq. (10)); the numbers above the bars give the
+relative gain from the skills.
+Figure 10 Score in hand with and without the skills. Over-
+all score J of the latest submission at each minute, for GPT-6
+Sol and DeepSeek-V4.1-Flash under OpenCode, without and
+with the three skills; each curve is the mean of 10 runs (as in
+Fig. 8).
+shortest time per run, to Codex CLI / GPT-6 Astra, the highest-scoring one. A harness changes cost more than score:
+with the same model, the median run under the vendor CLI uses 0.49 to 1.87 times the tokens of the median run under
+OpenCode, while Overall changes by at most 0.056.
+When a usable scene appears. Over the runs of Fig. 8, the first submission already reaches about 90% of the final
+score on average, but it comes after 4.5 minutes for GPT-6 Sol and after more than half an hour for Gemini 4 Argon
+and HY-4, so ranking configurations by the score in hand during the hour can differ from ranking them by the final
+score. Some agents stop early: Claude Sonnet 5.5 within a few minutes, and GPT-6 Sol and DeepSeek-V4.1-Flash
+after about half an hour.
+5.4
+Trajectory Analysis and Skill Transfer
+What separates the tiers. As Tab. 2 shows, tier 1 agents inspect
+the inputs more fully than tier 4 agents, compare their scenes with
+the inputs more often, and measure their scenes more accurately.
+They are also less likely to edit materials while a main item is still
+misplaced. Neither tier makes much use of the survey video. The
+three skills of Sec. 4 target these practices; we next test whether they
+raise the score.
+The skills raise the score. We give the three skills to two tier 3
+models, GPT-6 Sol and DeepSeek-V4.1-Flash, under OpenCode,
+and run each task once. Overall rises from 0.383 to 0.429 (+12.0%)
+for GPT-6 Sol and from 0.355 to 0.382 (+7.6%) for DeepSeek-V4.1-
+Flash, and all four scores rise on average, with the largest relative
+gains in ¯E1 and ¯E3 (Fig. 9); with the skills, DeepSeek-V4.1-Flash
+nearly matches GPT-6 Sol without them. Both models also reach
+high scores earlier (Fig. 10). These results suggest that some tier 1
+practices carry over to tier 3 models through the harness, without
+changing the models.
+Table 2 Behaviors behind the skills. Means over
+all runs of tier 1 and tier 4. Premature material edits:
+share of material edits made while a main item is
+misplaced; scale error: deviation of the scene size
+from the ground truth.
+Behavior
+Tier 1
+Tier 4
+A Input processing
+Views opened (of 9)
+7.9
+5.3
+Pixel analysis (% runs)
+94
+59
+Video frames used (%)
+0.35
+0.30
+B Plan and update
+Reference-view checks
+17.9
+13.9
+Premature material edits (%)
+32
+81
+C Photogrammetry and localization
+Building offset (m)
+1.7
+4.0
+Scale error (%)
+5
+38
+Buildings located (%)
+81
+58
+6
+Conclusion
+We presented SceneWright, a benchmark of multi-view procedural 3D modeling on 50 outdoor scenes that compares
+each submitted scene with its Blender ground truth in the cameras’ frame, without registration. Across 22 configu-
+rations, the model sets the tier, the better harness depends on the model, and per-run tokens and time do not predict
+12
+
+
+quality. Agents differ more in layout and geometry than in appearance, and under the current interface they gain little
+from a dense survey video over sparse views. The practices that separate the strongest agents partly transfer to weaker
+models as skills in the harness. The main gap for coding agents in 3D modeling is thus metric reasoning from calibrated
+views rather than visual plausibility, and SceneWright’s registration-free scores measure progress on it for both models
+and harnesses. SceneWright can be extended in several directions. The scores can cover surfaces hidden from every
+view, such as interiors. The scenes can be complemented by real photographs and a wider range of natural scenes, and
+the survey video can be given to the model directly. On the agent side, the skills only begin to explore what a harness
+can contribute.
+References
+[1] Alexey Dosovitskiy, German Ros, Felipe Codevilla, Antonio López, and Vladlen Koltun. CARLA: An open urban driving
+simulator. In Proceedings of the 1st Annual Conference on Robot Learning (CoRL), pages 1–16. PMLR, 2017. 2
+[2] Yipeng Gao, Lei Shu, Genzhi Ye, Xi Xiong, Ameesh Makadia, Meiqi Guo, Laurent Itti, and Jindong Chen. 3DCodeBench:
+Benchmarking agentic procedural 3D modeling via code. arXiv preprint arXiv:2606.01057, 2026. 2, 4
+[3] Yunqi Gu, Ian Huang, Jihyeon Je, Guandao Yang, and Leonidas Guibas. BlenderGym: Benchmarking foundational model
+systems for graphics editing. In Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition
+(CVPR), pages 18574–18583, 2025. 2, 4
+[4] Guangzhao He, Rundong Luo, Wei-Chiu Ma, and Hadar Averbuch-Elor. Thinking in Blender: Staged executable inverse
+graphics with vision-language models. arXiv preprint arXiv:2606.02580, 2026. 2, 4
+[5] Ziniu Hu, Ahmet Iscen, Aashi Jain, Thomas Kipf, Yisong Yue, David A. Ross, Cordelia Schmid, and Alireza Fathi. SceneCraft:
+An LLM agent for synthesizing 3D scenes as Blender code. In Proceedings of the 41st International Conference on Machine
+Learning (ICML), pages 19252–19282, 2024. 2, 4
+[6] Tom Kelly, John Femiani, Peter Wonka, and Niloy J. Mitra. BigSUR: Large-scale structured urban reconstruction. ACM
+Transactions on Graphics, 36(6):204:1–204:16, 2017. 2, 3
+[7] Bernhard Kerbl, Georgios Kopanas, Thomas Leimkühler, and George Drettakis. 3D Gaussian splatting for real-time radiance
+field rendering. ACM Transactions on Graphics, 42(4):1–14, 2023. 2, 3
+[8] Arno Knapitsch, Jaesik Park, Qian-Yi Zhou, and Vladlen Koltun.
+Tanks and Temples: Benchmarking large-scale scene
+reconstruction. ACM Transactions on Graphics, 36(4):1–13, 2017. 4, 7
+[9] Yoonho Lee, Roshen Nair, Qizheng Zhang, Kangwook Lee, Omar Khattab, and Chelsea Finn. Meta-Harness: End-to-end
+optimization of model harnesses. arXiv preprint arXiv:2603.28052, 2026. 4
+[10] Xirui Li, Peng Shi, Mingwen Dong, Sheng Zhang, Zhuoyan Xu, Dongkyu Lee, Shuaichen Chang, Yi Xiang, Lin Pan, and
+Jiarong Jiang. LEGO-Anything: Coding agents for 3D scene reconstruction. arXiv preprint arXiv:2609.36380, 2026. 2, 4
+[11] Hengyu Liu, Chenxin Li, Zhengxin Li, Yipeng Wu, Wuyang Li, Zhiqin Yang, Zhenyuan Zhang, Yunlong Lin, Sirui Han,
+and Brandon Feng. IR3D-Bench: Evaluating vision-language model scene understanding as agentic inverse rendering. In
+Advances in Neural Information Processing Systems (NeurIPS), Datasets and Benchmarks Track, 2025. 2, 4
+[12] Jiacheng Liu, Xiaohan Zhao, Xinyi Shang, and Zhiqiang Shen. Dive into Claude Code: The design space of today’s and future
+AI agent systems. arXiv preprint arXiv:2604.14228, 2026. 4
+[13] Ling Liu, Bingchen Gong, Amal Dev Parakkat, and Maks Ovsjanikov. 3DHarnessBench: Probing agentic 3D-to-code capa-
+bilities of frontier vision-language models. arXiv preprint arXiv:2609.06535, 2026. 2, 4
+[14] Xiaoxiao Long, Cheng Lin, Peng Wang, Taku Komura, and Wenping Wang. SparseNeuS: Fast generalizable neural surface
+reconstruction from sparse views. In Proceedings of the European Conference on Computer Vision (ECCV), pages 210–227.
+Springer, 2022. 3, 4
+[15] Sining Lu, Guan Chen, Nam Anh Dinh, Itai Lang, Ari Holtzman, and Rana Hanocka. LL3M: Large language 3D modelers.
+arXiv preprint arXiv:2508.08228, 2025. 2, 4
+[16] Shuo Lu, Yinuo Xu, Kecheng Yu, Siru Jiang, Yongcan Yu, Yubin Wang, Haitao Yang, Yuxiang Zhang, Bin Wang, Ran He, and
+Jian Liang. WorldCoder-Bench: Benchmarking physically grounded 3D world synthesis. arXiv preprint arXiv:2606.01869,
+2026. 2, 4
+[17] Ben Mildenhall, Pratul P. Srinivasan, Matthew Tancik, Jonathan T. Barron, Ravi Ramamoorthi, and Ren Ng. NeRF: Repre-
+senting scenes as neural radiance fields for view synthesis. In Proceedings of the European Conference on Computer Vision
+(ECCV), pages 405–421. Springer, 2020. 2, 3
+[18] Michael Niemeyer, Jonathan T. Barron, Ben Mildenhall, Mehdi S. M. Sajjadi, Andreas Geiger, and Noha Radwan. RegNeRF:
+Regularizing neural radiance fields for view synthesis from sparse inputs. In Proceedings of the IEEE/CVF Conference on
+Computer Vision and Pattern Recognition (CVPR), pages 5480–5490, 2022. 3, 4
+[19] Yansong Ning, Jingwen Ye, Zhongkai Wu, Yang Sun, Yiqin Zhu, Xingyi Li, Weidong Zhang, and Hao Liu. VibeWorlding:
+Can multimodal agents construct 3D open worlds end-to-end? arXiv preprint arXiv:2608.15265, 2026. 2, 4
+13
+
+
+[20] Gen Nishida, Adrien Bousseau, and Daniel G. Aliaga. Procedural modeling of a building from a single image. Computer
+Graphics Forum, 37(2):415–429, 2018. 2, 3
+[21] opencode. OpenCode: an open-source coding agent. https://opencode.ai, 2026. 3, 4, 9
+[22] Maxime Oquab, Timothée Darcet, Théo Moutakanni, Huy V. Vo, Marc Szafraniec, Vasil Khalidov, Pierre Fernandez, Daniel
+Haziza, Francisco Massa, Alaaeldin El-Nouby, Mahmoud Assran, Nicolas Ballas, Wojciech Galuba, Russell Howes, Po-
+Yao Huang, Shang-Wen Li, Ishan Misra, Michael Rabbat, Vasu Sharma, Gabriel Synnaeve, Hu Xu, Hervé Jegou, Julien
+Mairal, Patrick Labatut, Armand Joulin, and Piotr Bojanowski. DINOv2: Learning robust visual features without supervision.
+Transactions on Machine Learning Research, 2024. 8
+[23] Alexander Raistrick, Lahav Lipson, Zeyu Ma, Lingjie Mei, Mingzhe Wang, Yiming Zuo, Karhan Kayan, Hongyu Wen, Bein-
+ing Han, Yihan Wang, Alejandro Newell, Hei Law, Ankit Goyal, Kaiyu Yang, and Jia Deng. Infinite photorealistic worlds using
+procedural generation. In Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR),
+pages 12630–12641, 2023. 2
+[24] Yossi Rubner, Carlo Tomasi, and Leonidas J. Guibas. The Earth Mover’s Distance as a metric for image retrieval. International
+Journal of Computer Vision, 40(2):99–121, 2000. 8
+[25] Johannes L. Schönberger, Enliang Zheng, Jan-Michael Frahm, and Marc Pollefeys. Pixelwise view selection for unstructured
+multi-view stereo. In Proceedings of the European Conference on Computer Vision (ECCV), pages 501–518. Springer, 2016.
+2, 3, 4
+[26] Ruihong Shen, Žiga Kovaˇciˇc, Peter Kulits, Xingrui Wang, Zizhang Li, Joshua B. Tenenbaum, Alan Yuille, Jieneng Chen, and
+Jiajun Wu. 4DCodeBench: Benchmarking agents on inverse graphics of dynamic scenes. arXiv preprint arXiv:2610.03715,
+2026. 4
+[27] Sanjay Somanath, Vasilis Naserentin, Orfeas Eleftheriou, Daniel Sjölie, Beata Stahre Wästberg, and Anders Logg. Towards
+urban digital twins: A workflow for procedural visualization using geospatial data. Remote Sensing, 16(11):1939, 2024. 2, 3
+[28] Yolo Y. Tang, Daiki Shimada, Jiayue Meng, Jing Bi, Pinxin Liu, Yicheng Wang, Yunzhong Xiao, Zhangyun Tan, Zeliang
+Zhang, Chao Huang, Susan Liang, Qianxiang Shen, Luchuan Song, Ali Vosoughi, Mingqian Feng, Melika Filvantorkaman,
+and Chenliang Xu. BVB: Benchmarking agentic video understanding via programmatic reconstruction in Blender. arXiv
+preprint arXiv:2609.15478, 2026. 2, 4
+[29] Rui-Huan Wang, Si-Tong Wei, Jia-Qi He, Heng-Yi Wei, Baoquan Chen, and Peng-Shuai Wang. aDSL: Agentic 3D creation
+via joint agent-program design. arXiv preprint arXiv:2608.17975, 2026. 4
+[30] Zhou Wang, Alan C. Bovik, Hamid R. Sheikh, and Eero P. Simoncelli. Image quality assessment: From error visibility to
+structural similarity. IEEE Transactions on Image Processing, 13(4):600–612, 2004. 4
+[31] Yikang Yang, Zhanpeng Hu, Youtian Lin, Mengqi Zhou, Jingxi Xu, Feihu Zhang, Jiaheng Liu, and Yao Yao. P3D-Bench:
+Benchmarking MLLMs for parametric 3D generation and structural reasoning. arXiv preprint arXiv:2606.11152, 2026. 2, 4
+[32] Yixuan Yang, Zhen Luo, Wanshui Gan, Jinkun Hao, Junru Lu, Jinghao Yan, Zhaoyang Lyu, and Xudong Xu. Code-as-Room:
+Generating 3D rooms from top-down view images via agentic code synthesis. arXiv preprint arXiv:2605.18451, 2026. 2, 4
+[33] Xiaokang Ye, Siddhant Hitesh Mantri, Zimeng Chen, Edward Zhang, Zhaoxu Zheng, Yuanheng Li, Yizhao Chen, Tianyang
+Huang, and Lianhui Qin. Code4Scene: Benchmarking coding agents for constructing and editing 3D scenes. arXiv preprint
+arXiv:2609.36777, 2026. 2, 4
+[34] Shaofeng Yin, Jiaxin Ge, Zora Zhiruo Wang, Chenyang Wang, Xiuyu Li, Michael J. Black, Trevor Darrell, Angjoo Kanazawa,
+and Haiwen Feng. Vision-as-inverse-graphics agent via interleaved multimodal reasoning. arXiv preprint arXiv:2601.11109,
+2026. 2, 4
+[35] Richard Zhang, Phillip Isola, Alexei A. Efros, Eli Shechtman, and Oliver Wang. The unreasonable effectiveness of deep
+features as a perceptual metric. In Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition
+(CVPR), pages 586–595, 2018. 4
+[36] Yifei Zhao, Xiangxin Zhou, Wenhao Yang, Jiaqi Tang, Pu Jian, Huanjin Yao, Jiarui Yao, Haowei Lin, Chunchao Guo, Zhuo
+Chen, Wenkai Lyu, Jianzhu Ma, Xueqian Wang, and Wenxi Zhu. SceneActBench: Can agents act on the 3D scenes they see?
+arXiv preprint arXiv:2607.22393, 2026. 2, 4
+[37] Yan Zheng and Florian Bordes. VoxelCodeBench: Benchmarking 3D world modeling through code generation. arXiv preprint
+arXiv:2604.02580, 2026. 2, 4
+14

@@ -1,0 +1,877 @@
+Batched Robot Collision Checking on a CGLA
+Yoshifumi Munakata and Yasuhiko Nakashima
+Nara Institute of Science and Technology (NAIST)
+Ikoma, Nara, Japan
+munakata.yoshifumi.nz5@naist.ac.jp
+Abstract—This study presents the first implementation and
+evaluation of batched robot collision checking on a CPU-
+Grounded Linear Array (CGLA). We implement this processing
+on an FPGA prototype of IMAX3, a CGLA-based accelerator.
+The prototype achieves lower latency than FCL, a CPU-based
+collision-checking library, and a 1.08× speedup over a custom
+CPU SIMD implementation using NEON on the Cortex-A72.
+We also compare a 28 nm ASIC projection of IMAX3 with a
+custom GPU SIMT implementation using CUDA on the Jetson
+AGX Orin; the CUDA implementation achieves lower latency
+and estimated energy consumption. Controlled comparisons of
+optimizations on the FPGA prototype quantitatively demonstrate
+the contributions of local-memory data reuse, overlap of transfers
+and computation, and arithmetic parallelism to accelerating
+collision checking on a CGLA.
+Index Terms—CGLA, CGRA, collision checking, robotic ma-
+nipulator, robot motion planning
+I. INTRODUCTION
+Consider a robot tasked with retrieving a ball from a
+box in an environment containing obstacles. A robot arm’s
+configuration is specified by its joint angles, and its motion
+can be represented as a trajectory describing how these angles
+change over time. For a seven-degree-of-freedom (7-DoF) arm,
+the configuration at time t is a vector q(t) ∈R7. Motion
+planning for this task can therefore be formulated as finding
+a time series of joint-angle vectors that accomplishes the task
+while avoiding collisions with obstacles.
+The process of finding a joint-angle vector that achieves a
+target end-effector position and orientation is called inverse
+kinematics (IK). Established numerical methods for solving
+IK include damped least squares (DLS) and Jacobian pseu-
+doinverse methods [1].
+These basic formulations aim to reduce the error between
+the current and target end-effector position and orientation.
+However, in environments containing obstacles, it is also
+necessary to satisfy collision-avoidance constraints. Therefore,
+for each joint-angle vector along candidate trajectories, it
+is necessary to check whether the corresponding robot-arm
+geometry intersects any obstacles and to select a trajectory
+that avoids collisions.
+Libraries such as the Flexible Collision Library (FCL) are
+used to detect collisions between robots and obstacles. FCL
+takes object shapes and their positions and orientations as input
+and determines whether the objects collide [2]. One way to
+represent the input geometry is to approximate objects with a
+collection of spheres [3]. For example, when a robot arm is
+approximated by spheres, collision checking at a given joint
+configuration involves computing the corresponding sphere
+positions and using FCL to test each sphere for intersection
+with obstacles.
+Motion planning becomes more computationally demanding
+as problems involve more obstacles, additional joint con-
+straints, or interactions with other robots. In such settings,
+execution on a single CPU thread may struggle to meet the
+required latency. This motivates efforts to accelerate computa-
+tion throughout motion generation through parallel processing.
+A representative example is cuRobo [4], which uses GPUs to
+parallelize kinematics, collision checking, inverse kinematics,
+geometric path planning, and trajectory optimization.
+In particular, collision checking is one component whose
+workload grows with the demands of motion generation. In-
+creasing the number of candidate trajectories or sampling each
+trajectory more finely requires collision checks for more joint
+configurations. These checks can be performed independently,
+providing opportunities for parallel execution to meet the
+timing requirements of motion planning. CPU SIMD and GPU
+approaches have been investigated for this purpose, including
+vectorized collision checking in VAMP [5] and GPU-parallel
+collision checking in pRRTC [6].
+Alongside CPUs and GPUs, dataflow architectures, such
+as field-programmable gate arrays (FPGAs), systolic arrays,
+and coarse-grained reconfigurable arrays (CGRAs), offer ad-
+ditional platforms for applying the same operations to inde-
+pendent inputs. The choice of computing platform affects both
+latency and energy consumption. For robots with limited on-
+board computing and power budgets, these trade-offs motivate
+comparing platforms for collision checking.
+Our long-term objective is to parallelize robot motion plan-
+ning on a CPU-Grounded Linear Array (CGLA), a type of
+dataflow architecture. As a step toward this objective, this
+study implements collision checking between a robot arm
+(Franka Emika Panda) and obstacles on IMAX3, a CGLA-
+based accelerator [7]. We measure latency on the FPGA
+prototype implemented on the Versal VPK180 shown in Fig. 1
+and estimate energy consumption using a power model. Based
+on these measurements, we also project latency and energy
+consumption for an ASIC implementation of IMAX3. We
+compare these results with a custom NEON implementation
+on an edge CPU (Cortex-A72) and a custom CUDA imple-
+mentation on an edge GPU (Jetson AGX Orin).
+arXiv:2612.03086v1  [cs.AR]  2 Dec 2026
+
+
+Fig. 1. IMAX3 prototype on AMD Versal VPK180. A Cortex-A72 host and
+direct memory access (DMA) controller drive two accelerator lanes.
+The contributions are as follows:
+• The first implementation and evaluation of batched robot
+collision checking on a CGLA, using the IMAX3 accel-
+erator.
+• A comparison with FCL and the NEON and CUDA im-
+plementations using FPGA latency measurements, model-
+based PDP estimates, and a 28 nm ASIC projection. This
+comparison quantitatively evaluates IMAX3’s potential as
+a collision-checking accelerator for robot motion plan-
+ning.
+• Controlled comparisons on the FPGA prototype quan-
+tifying the contributions of local-memory data reuse,
+kernel fusion, overlap of transfers and computation, and
+arithmetic parallelism to reduced latency. These results
+provide implementation guidance for mapping other ap-
+plications onto a CGLA.
+II. BACKGROUND
+A. Shape-Specific Collision Checking
+FCL, a widely used library for collision checking in
+robotics, selects collision routines according to the combina-
+tion of object shapes [2]. For robots represented by spheres,
+Table I summarizes common shape pairs, example applica-
+tions, and their geometric intersection conditions.
+One approach to accelerating collision checking is to exe-
+cute the test for a given shape pair across multiple config-
+urations in parallel. For example, VAMP represents robots
+and obstacles using geometric primitives such as spheres,
+cylinders, and cuboids, and uses SIMD to evaluate primitive
+intersection tests across batches of configurations [5].
+Grouping tests by shape pair allows the same operations to
+be applied repeatedly to many inputs. This structure motivates
+a CGLA implementation in which arithmetic operations and
+data flow are configured for each type of test. We therefore
+organize sphere–box and sphere–cylinder tests as separate ker-
+nels, each processing collision checks for many configurations
+in parallel.
+TABLE I
+EXAMPLES OF GEOMETRIC COLLISION TESTS.
+Shape pair (example)
+Collision condition
+Sphere–sphere
+(Robot–robot)
+Center distance is at most the sum of the
+radii.
+Sphere–box
+(Robot–box)
+Distance from the sphere center to the
+solid box is at most the sphere radius.
+Sphere–cylinder
+(Robot–can)
+Distance from the sphere center to the
+solid finite cylinder is at most the sphere
+radius.
+Distance is zero when the sphere center lies inside the box or cylinder. Contact
+counts as collision.
+For each configuration, the intersection results between all
+robot spheres and obstacles are combined by Boolean OR to
+produce a single collision flag. Each sphere’s coordinates can
+therefore be reused across obstacle tests, while the intermedi-
+ate results are accumulated into the final flag.
+B. CGLA and IMAX3
+Coarse-grained reconfigurable arrays (CGRAs) execute
+computations by configuring operations on multiple processing
+elements (PEs) and the data paths between them. CGLA is
+a type of CGRA that fixes the interconnection structure to
+a linear array [7]. As shown in Fig. 2, each tile contains a
+PE and a local memory module (LMM). The PE performs
+arithmetic and logical operations, while the LMM stores inputs
+and intermediate results.
+Computation is organized by assigning operations and data
+transfers to the tiles. Feeding successive inputs into the config-
+ured array allows different pipeline stages to process different
+inputs concurrently. We refer to a configured sequence of
+operations executed on the array as a kernel.
+The In-Memory Accelerator eXtension (IMAX) is a CGLA-
+based accelerator. This study uses IMAX3, a type of IMAX
+accelerator.
+Prior studies have implemented and evaluated computational
+kernels on IMAX for LLM inference [8], image generation
+with Stable Diffusion [9], speech recognition with Whis-
+per [10], U-Nets [11], and graph neural networks [12]. Further
+examples include approximate nearest-neighbor search [13],
+FFT [7], and digital predistortion for wireless communica-
+tion [14], demonstrating its applicability to diverse applica-
+tions.
+Two features are particularly important for accelerating
+computation on IMAX:
+1) Overlapping DMA transfers with computation: Dividing
+LMM into two buffer regions allows computation on
+data in one region while DMA transfers the next input
+into the other, reducing the waiting time associated with
+data transfers.
+2) Reusing data across kernels: Keeping shared input data
+and intermediate results needed by subsequent kernels
+in LMM reduces transfers between the accelerator and
+main memory.
+
+
+Fig. 2. Schematic CGLA datapath. The left and right Main Memory blocks represent the same host memory.
+III. IMPLEMENTATION
+A. Overall approach
+Following the shape-specific approach used in FCL and
+VAMP, we organize collision checking on IMAX3 by obstacle
+shape. We consider a Franka Emika Panda seven-degree-of-
+freedom (7-DoF) robot arm in environments derived from
+the box_panda dataset of MotionBenchMaker [15]. The
+environments used in this study contain six cuboids and
+one finite cylinder, motivating kernels for sphere–cuboid and
+sphere–cylinder collision tests.
+Figure 3 shows the overall process. Forward kinematics first
+determines the world-coordinate centers of the spheres ap-
+proximating the robot at each candidate configuration. IMAX3
+receives these centers and sphere radii, together with obstacle
+positions, orientations, and dimensions. The Cuboid Kernel
+tests the robot spheres against the cuboids. The Cylinder
+and OR Flag Kernel then tests the same spheres against the
+cylinder and combines the cuboid and cylinder results by
+Boolean OR. It outputs one collision flag per configuration,
+indicating whether any robot sphere intersects an obstacle.
+Our implementation uses four optimizations: retaining
+shared data in LMM, fusing cylinder checking with OR
+reduction, overlapping DMA transfers with computation, and
+combining 64-bit loads with two-element FP32 operations.
+The following subsections explain how each optimization
+reduces data movement or processing overhead.
+B. Retaining sphere data and collision flags in LMM
+Both kernels use the same sphere coordinates, and the final
+OR reduction requires the cuboid collision results. Retaining
+these data in LMM eliminates their transfer through main
+memory between kernels. Each lane processes its assigned
+configurations in chunks of up to 256 configurations, together
+with their sphere records.
+For sphere s in configuration i, the input record contains its
+world-coordinate center ci,s ∈R3 and radius rs. The Cuboid
+Kernel reads these records and produces a combined cuboid-
+intersection flag Bi,s for each sphere. The sphere records
+remain in the input LMM, while the flags are stored in a
+separate LMM.
+IMAX3 supports kernel reconfiguration while preserving
+LMM contents. We assign matching LMM locations to the two
+kernels so that the Cylinder and OR Flag Kernel can directly
+reuse the sphere records and cuboid flags. The current chunk’s
+data remain resident until both kernels have consumed them,
+and the final configuration flags are returned to main memory.
+C. Fusing cylinder checking and OR reduction
+Combining cylinder checking and OR reduction reduces
+the number of kernel launches and configuration transfers. A
+separate OR kernel would also require another traversal of
+the per-sphere collision results. We instead accumulate these
+results during cylinder checking, completing each chunk with
+two kernels.
+Let N be the number of configurations, S the number of
+robot spheres, and M the number of obstacles. With obstacles
+Oj fixed within a scene, the required output is
+bi =
+S_
+s=1
+M
+_
+j=1
+hit(ci,s, rs, Oj),
+i = 1, . . . , N.
+(1)
+The Cylinder and OR Flag Kernel combines each cylinder-
+intersection result with the retained cuboid flag Bi,s and
+accumulates their OR across the spheres of configuration i.
+The accumulator uses PE feedback and is initialized at each
+configuration boundary. Once all spheres have been processed,
+the kernel stores the final flag bi. This fusion reduces the kernel
+count from three to two per chunk and removes the separate
+aggregation pass.
+D. Overlapping DMA transfers for the next chunk with com-
+putation
+To reduce input-transfer waiting time, we use double buffer-
+ing to load the next chunk while processing the current chunk.
+The input LMM is divided into buffers A and B. During
+Cuboid Kernel execution for chunk k, DMA loads chunk k+1
+into the other buffer. The current buffer remains occupied
+through Cylinder and OR Flag Kernel execution, and each
+chunk waits for its input transfer before use. Final-output
+drainage is synchronous.
+Figure 4 illustrates this alternating use of the input buffers.
+The two buffers separate the lifetime of the current chunk
+from the next input transfer, combining cross-kernel reuse with
+DMA prefetching.
+Double buffering the sphere inputs for 256 configurations
+per chunk requires 480 KiB per lane, fitting within the 512
+KiB input LMM.
+
+
+Fig. 3. Overall collision-checking process using IMAX3.
+Fig. 4.
+Double buffering within one input LMM. DMA fills one buffer
+while PEs read the other; their roles alternate between chunks. Inputs remain
+available until the Cylinder and OR Flag Kernel completes.
+E. Using 64-bit loads and two-element FP32 operations
+We exploit both 64-bit data loading and two-element FP32
+arithmetic to evaluate two sphere–obstacle pairs together. The
+OP_LDR instruction loads a 64-bit word containing two 32-bit
+values from LMM. We arrange the loaded values and obstacle
+parameters so that the two FP32 halves carry independent
+collision tests: one sphere against two cuboids in the Cuboid
+Kernel, and two spheres against one cylinder in the Cylinder
+and OR Flag Kernel.
+Both kernels first transform sphere centers into obstacle-
+local coordinates. For obstacle translation tj and rotation Rj,
+the transformed center is
+u = RT
+j (ci,s −tj).
+(2)
+1) Cuboid Kernel: The sphere coordinates are replicated
+into both FP32 halves, while the corresponding parameters
+of two cuboids occupy separate halves. The coordinate trans-
+forms and intersection tests therefore evaluate one sphere
+against two cuboids in parallel. Three such pairs cover the
+six cuboids, and their results are combined into the retained
+cuboid flags. For cuboid half-extents h = (hx, hy, hz), each
+test computes dk = max(|uk| −hk, 0) for k ∈{x, y, z} and
+evaluates
+d2
+x + d2
+y + d2
+z ≤r2
+s.
+(3)
+2) Cylinder and OR Flag Kernel: Here, the cylinder pa-
+rameters are shared by both FP32 halves, and the sphere
+data differ. Four 64-bit loads read two sphere records from
+the host array-of-structures layout; PE selection and logical
+operations pack corresponding components into pairs such as
+[xA, xB]. The host duplicates the last sphere of each 59-sphere
+configuration to obtain 60 records, giving 30 iterations per
+configuration. Boolean OR preserves the collision result under
+this duplication.
+For a solid cylinder of radius Rc, half-height hc, and local
+axis z, write the transformed sphere center from Eq. (2) as u =
+(x, y, z). Define ρ =
+p
+x2 + y2 and dz = max(|z| −hc, 0).
+The sphere intersects the cylinder when
+max(ρ −Rc, 0)2 + d2
+z ≤r2
+s.
+(4)
+The radial and axial terms measure distance to the solid
+cylinder, including its flat caps. As in the box test, contact
+counts as collision.
+The cylinder test in Eq. (4) is reformulated as multiplication,
+addition, and comparisons for the PE pipeline. We compute
+ρ2 = x2 + y2 directly and define
+q = r2
+s −d2
+z,
+a = ρ2 −R2
+c −q.
+(5)
+The resulting predicate is
+hitcyl = (q ≥0) ∧
+
+(a ≤0) ∨(a2 ≤4R2
+cq)
+
+.
+(6)
+For q ≥0, the original test requires ρ ≤Rc + √q. Squaring
+gives a ≤2Rc√q. A nonpositive a satisfies this condition; for
+positive a, squaring again gives the final comparison. The q ≥
+0 guard handles the axial limit. This reformulation replaces
+square-root evaluation with arithmetic and comparisons.
+Algorithm 1 summarizes the Cylinder and OR Flag Kernel
+for one configuration. Bold symbols contain two sphere en-
+tries; coordinate transforms and the predicate operate on both
+
+
+Algorithm 1: Cylinder and OR Flag Kernel
+Require: Retained sphere records and cuboid flags for i;
+cylinder geometry
+Ensure: Configuration flag bi in LMM
+1: bi ←false
+2: for all sphere pairs (sA, sB) in configuration i do
+3:
+(c, r, B) ←Pack2(LoadLMM(i, sA, sB))
+4:
+u ←LocalTransform(c)
+[Eq. (2)]
+5:
+H ←hitcyl(u, r)
+[Eq. (6)]
+6:
+bi ←bi ∨BA ∨BB ∨HA ∨HB
+7: end for
+8: StoreLMM(bi)
+entries in parallel. The cuboid flags are read from LMM, and
+the final flag is accumulated across sphere pairs.
+IV. EVALUATION
+We execute the collision-checking implementation de-
+scribed in the previous section on an IMAX3 prototype im-
+plemented on the Versal VPK180 FPGA, measure its latency,
+and estimate its energy consumption. Based on these measure-
+ments, we also project the latency and energy consumption of
+a 28 nm ASIC implementation of IMAX3. We compare these
+results with the NEON and CUDA implementations and the
+general-purpose collision-checking library FCL on the same
+collision-checking task.
+A. Experimental Setup
+We use scene0001 from MotionBenchMaker’s box_panda
+dataset [15], which contains six cuboids and one finite cylin-
+der. We generate 10,000 configurations of the Franka Emika
+Panda by independently sampling each joint angle uniformly
+within its limits, using NumPy PCG64 with seed 1. In its
+Panda evaluation on MotionBenchMaker, Global Tensor Mo-
+tion Planning (GTMP) uses two layers of 30 configurations
+and probes ten points along each connecting edge [16]. These
+settings imply 30 × 30 × 10 = 9,000 collision-checking
+points between the two layers per sampled graph. To evaluate
+collision checking at this scale, we use 10,000 configurations,
+also taking the evaluation sample count in VAMP-MR as a
+reference [17]. The robot is approximated by 59 spheres from
+the VAMP URDF [18], as illustrated in Fig. 5. Sphere centers
+are computed in advance by forward kinematics and shared
+by all implementations. IMAX3, NEON, and CUDA use
+FP32 arithmetic; their collision flags are checked against an
+independent CPU reference implementation using the common
+inputs converted to FP64. All 10,000 flags agree with the
+reference.
+Table II summarizes the platforms. We select the Cortex-
+A72 and Jetson AGX Orin as CPU and GPU platforms for
+edge computing, consistent with our focus on onboard robot
+computation. NEON and FCL run on the Cortex-A72 host
+used by IMAX3; CUDA runs on a separate Jetson AGX
+Orin. The three custom implementations use the same FP32
+sphere–obstacle predicates, with FMA contraction disabled
+Fig. 5.
+Franka Emika Panda approximated by 59 spheres in scene0001 of
+box_panda, with six cuboid obstacles and one finite cylinder.
+and CUDA fast math disabled. FCL 0.7.0 uses single-precision
+shape data and double-precision calculations inside libccd. We
+use FCL broad-phase queries with an obstacle search structure;
+its flags also agree with the FP64 reference on all 10,000
+configurations.
+The IMAX3 FPGA prototype in Fig. 1 provides two lanes,
+each with 64 stages and 512 KiB per LMM. Two host threads
+drive the lanes, which share external memory and process
+separate configuration batches. DMA transfers data between
+host memory and LMM.
+NEON processes four spheres per SIMD operation with
+configuration-level early exit. CUDA 13.2 assigns one con-
+figuration to each thread, using 128 threads per block on the
+GPU in MAXN mode.
+B. Latency Measurement and Energy Estimation
+For the evaluation scope shown in Fig. 3, we measure end-
+to-end (E2E) latency from precomputed sphere data in host
+memory to collision flags returned to the host, including data
+preparation, transfers, and execution. We report medians from
+ten profiled trials for IMAX3 after two warm-up runs, and
+three sets of 100 trials each for NEON, CUDA, and FCL,
+with ten warm-up runs before each set. The FPGA evaluation
+and ASIC projection use the same IMAX3 trials. We report
+batch energy as the power–delay product (PDP), calculated
+per trial before taking the median.
+Energy is estimated from the timed intervals and reference
+powers in Table II. The CPU assumption of 1.50 W for two
+cores follows Humrick’s reported 0.75 W per core at 16 nm
+and 2.50 GHz [19], applied here as a reference for our 7 nm,
+1.40 GHz host. For the Jetson AGX Orin running in MAXN
+mode, we assume a reference power of 60 W. FPGA and
+ASIC power estimates follow prior CGLA evaluation [9]. The
+
+
+TABLE II
+EVALUATION CONFIGURATIONS. IMAX3 (28 NM) IS PROJECTED FROM THE FPGA MEASUREMENTS.
+Device
+CPU
+Parallel
+resources
+Process
+node
+Operating
+frequency (MHz)
+Memorya
+Powerb
+(W)
+Arm Cortex-A72 (CPU)
+–
+2 active CPU cores
+7 nm
+1400
+8 GiB LPDDR4
+1.50
+Jetson AGX Orin (GPU)
+–
+2048 CUDA cores
+–
+930
+64 GB LPDDR5
+60.00
+IMAX3 (on Versal)
+Cortex-A72
+2 lanes
+64 stages/lane
+7 nm
+145
+8 + 4 GiB LPDDR4
+180.00
+IMAX3 (28 nm)
+Cortex-A72
+2 lanes
+64 stages/lane
+28 nm
+–
+–
+47.70 / 52.80
+a FPGA memory comprises 8 GiB for the OS and 4 GiB for DMA; each LMM has a capacity of 512 KiB.
+b Reference powers for energy estimation. FPGA and ASIC powers follow [9]. ASIC values are per lane: 47.70 W for the 46-unit Cuboid Kernel and 52.80 W
+for the 51-unit Cylinder and OR Flag Kernel. Host active/idle powers are 1.50/0.25 W.
+TABLE III
+PERFORMANCE COMPARISON. ↓: LOWER IS BETTER; ↑: HIGHER IS BETTER; BOLD: BEST. ASIC RESULTS AND ALL PDP VALUES ARE ESTIMATED.
+Device
+Implementation
+Latency ↓(ms)
+Throughput ↑
+(M configurations/s)
+PDP ↓(mJ)
+Arm Cortex-A72
+NEON
+20.34
+0.49
+30.51
+Jetson AGX Orin
+CUDA
+1.50
+6.67
+89.90
+Arm Cortex-A72
+FCL
+77.68
+0.13
+116.51
+IMAX3 (on Versal)
+This work
+18.88
+0.53
+2753.28
+IMAX3 (28 nm)
+This work
+7.20
+1.39
+354.94
+NEON
+CUDA
+FCL
+IMAX3
+(28nm)
+0
+20
+40
+60
+80
+20.34
+1.50
+77.68
+7.20
+Latency (ms)
+(a) E2E latency ↓
+NEON
+CUDA
+FCL
+IMAX3
+(28nm)
+0
+100
+200
+300
+400
+30.51
+89.90
+116.51
+354.94
+Estimated PDP (mJ)
+(b) PDP ↓
+Fig. 6. Latency and estimated PDP comparison. ↓: lower is better. IMAX3 (28nm) results are projected for 28 nm.
+ASIC power model is based on logic synthesis using Synopsys
+Design Compiler with a TSMC 28 nm process library and an
+assumed switching activity of 10%. ASIC latency is estimated
+by scaling the kernel execution time measured on the FPGA
+according to the assumed frequency ratio and adding the host
+processing time and transfer time outside the kernel execution
+intervals. We apply 47.70 W per lane to the Cuboid Kernel
+and 52.80 W to the Cylinder and OR Flag Kernel over their
+profiled non-ARM intervals, summing both lanes’ energies and
+adding the host contribution.
+C. Results
+Table III summarizes performance, and Fig. 6 compares la-
+tency and estimated PDP. Throughput is the batch size divided
+by median E2E latency. The IMAX3 FPGA implementation
+achieves a 1.08× speedup over the NEON implementation and
+a 4.12× speedup over FCL.
+Under the stated model, the 28 nm ASIC projection reduces
+both latency and PDP relative to the FPGA, reaching 7.20 ms
+and 354.94 mJ. Its projected latency corresponds to a 2.83×
+speedup over NEON. The CUDA implementation achieves still
+lower latency and PDP than the projected ASIC, while NEON
+has the lowest PDP among the evaluated implementations.
+V. DISCUSSION
+A. Potential for Motion-Planning Acceleration
+CPU-based collision checking is widely used in robot
+motion planning, with FCL providing general-purpose queries
+and VAMP accelerating geometric computations through
+SIMD [2], [5]. For the 10,000-configuration workload mo-
+tivated by prior studies, the IMAX3 FPGA implementation
+achieves lower latency than both FCL and the NEON im-
+plementation. The 28 nm ASIC projection further increases
+
+
+TABLE IV
+EFFECT OF IMPLEMENTATION OPTIMIZATIONS ON MEDIAN LATENCY OF
+IMAX3 (ON VERSAL).
+Optimization
+Baseline ↓
+(ms)
+Variant ↓
+(ms)
+Time
+reduction ↑
+(%)
+Speedup ↑
+Retaining sphere data and
+collision flags in LMM
+28.88
+24.67
+14.58
+1.17×
+Fusing cylinder checking
+and OR reduction
+34.24
+24.67
+27.95
+1.39×
+Overlapping DMA
+transfers for the next chunk
+with computation
+24.64
+22.83
+7.35
+1.08×
+Using 64-bit loads and
+two-element FP32
+operations
+23.49
+18.87
+19.68
+1.24×
+LMM retention with
+separate sequential OR
+reduction
+31.97
+34.24
+−7.10
+0.93×
+Overall: initial to final
+implementation
+31.97
+18.87
+40.97
+1.69×
+Each row uses its own baseline.
+the speedup over NEON to 2.83×. These results support
+the potential of CGLA architectures as collision-checking
+accelerators within robot motion planners. Integrating this
+implementation with trajectory generation would allow its
+contribution to overall planning time to be evaluated.
+The CUDA implementation achieves lower latency and
+estimated PDP than the projected IMAX3 ASIC. Under the
+current energy model, matching the GPU’s PDP would require
+reducing accelerator kernel power by 76.03%, to approxi-
+mately one quarter of its current value, with projected latency
+and host power held fixed. This provides a quantitative target
+for future power optimization, including evaluation in a more
+advanced process technology. The present projection uses
+kernel-specific active power; incorporating accelerator power
+outside the recorded kernel intervals would further refine this
+assessment.
+B. Component Analysis
+Table IV evaluates the four optimizations described in
+Section III. Retaining sphere data and collision flags in LMM
+is compared with DDR transfers while fusion is enabled;
+fusing cylinder checking and OR reduction is compared with
+separate OR reduction while LMM retention is enabled. Over-
+lapping DMA transfers for the next chunk with computation
+is compared with synchronous loading using the same double
+buffering. For 64-bit loads and two-element FP32 operations,
+two-sphere processing is compared with one-sphere processing
+using the same 60-sphere padding.
+The component comparisons show that both data movement
+and arithmetic parallelism contribute to lower latency. Their
+effects also depend on how the kernels are organized. Retain-
+ing intermediate data in LMM while performing OR reduction
+sequentially in a separate kernel reduced transfer volume from
+37.84 MB to 9.52 MB, but increased E2E latency from 31.97
+ms to 34.24 ms relative to the initial implementation. Fusing
+cylinder checking and OR reduction then reduced latency
+to 24.67 ms while maintaining the same transfer volume.
+These results highlight the importance of jointly designing
+local-memory placement, kernel boundaries, and arithmetic
+parallelism.
+Across the development measurements, E2E latency falls
+from 31.97 ms for the initial implementation to 18.87 ms for
+the final implementation, a 40.97% reduction (1.69× speedup).
+This initial-to-final comparison uses separate measurement se-
+ries. Through collision checking, this study demonstrates and
+evaluates implementation strategies that exploit local memory
+and dataflow on a CGLA. These strategies provide guidance
+for mapping other applications that share data across kernels
+and repeatedly perform independent computations.
+VI. CONCLUSION AND FUTURE WORK
+This study presents the first implementation and evaluation
+of batched robot collision checking on a CGLA. The IMAX3
+FPGA implementation achieves lower latency than FCL and
+the NEON implementation under the evaluated conditions.
+Comparing the 28 nm ASIC projection with the CUDA im-
+plementation also establishes a kernel-power reduction target
+for achieving comparable PDP.
+Controlled comparisons of the optimizations show that re-
+alizing the benefit of reduced transfers through local-memory
+retention requires jointly designing the placement and par-
+allelism of subsequent computations. This finding provides
+guidance for mapping other applications that share data across
+kernels onto a CGLA.
+Future work will integrate and accelerate IK, trajectory
+generation, and collision checking on a CGLA, and compare
+the resulting system with parallel motion-generation systems
+such as cuRobo [4], using matched functionality and inputs
+and outputs. We will also evaluate motion generation under
+additional constraints, including joint velocity, acceleration,
+and torque limits.
+ACKNOWLEDGMENT
+This work was supported by the JST-ALCA-Next Program
+(Grant Number JPMJAN23F4) and JSPS KAKENHI (Grant
+No. 22H00515). We also acknowledge the activities of VDEC,
+The University of Tokyo, in collaboration with NIHON SYN-
+OPSYS G.K.
+REFERENCES
+[1] A. Aristidou, J. Lasenby, Y. Chrysanthou, and A. Shamir, “Inverse
+kinematics techniques in computer graphics: A survey,” Computer
+Graphics Forum, vol. 37, no. 6, pp. 35–58, 2018. [Online]. Available:
+https://doi.org/10.1111/cgf.13310
+[2] J. Pan, S. Chitta, and D. Manocha, “FCL: A general purpose library
+for collision and proximity queries,” in IEEE International Conference
+on Robotics and Automation (ICRA), 2012, pp. 3859–3866. [Online].
+Available: https://doi.org/10.1109/ICRA.2012.6225337
+[3] C. O’Sullivan and J. Dingliana, “Real-time collision detection and re-
+sponse using sphere-trees,” in Spring Conference on Computer Graphics,
+1999, pp. 83–92.
+
+
+[4] B. Sundaralingam, S. K. S. Hari, A. Fishman, C. Garrett, K. Van Wyk,
+V. Blukis, A. Millane, H. Oleynikova, A. Handa, F. Ramos, N. Ratliff,
+and D. Fox, “cuRobo: Parallelized collision-free minimum-jerk robot
+motion
+generation,”
+2023,
+arXiv:2310.17274.
+[Online].
+Available:
+https://doi.org/10.48550/arXiv.2310.17274
+[5] W.
+Thomason,
+Z.
+Kingston,
+and
+L.
+E.
+Kavraki,
+“Motions
+in
+microseconds
+via
+vectorized
+sampling-based
+planning,”
+in
+2024
+IEEE International Conference on Robotics and Automation (ICRA),
+Yokohama, Japan, 2024, pp. 8749–8756. [Online]. Available: https:
+//doi.org/10.1109/ICRA57147.2024.10611190
+[6] C. H. Huang, P. Jadhav, B. Plancher, and Z. Kingston, “pRRTC:
+GPU-parallel RRT-connect for fast, consistent, and low-cost motion
+planning,”
+in
+IEEE
+International
+Conference
+on
+Robotics
+and
+Automation
+(ICRA),
+2026,
+pp.
+5892–5899.
+[Online].
+Available:
+https://doi.org/10.1109/ICRA57385.2026.11696901
+[7] T. Akabe, V. T. D. Le, and Y. Nakashima, “IMAX: A power-efficient
+multilevel pipelined CGLA and applications,” IEEE Access, vol. 13,
+pp. 31 899–31 911, 2025. [Online]. Available: https://doi.org/10.1109/
+ACCESS.2024.3524415
+[8] T. Ando, Y. Eto, A. Takeuchi, and Y. Nakashima, “Efficient kernel
+mapping and comprehensive system evaluation of LLM acceleration on
+a CGLA,” IEEE Access, vol. 13, pp. 199 631–199 646, 2025. [Online].
+Available: https://doi.org/10.1109/ACCESS.2025.3636266
+[9] T. Ando, Y. Eto, and Y. Nakashima, “Implementation and evaluation
+of Stable Diffusion on a general-purpose CGLA accelerator,” in 2025
+IEEE 18th International Symposium on Embedded Multicore/Many-core
+Systems-on-Chip (MCSoC), 2025, pp. 752–759. [Online]. Available:
+https://doi.org/10.1109/MCSoC67473.2025.00120
+[10] T. Ando, Y. Eto, A. Takeuchi, and Y. Nakashima, “Design and
+evaluation of energy-efficient Whisper dot-product kernel offloading on
+a CGLA architecture,” Concurrency and Computation: Practice and
+Experience, vol. 38, no. 13, p. e70826, 2026. [Online]. Available:
+https://doi.org/10.1002/cpe.70826
+[11] D. T. Sang, R. Imamura, T. Akabe, and Y. Nakashima, “Energy
+consumption optimization of multi-dimensional U-Nets on CGLA,”
+IEEE Access, vol. 13, pp. 29 476–29 492, 2025. [Online]. Available:
+https://doi.org/10.1109/ACCESS.2025.3539417
+[12] K. Asahina, D. Kim, and Y. Nakashima, “IMAX-SpMM: An energy-
+efficient and dataflow-optimized SpMM kernel on CGLA for GNNs,”
+IEICE Transactions on Information and Systems, 2026, advance
+online publication. [Online]. Available: https://doi.org/10.1587/transinf.
+2026PAP0002
+[13] D. Kim and Y. Nakashima, “Optimizing matrix-vector operations
+with CGLA for high-performance approximate k-NN search,” IEEE
+Access, vol. 13, pp. 111 087–111 097, 2025. [Online]. Available:
+https://doi.org/10.1109/ACCESS.2025.3582825
+[14] T.
+Ando
+and
+Y.
+Nakashima,
+“Energy-oriented
+CGLA
+mapping
+of
+a
+memory-polynomial
+digital
+predistortion
+kernel,”
+2026,
+arXiv:2609.27438. [Online]. Available: https://doi.org/10.48550/arXiv.
+2609.27438
+[15] C. Chamzas, C. Quintero-Pe˜na, Z. Kingston, A. Orthey, D. Rakita,
+M. Gleicher, M. Toussaint, and L. E. Kavraki, “MotionBenchMaker:
+A tool to generate and benchmark motion planning datasets,” IEEE
+Robotics and Automation Letters, vol. 7, no. 2, pp. 882–889, 2022.
+[Online]. Available: https://doi.org/10.1109/LRA.2021.3133603
+[16] A. T. Le, K. Pompetzki, J. Carvalho, J. Watson, J. Urain, A. Biess,
+G. Chalvatzaki, and J. Peters, “Global tensor motion planning,” IEEE
+Robotics and Automation Letters, vol. 10, no. 7, pp. 7302–7309, 2025.
+[Online]. Available: https://doi.org/10.1109/LRA.2025.3575307
+[17] P. Huang, C. Gao, and J. Li, “VAMP-MR: Vector-accelerated motion
+planning and execution for multi-robot-arms,” arXiv:2607.13478, 2026,
+accepted at IROS 2026. [Online]. Available: https://doi.org/10.48550/
+arXiv.2607.13478
+[18] Kavraki Lab, “VAMP: Sphere-approximated Panda robot model,” Source
+repository,
+commit
+f067ade1e725ac170cec4cc8715b037aafae0266.
+[Online].
+Available:
+https://github.com/KavrakiLab/vamp/blob/
+f067ade1e725ac170cec4cc8715b037aafae0266/resources/panda/panda
+spherized.urdf
+[19] M. Humrick, “ARM Cortex-A72 architecture deep dive,” Tom’s
+Hardware, Jan. 2016, published January 11, 2016. Accessed November
+26, 2026. [Online]. Available: https://www.tomshardware.com/reviews/
+arm-cortex-a72-architecture,4424.html

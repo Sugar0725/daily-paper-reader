@@ -1,0 +1,3016 @@
+RIFT: How Faithfully Can Agents Reconstruct Interactive Worlds?
+Junhao Wu1∗
+Haoyun Yang1,2∗
+Yixiao Huo1
+Alex Zhou1,3
+Yongchao Chen1†
+1Tsinghua University
+2Chongqing University
+3University of Chinese Academy of Sciences
+∗Equal contribution
+†Corresponding author
+ Project Page
+§ GitHub
+Hugging Face
+ Leaderboard
+Coding Agents
+Simulators
+Real-to-sim
+Evaluation
+Bedroom
+Living Room
+Kitchen
+Conference Room
+Classroom
+Office
+Laboratory
+Storage
+Copy / Mail Room
+Lounge
+Household30
+Workplace70
+Standardization
+MuJoCo
+Isaac Sim
+SAPIEN
+Visual
+Structure
+Interaction
+Reproducibility
+ Real image
+Reconstruction reference
+Depth
+Parts
+TASKS
+CATEGORIES
+SIMULATORS
+From a single image
+to an interactive scene
+Figure 1. Overview of RIFT. Top. Our containerized pipeline evaluates six frontier coding agents alongside specialized
+baselines across three simulators. It scores single-image 3D reconstructions along four fidelity dimensions using hidden 3D
+layout, depth, and part references. Bottom. Representative photographs from RIFT100 span all ten indoor scene categories
+across Household30 and Workplace70.
+Abstract
+Reconstructing physically interactive 3D environments from a single casual photograph offers a low-cost path to
+scalable robot learning, yet requires inferring occluded cavities and part kinematics from static outer surfaces. Unlike
+open-loop specialized 3D methods, multimodal coding agents can now author simulation code and refine scenes in
+closed loop. Yet how faithfully these agents reconstruct interactive worlds remains unclear, as existing benchmarks
+focus on static visuals, isolated objects, or motion-revealing videos without testing real-robot usability. We introduce
+RIFT, 100 single-image tasks across ten indoor categories from 88 real laser-scanned rooms, evaluating six frontier
+coding agents and four single-image 3D methods in isolated containers across MuJoCo, Isaac Sim, and SAPIEN
+on appearance, structure, interaction, reproducibility, and simulated Franka manipulation. The strongest coding
+agent scores 50.72 to 56.62 out of 100, about five times the strongest single-pass baseline, and controlled ablations
+attribute this edge to 3D perception and error correction rather than scaffolding. Yet visually convincing and statically
+stable scenes still often fail under robot contact due to single-view 3D localization errors, dynamic locking, and
+handle-contact defects. On a bimanual Franka platform, policies fine-tuned in reconstructed scenes raise zero-shot
+contact manipulation mean success from 0.0% to 16.7%, and to 30.0% after multi-dimensional calibration.
+1
+arXiv:2611.41314v2  [cs.RO]  1 Dec 2026
+
+
+RIFT: How Faithfully Can Agents Reconstruct Interactive Worlds?
+1. Introduction
+Building large-scale, physically interactive 3D simulation
+environments is foundational for robot policy training, scal-
+able evaluation, and sim-to-real transfer. Compared with
+multi-view scanning, depth calibration, or interaction videos,
+a single casual indoor RGB photograph is ubiquitous and
+low-cost, offering a scalable entry point for environment gen-
+eration and interaction data collection. Yet reconstructing an
+interactive world from a single static image remains highly
+challenging, as the photograph typically shows only outer
+surfaces at rest such as closed cabinet doors and drawers
+without revealing occluded interior cavities or part motion.
+Supporting physical contact manipulation therefore requires
+moving beyond a visually similar static 3D model to si-
+multaneously recover accurate spatial layout, plausible part
+kinematics, and reliable contact properties.
+Most specialized 3D reconstruction methods follow
+a single-pass feed-forward paradigm that outputs closed
+static meshes or assembles preset templates, lacking sim-
+ulation feedback to resolve interpenetration and jammed
+parts [6, 12, 15, 23]. Meanwhile, general-purpose coding
+agents with strong visual understanding, spatial reasoning,
+and long-horizon coding capabilities have advanced rapidly,
+enabling them to directly author simulation code and re-
+fine scenes in closed loop from runtime feedback. Such
+on-demand simulation construction aligns naturally with
+single-view vision-language-action models and agentic con-
+trol. However, how faithfully general-purpose coding agents
+can reconstruct interactive worlds, and how much advantage
+they hold over traditional 3D reconstruction methods, still
+lacks a reliable benchmark. Most existing benchmarks stop
+at static visual evaluation without physical checks [16, 17],
+while the few that test physics remain confined to isolated ob-
+jects or motion-revealing videos [3, 24, 27], falling short of
+fairly comparing both paradigms and verifying downstream
+robot manipulation and real-world transfer.
+To address this gap, we introduce RIFT, the Reconstruc-
+tion and Interaction Fidelity Test for single-image interactive
+indoor scene reconstruction. To objectively evaluate hid-
+den spatial structure and kinematic parameters from a single
+static image, RIFT constructs 100 tasks across ten household
+and workplace categories from 88 real laser-scanned indoor
+rooms, annotating 908 oriented 3D furniture bounding boxes
+and 703 articulated parts as unified cross-simulator ground
+truth. All evaluations run in standardized containers isolated
+from ground truth under uniform resource quotas across
+MuJoCo [29], Isaac Sim [20], and SAPIEN [32], fairly com-
+paring closed-loop coding agents and single-pass baselines.
+RIFT separately quantifies visual appearance, spatial lay-
+out, physical interaction, and code reproducibility, pairing
+fine-grained failure diagnostics with simulated robot con-
+tact manipulation tests to verify operability while offering
+practical insights toward real-world policy transfer.
+In summary, our main contributions are threefold:
+• Cross-Simulator and Cross-Paradigm Benchmark. We
+establish RIFT to uniformly evaluate general-purpose cod-
+ing agents and specialized 3D baselines from a single un-
+calibrated image inside strictly isolated containers across
+MuJoCo, Isaac Sim, and SAPIEN on visual, structural,
+interactive, and clean-rebuild fidelity, with automated rank-
+ings matching blind pairwise human judgments of scene
+quality.
+• Paradigm-Gap Discovery and Bottleneck Diagnosis.
+Benchmarking six frontier coding agents and four spe-
+cialized baselines with controlled harness and reasoning-
+effort ablations, including a Bash-only minimal harness,
+we show that the strongest closed-loop agent outperforms
+the best single-pass method by about fivefold via intrin-
+sic 3D perception and error correction rather than outer
+scaffolding, while top scores barely above 50 expose uni-
+versal bottlenecks in metric 3D grounding and dynamic
+collider self-locking.
+• Embodied Operability and Zero-Shot Real-World
+Transfer. We pair simulated Franka Panda contact tests
+that isolate reachability and handle slippage with physi-
+cal bimanual Franka Research 3 trials, raising zero-shot
+mean success from 0.0% for the unfinetuned policy to
+16.7% on raw agent reconstructions and 30.0% after multi-
+dimensional calibration.
+2. Related Work
+2.1. Single-Image 3D and Interactive
+Reconstruction
+In reconstructing real-world scenes for embodied training
+and interaction data collection, DRAWER [31] and Phys-
+Twin [13] rely on multi-view scans or interaction videos
+to build interactive environments, yet heavy capture work-
+flows limit scalable deployment and motivate single-image
+inputs. For single-image reconstruction, URDFormer [6]
+and ACDC [7] assemble movable scenes by matching para-
+metric articulated templates or retrieving external 3D assets,
+yet preset models struggle to faithfully recover diverse in-
+door geometry. To move beyond preset templates, recent
+feed-forward methods directly recover 3D structure from
+images, as SAM 3D Objects [23] and MIDI [12] generate ob-
+ject meshes and multi-object layouts while PhysGen3D [4],
+SINGAPO [18], and Particulate [15] further add collision
+estimation and part-level joint prediction. However, lacking
+runtime feedback from a physics simulator, such single-pass
+open-loop methods cannot complete occluded cavities and
+handles or iteratively repair interpenetration, instability, and
+jammed joints, falling short of building faithful and directly
+operable simulation environments from a single image.
+2
+
+
+RIFT: How Faithfully Can Agents Reconstruct Interactive Worlds?
+Table 1. Comparison of RIFT with representative interactive reconstruction methods and scene-coding benchmarks. Rows are
+grouped into specialized reconstruction pipelines and coding-agent benchmarks, where ✓indicates explicit coverage, • partial coverage,
+and ✗not reported. Full coverage under the fidelity and diagnosis columns requires direct quantitative evaluation against ground truth,
+contact-physics verification beyond kinematics, and categorized failure breakdowns, respectively. Cross-Simulator and Cross-Paradigm
+denote evaluation across multiple physics engines and unified benchmarking of specialized methods alongside coding agents, while
+Real-World Utility indicates validation on physical robot hardware.
+Work
+Input
+Visual
+Fidelity
+Structural
+Fidelity
+Interaction
+Fidelity
+Error
+Diagnosis
+Cross-
+Simulator
+Cross-
+Paradigm
+Real-World
+Utility
+URDFormer [6]
+Single image
+✗
+✓
+•
+✗
+✗
+✗
+✓
+DRAWER [31]
+Video
+✓
+✓
+•
+•
+✗
+✗
+✓
+BVB [28]
+Video
+✓
+•
+✗
+•
+✗
+✗
+✗
+SceneActBench [36] Multi-view + cameras
+✓
+✓
+•
+•
+✗
+✗
+✗
+LEGO-Bench [16]
+Single image + cameras
+✓
+✓
+•
+✓
+✗
+✗
+✗
+PhysCodeGym [24] Video
+✓
+•
+✓
+✓
+✗
+✗
+✗
+Video2World [27]
+Embodied video
+•
+✓
+✓
+✓
+✓
+✗
+✗
+RIFT, ours
+Single image
+✓
+✓
+✓
+✓
+✓
+✓
+✓
+2.2. Programmatic and Agentic Simulation
+Construction
+To overcome the physical bottlenecks of open-loop recon-
+struction, recent works represent scene geometry, joints, and
+dynamics directly as executable code, leveraging foundation
+models and agents to build simulation environments. For
+synthetic scenes, Infinigen Indoors [21] and Holodeck [34]
+arrange assets via procedural rules or language instructions,
+while RoboGen [30] and GenSim2 [11] prompt multimodal
+models to author articulated task code, yet all target open-
+ended virtual generation rather than faithfully reconstructing
+a specific real photograph. For observation-grounded recon-
+struction, Real2Code [19], Articulate-Anything [14], and
+Articraft [37] pair visual feedback with code generation to
+recover joints, though only for isolated objects. Although
+Agentic Real2Sim [5] and SceneAgent [10] chain segmenta-
+tion, retrieval, and assembly to reach full scenes, they still
+rely on multi-view inputs, external 3D asset banks, or cus-
+tom interfaces. By contrast, general-purpose multimodal
+coding agents can bypass external asset libraries and custom
+pipelines to write native simulation code directly from a
+single image and debug in closed loop, though their true ca-
+pability boundaries without explicit 3D shape priors remain
+unclear.
+2.3. Related Benchmarks
+Systematically evaluating the geometric fidelity and physical
+interactability of generated scenes has become essential, and
+Table 1 compares representative methods and benchmarks.
+Most existing benchmarks evaluate visual or static geometric
+quality inside graphics software, spanning open-ended or
+single-image modeling in Frontier3DBench [17] and LEGO-
+Bench [16], posed multi-view scenes in SceneActBench [36],
+and videos in BVB [28] and 4DCodeBench [25]. Check-
+ing only surface shapes, renders, or scripted replay with-
+out physics-simulator verification leaves unstable centers
+of mass, jammed doors, and missing cavities undetected.
+Among physics-based benchmarks, Artisan [3] evaluates
+joint motion and manipulation only on isolated objects de-
+tached from room layout and clearance constraints, while
+PhysCodeGym [24] and Video2World [27] cover full scenes
+from videos that already reveal motion trajectories rather
+than inferring occluded interiors and kinematics from a sin-
+gle closed-door photograph.
+Existing benchmarks also typically support only a single
+backend, lack a unified comparison between coding agents
+and traditional 3D methods, and omit real-robot verification.
+As shown in Table 1, RIFT evaluates both classes of meth-
+ods from a single uncalibrated image across three physics
+engines, jointly measuring visual, structural, and physical
+interaction fidelity while localizing fine-grained errors. Com-
+bining simulated manipulation with physical robot trials, it
+further tests real-world sim-to-real transferability.
+3. RIFT: Reconstruction and Interaction
+Fidelity Test
+As illustrated in Figure 1, RIFT is a single-image interac-
+tive indoor scene reconstruction benchmark spanning Mu-
+JoCo [29], Isaac Sim [20], and SAPIEN [32]. Combining
+standardized evaluation with simulated robot manipulation
+tests, it aims to systematically measure general-purpose cod-
+ing agents and specialized 3D reconstruction methods across
+visual, structural, physical interaction, and reproducibility di-
+mensions, offering practical insights into a viable path from
+single-image reconstruction to real-world policy transfer.
+3.1. Task Definition
+Given a single uncalibrated indoor RGB photograph and
+a target simulator, an evaluated system must reconstruct
+a visually consistent, physically stable, and interactive 3D
+3
+
+
+RIFT: How Faithfully Can Agents Reconstruct Interactive Worlds?
+scene without depth maps, camera parameters, or external
+3D asset libraries. From the single view, the system must
+recover camera parameters, metric scale, and 3D layout,
+complete furniture cavities for gravitational stability, and
+build accurate joints, colliders, and handles on doors and
+drawers for interpenetration-free grasping and motion. Each
+submission includes a directly loadable scene, a structured
+semantic specification, and offline-reproducible build code.
+3.2. Task Sets and Reference Construction
+Task sources and composition. As shown in Figure 2,
+RIFT100 selects 100 single-image tasks from 88 real laser-
+scanned indoor rooms evenly spanning ten space categories,
+comprising Household30 from three residential categories
+in ARKitScenes [1] and Workplace70 from seven office and
+institutional categories in ScanNet++ v2 [35] and MuSH-
+Room [22]. Candidate images are filtered for sharpness,
+exposure, and camera-to-scan alignment, while laser scans,
+calibrated camera parameters, and ground-truth annotations
+are hidden from evaluated systems and used only by the
+backend evaluator.
+Hidden reference annotations. Each task pairs with a
+frozen three-layer reference package shared across all three
+simulators. The scene geometry layer projects the laser-
+scanned mesh through the calibrated camera to produce
+aligned depth and room-surface references. The object lay-
+0
+20
+40
+60
+80
+Kitchen
+Living room
+Bedroom
+Laboratory
+Storage room
+Office
+Copy/mail room
+Classroom
+Conference room
+Lounge
+79
+70
+47
+48
+39
+37
+36
+23
+34
+18
+30
+30
+18
+20
+15
+22
+14
+18
+11
+27
+Source: ARKitScenes
+Sources: ScanNet++ v2 & MuSHRoom
+Household30
+Workplace70
+Revolute (124)
+Prismatic (199)
+Furniture boxes (313)
+Figure 2. Category composition and scored annotation density
+of RIFT100. Ten indoor categories of 10 tasks each are grouped
+into Household30 and Workplace70. Stacked upper bars report
+124 revolute and 199 prismatic scored parts, 323 in total, while
+gray lower bars report 313 scored 3D furniture boxes in total; full
+statistics appear in Supplementary Sec. A.1.
+out layer refits oriented 3D furniture and appliance boxes
+against scanned surfaces to centimeter accuracy and anno-
+tates tabletop small-item support, totaling 908 3D boxes and
+919 support relations with 313 primary visible boxes scored.
+The part articulation layer specifies kinematic parame-
+ters and handle geometry, refined from SceneFun3D [8] for
+household scenes and annotated on laser scans with Articu-
+late3D [9] cross-checks for workplace scenes, totaling 282
+revolute and 421 prismatic joints across 703 movable parts
+with up to 46 per image and 323 unobstructed camera-facing
+parts scored.
+Quality control. All references pass automated geometric
+checks and multi-stage independent blind reviews before
+checksum locking, and are validated via progressive bench-
+mark scenes from bare room shells to full articulated ground
+truth to verify monotonic scorer response, see Supplemen-
+tary Secs. A.1 and A.2.
+3.3. Evaluation Protocol and Metrics
+Isolated execution and clean rebuild. As shown in Figure 3,
+every run executes inside an isolated container under uniform
+hardware quotas, mounting no ground truth and restricting
+outbound traffic solely to the designated model inference
+endpoint. Agents invoke native tools to author scene code
+and refine it in closed loop via in-container view rendering,
+physical stability checks, and public robot self-check scripts.
+Upon completion or timeout, the system freezes the saved
+scene and logs, reruns the submitted script from scratch
+inside a fresh offline container, and evaluates both artifacts,
+with resource budgets in Sec. 4.1.
+Composite quality score. Table 2 summarizes the seven
+scoring components corresponding to the three fidelity di-
+mensions in Figure 3. The composite quality score is
+S = 100 Qw P 1 + C
+2
+κ(e),
+Qw =
+P
+i∈I wiqi
+P
+i∈I wi
+, (1)
+where q = (J, O, L, A) with weights w = (6, 4, 4, 3) prior-
+itizes articulated interaction and 3D geometry over surface
+Table 2. Scoring components in RIFT. A, O, L, and J form the
+weighted quality term, while physical validity P, completeness C,
+and scale correction κ(e) act as multiplicative adjustment factors.
+Component
+Evaluation target
+Appearance A
+Color and edge agreement
+Object geometry O
+Matching, position, size, shape
+Spatial layout L
+Depth and floor occupancy
+Articulation J
+Joint accuracy and motion
+Physical validity P
+Stability, contacts, densities
+Completeness C
+Interior and handle geometry
+Scale correction κ(e)
+Global scale error
+4
+
+
+RIFT: How Faithfully Can Agents Reconstruct Interactive Worlds?
+1 Task setup
+Task set
+Photograph
+Task brief
+Simulator
+Scene input
+2 Agent execution
+Coding agent
+Docker
+Code
+Simulate
+Inspect
+Feedback
+3 Submission & evaluation
+Freeze artifacts
+Scene
+Assets
+Build code
+Saved scene
+Clean rebuild
+Hidden reference
+4 Scoring dimensions
+Visual Fidelity
+Structural Fidelity
+Interaction Fidelity
+Efficiency metrics
+Tokens
+Time
+Tool calls
+Effective code volume
+Cost
+Figure 3. Evaluation protocol for coding agents in RIFT. 1. Task setup provides the input image, brief, and target simulator. 2. The coding
+agent iterates via coding, simulation, and inspection inside an isolated Docker container. 3. Both the frozen saved scene and an offline clean
+rebuild are evaluated against hidden references. 4. Scoring quantifies visual, structural, and interaction fidelity while logging five efficiency
+metrics, shown at the bottom.
+appearance, and I indexes applicable task terms while omit-
+ting J when no scored articulated parts exist. Multiplicative
+terms P, (1 + C)/2 ∈[0.5, 1], and κ(e) ∈[0.7, 1] from
+the global scale log error e prevent unstable, cavity-missing,
+or mis-scaled scenes from scoring high via local geometry
+alone.
+Reproducibility, failure diagnostics, and robot manip-
+ulation. Evaluating the frozen and offline-rebuilt scenes
+under Eq. (1) yields Sfrozen and Srebuilt, assigning zero upon
+load or rebuild failure so their gap measures code repro-
+ducibility. The evaluator also computes eight fine-grained
+failure rates and runs independent simulated Franka Panda
+handle-grasping and opening tests across all 323 scored parts
+to verify contact operability, while logging active time, to-
+kens, tool calls, and code lines, see Supplementary Secs. B.3
+and C.3.
+4. Experiments and Analysis
+4.1. Experimental Setup
+We evaluate the two system classes in Table 3 across Mu-
+JoCo [29], Isaac Sim [20], and SAPIEN [32]. They com-
+prise six frontier coding agents under their native harnesses
+alongside four specialized single-image 3D baselines: static
+rigid SAM 3D Objects [23], and articulated or multi-object
+SAM 3D Objects with Particulate [15], URDFormer [6], and
+MIDI [12]. Each specialized baseline takes only the single
+input image with official weights and default settings, pass-
+ing through a shared segmentation and depth front end and
+unified physics exporter that aligns coordinates and metric
+scale without altering predicted geometry for fair scoring.
+Each agent run receives the required GPU resources and
+a 240-minute active-time budget, saving workspace check-
+points every 15 minutes. Main experiments and failure diag-
+nostics evaluate all 100 tasks of RIFT100, while ablations
+use the 30-task Ablation30 with three tasks per category.
+Main tables report the stricter Code-Rebuilt Score Srebuilt for
+coding agents alongside compiled scene scores for special-
+ized baselines without build scripts, with exact versions and
+configurations in Supplementary Sec. C.1.
+4.2. Main Results
+Table 3 shows that single-image interactive reconstruction
+behaves fundamentally as feedback-driven constraint satis-
+faction rather than single-pass perception. Equipped with in-
+container rendering inspection and physics checks, general-
+purpose coding agents outperform specialized baselines
+across all three simulators, as Claude Opus 5.5 reaches 50.72
+to 56.62 and exceeds the best specialized baseline SAM 3D
+Objects by about fivefold on the three-simulator mean of
+52.81 versus 10.52, ahead of GPT-6 Astra and the remaining
+four agents. Conversely, Particulate, MIDI, and URDFormer
+consistently trail static SAM 3D Objects because open-loop
+part splitting and assembly compound physical mismatches,
+while top scores barely above 50 confirm that single-image
+interactive reconstruction remains far from solved.
+Unlike specialized baselines that remain invariant across
+engines through a unified export pipeline, agents authoring
+native simulator code are directly constrained by low-level
+interface friction. Five of six agents peak on MuJoCo with
+its clean declarative hierarchy and lose 2.2 to 7.3 points on
+the verbose OpenUSD schemas of Isaac Sim or imperative
+assembly APIs of SAPIEN, whereas GPT-6 Astra peaks at
+41.57 on Isaac Sim yet still drops to 37.62 on SAPIEN.
+Across scene morphologies, the two paradigms exhibit
+opposite domain preferences. Leading coding agents score
+substantially higher on the orthogonal, modular workspaces
+of Workplace70 than on cluttered Household30, whereas
+per-object prior-based SAM 3D Objects edges ahead on
+Household30, highlighting natural complementarity between
+symbolic code compositionality and learned 3D shape priors.
+Viewed alongside construction cost, closed-loop coding
+agents trade 1.5 to 2.6 active hours and 59k to 330k out-
+put tokens per task for interactive fidelity compared with
+seconds for feed-forward inference. Yet higher test-time
+compute does not guarantee higher quality: Claude Opus 5.5
+5
+
+
+RIFT: How Faithfully Can Agents Reconstruct Interactive Worlds?
+Table 3. Main reconstruction results across physics simulators and task sets. Each simulator block reports mean scores across RIFT100,
+Household30, and Workplace70, using the strict Code-Rebuilt Score Srebuilt for coding agents and compiled-scene scores for specialized
+baselines marked with slashes under Harness. Best and second-best scores per column are bolded and underlined, and component-level
+breakdowns appear in Supplementary Sec. C.2.
+Model / Method
+Harness
+MuJoCo ↑
+Isaac Sim ↑
+SAPIEN ↑
+Overall
+Household
+Workplace
+Overall
+Household
+Workplace
+Overall
+Household
+Workplace
+General-purpose coding agents
+Claude Opus 5.5
+Claude Code
+56.62
+50.53
+59.23
+51.10
+46.24
+53.18
+50.72
+43.96
+53.61
+GPT-6 Astra
+Codex
+39.52
+23.36
+46.45
+41.57
+37.09
+43.49
+37.62
+25.32
+42.90
+Kimi K3.1 Pro
+Kimi Code
+26.29
+21.98
+28.14
+23.55
+18.76
+25.60
+26.01
+21.51
+27.94
+DeepSeek-V4.1-Flash-1017
+DSH
+22.36
+17.79
+24.31
+20.21
+12.83
+23.37
+22.31
+15.45
+25.25
+GLM 5.3 Flash
+ZCode
+22.55
+18.76
+24.17
+16.81
+13.71
+18.14
+17.23
+13.57
+18.79
+MiniMax M3.1-Flash
+MiniMax Code
+18.76
+19.10
+18.62
+11.43
+10.05
+12.03
+16.37
+17.39
+15.94
+Specialized 3D reconstruction methods
+SAM 3D Objects
+/
+10.56
+11.44
+10.19
+10.56
+11.43
+10.18
+10.44
+11.12
+10.14
+SAM 3D Objects + Particulate
+/
+6.76
+5.37
+7.35
+6.63
+5.06
+7.31
+6.75
+5.39
+7.33
+MIDI
+/
+4.51
+3.18
+5.09
+4.49
+3.17
+5.06
+4.53
+3.19
+5.10
+URDFormer
+/
+2.60
+1.32
+3.14
+2.61
+1.32
+3.17
+2.51
+1.16
+3.09
+more than doubles the scores of DeepSeek-V4.1-Flash-1017
+and GLM 5.3 Flash while using less active time and fewer
+output tokens. Accurately translating visual and physical
+discrepancies into targeted code edits is thus the decisive
+watershed.
+Figure 4 shows this gap on an office photograph.
+DeepSeek-V4.1-Flash-1017 and GLM 5.3 Flash produce
+coarse block assemblies at the wrong scale, with misplaced
+chairs and incomplete cabinets. Claude Opus 5.5 and GPT-6
+Astra recover the room layout, the desk with its monitors,
+the office chairs, and the low cabinets along the walls. The
+checkpoints of GPT-6 Astra show how such a scene is built.
+By 30 min, the agent has a loadable room shell and a coarse
+desk layout. At 60 min and 90 min, visual and physical
+checks guide it to refine the chairs, monitors, cabinets, and
+handles.
+4.3. Controlled Ablations
+Each agent in Table 3 runs under its native harness, so its
+score mixes model capability with harness design. Table 4
+separates the two on Ablation30 with two controls. The first
+runs the other models under Claude Code, the harness of
+the leading model. The second uses mini-SWE-agent [26,
+33], a minimal loop that gives the model a single Bash tool
+and an uncompressed conversation history. Supplementary
+Table S4 lists the settings of every harness. Under Claude
+Code, the other three models average 17.97 to 43.82 across
+simulators, remaining well below the 56.12 of Claude Opus
+5.5. Even when stripped down to a single Bash tool in mini-
+SWE-agent, GPT-6 Astra, DeepSeek-V4.1-Flash-1017, and
+GLM 5.3 Flash still reach 42.49, 25.37, and 22.42 without
+performance collapse. The paradigm advantage and the lead
+of Claude Opus 5.5 therefore stem mainly from intrinsic 3D
+Table 4. Harness ablations on Ablation30. Each entry reports
+the mean Code-Rebuilt Score Srebuilt across 30 stratified tasks under
+each model’s native harness, the shared Claude Code harness, and
+the Bash-only mini-SWE-agent loop; the highest mean within each
+model block is bolded.
+Model
+Harness
+MuJoCo↑
+Isaac↑
+SAPIEN↑
+Mean↑
+Claude Opus 5.5 Claude Code
+58.26
+56.03
+54.07
+56.12
+Codex
+39.44
+41.54
+38.14
+39.71
+Claude Code
+43.26
+43.94
+44.28
+43.82
+GPT-6 Astra
+mini-SWE-agent
+41.46
+44.58
+41.44
+42.49
+DSH
+20.01
+23.80
+24.02
+22.61
+Claude Code
+33.83
+24.21
+25.63
+27.89
+DeepSeek-V4.1-
+Flash-1017
+mini-SWE-agent
+27.95
+25.57
+22.58
+25.37
+ZCode
+23.43
+17.59
+19.58
+20.20
+Claude Code
+20.60
+17.53
+15.80
+17.97
+GLM 5.3 Flash
+mini-SWE-agent
+26.31
+26.74
+14.20
+22.42
+Table 5.
+Reasoning-effort ablation on Ablation30.
+Three-
+simulator mean Code-Rebuilt Score Srebuilt under each native CLI
+harness across supported effort levels, with the default High setting
+shaded, the best level per model bolded, and dashes marking un-
+supported levels.
+Model
+Minimal
+Low
+Medium
+High
+XHigh
+Max
+Ultra
+GPT-6 Astra
+–
+37.19
+36.39
+39.71
+46.46
+47.78
+48.90
+DeepSeek-V4.1-
+Flash-1017
+21.63
+23.10
+22.16
+22.61
+22.32
+24.91
+–
+GLM 5.3 Flash
+–
+12.41
+–
+20.20
+–
+12.97
+–
+perception and error correction rather than outer scaffolding.
+Harness design still shapes how models exercise that ca-
+pability. Structured tools and frequent checks in Claude
+Code lift GPT-6 Astra from 39.71 to 43.82 and DeepSeek-
+6
+
+
+RIFT: How Faithfully Can Agents Reconstruct Interactive Worlds?
+Reference image
+DeepSeek-V4.1-Flash-1017
+30 min
+GLM5.3 Flash
+60 min
+Opus 5.5
+90 min
+GPT-6
+Final
+Figure 4. Qualitative model comparison and checkpoint progression. Final reconstructions across four coding agents appear in the top
+row, and intermediate 30-, 60-, and 90-minute checkpoints for GPT-6 Astra appear below up to the shared final scene boxed on the right.
+V4.1-Flash-1017 from 22.61 to 27.89 across all three sim-
+ulators to their highest overall means, yet lower GLM 5.3
+Flash from 20.20 to 17.97 on every engine. Meanwhile, re-
+taining uncompacted history in mini-SWE-agent edges past
+native harnesses on MuJoCo and Isaac Sim, whereas ver-
+bose imperative scripts on SAPIEN pull GLM 5.3 Flash and
+DeepSeek-V4.1-Flash-1017 down from 19.58 and 24.02 to
+14.20 and 22.58.
+Table 5 varies the reasoning effort per turn, with per-
+simulator scores in Supplementary Table S5. More reasoning
+does not help every model. GPT-6 Astra rises from 36.39
+and 37.19 at Medium and Low through 39.71 at High to
+46.46 through 48.90 at XHigh through Ultra. DeepSeek-
+V4.1-Flash-1017 stays between 21.63 and 24.91 across all
+levels. GLM 5.3 Flash peaks at 20.20 under High and falls
+to 12.97 at Max, where long reasoning in each turn leaves
+fewer turns for refinement. Supplementary Sec. C.3 reports
+resource usage and quality over time.
+4.4. Failure Diagnosis
+Deterministic clean-environment code reproduction is no
+longer the primary bottleneck limiting top agents near 50
+points, isolating the core deficit to 3D geometric and physical
+modeling. Across Table 3 and Supplementary Table S3,
+four of six coding agents achieve zero invalid submissions
+and zero offline rebuild failures across all engines, while
+DeepSeek-V4.1-Flash-1017 incurs 2.0% to 6.0% rebuild
+failures, MiniMax M3.1-Flash incurs 5.0% to 15.0% invalid
+or unrebuildable runs, and Sfrozen −Srebuilt gaps stay within
+1 point for every model.
+Figure 5 exposes a sharp divide between semantic instan-
+tiation and metric 3D grounding. Claude Opus 5.5 lowers
+object and part omission to 11.1% and 4.5% versus 44.8%
+to 100.0% on specialized baselines. On matched elements,
+however, position and joint error rates remain universally
+high at 75.4% to 100.0% across all systems, reflecting both
+Obj.
+Omit ↓
+Pos.
+Err. ↓
+Part
+Omit ↓
+Joint
+Err. ↓
+Motion
+Fail ↓
+Rest
+Pen. ↓
+Claude Opus 5.5
+Kimi K3.1 Pro
+DeepSeek-V4.1-
+Flash-1017
+GPT-6 Astra
+GLM 5.3 Flash
+MiniMax M3.1-Flash
+SAM 3D Objects
+SAM 3D +
+Particulate
+URDFormer
+MIDI
+11.1
+75.4
+4.5
+75.5
+9.5
+0.0
+27.7
+91.6
+26.4
+96.8
+30.0
+0.7
+38.4
+92.4
+33.1
+95.7
+37.6
+0.0
+20.0
+80.9
+17.4
+87.7
+10.9
+0.3
+41.9
+93.5
+38.1
+96.4
+41.7
+2.4
+44.1
+91.9
+41.3
+97.0
+30.5
+9.9
+44.8
+95.2
+100.0
+--
+--
+0.0
+44.8
+93.6
+79.4
+100.0
+88.0
+83.8
+84.3
+87.8
+78.9
+100.0
+83.3
+11.0
+75.5
+98.6
+100.0
+--
+--
+0.0
+0
+20
+40
+60
+80
+100
+Failure Rate (%)
+Figure 5. Failure diagnostics averaged across simulators. Each
+cell reports the mean percentage failure rate across MuJoCo, Isaac
+Sim, and SAPIEN on frozen submissions across six metrics: object
+omission Obj. Omit, matched-object position error Pos. Err., part
+omission Part Omit, matched-part joint error Joint Err., actuation
+failure Motion Fail, and static rest interpenetration Rest Pen. Dashes
+denote metrics not applicable to static baselines, and per-simulator
+breakdowns appear in Supplementary Table S3.
+multimodal limits in lifting 2D pixels to metric 3D poses
+and axes and the inherent single-view ambiguity of cabinet
+depth, hinge side, and internal slides behind closed doors.
+Static geometric consistency does not guarantee dynamic
+operability. Through in-container settling checks, most cod-
+ing agents keep static rest penetration between 0.0% and
+2.4% compared with 83.8% on open-loop Particulate, yet
+7
+
+
+RIFT: How Faithfully Can Agents Reconstruct Interactive Worlds?
+Claude
+Opus 5.5
+Kimi
+K3.1 Pro
+DeepSeek-
+V4.1-F1017
+GLM 5.3
+Flash
+GPT-6
+Astra
+MiniMax
+M3.1-F
+0
+20
+40
+60
+80
+100
+Score / Rate (%)
+82.6
+70.9
+61.9
+59.7
+81.3
+51.2
+95.5
+72.8
+60.1
+59.0
+82.6
+53.6
+84.0
+66.7
+58.1
+52.9
+72.7
+42.4
+82.0
+63.2
+55.6
+45.0
+69.7
+39.3
+Appearance (A)
+Part Match (%)
+Robot Open (%)
+Grip Open (%)
+Figure 6. Visual appearance vs. simulated robot manipulation.
+Three-simulator means on RIFT100 under clean rebuilds for the
+six evaluated coding agents, comparing Appearance A against Part
+Match, total Franka Panda opening rate Robot Open across 323
+ground-truth parts, and pure gripper-only opening rate Grip Open
+without attach fallback.
+under controlled torque actuation, over 80% of matched
+parts in specialized articulated baselines jam, non-Opus cod-
+ing agents suffer 10.9% to 41.7% motion failure, and even
+Claude Opus 5.5 reaches 19.5% on Isaac Sim. Minute door-
+frame clearance collisions, off-axis hinges, and inverted joint
+limits remain dormant at rest and surface as collider self-
+locking only during motion, foreshadowing stricter failures
+under physical robot contact.
+4.5. Visual Fidelity vs. Embodied Operability
+Visual appearance fidelity substantially overestimates em-
+bodied robot operability, as convincing 2D renders alone fail
+to support reliable physical manipulation. Figure 6 juxta-
+poses 2D appearance scores against simulated Franka Panda
+opening rates across all 323 ground-truth parts. Although
+Kimi K3.1 Pro, DeepSeek-V4.1-Flash-1017, and GLM 5.3
+Flash achieve appearance scores of 70.9, 61.9, and 59.7, all
+six evaluated agents suffer a consistent two-stage drop from
+Part Match to Robot Open and Grip Open, falling even on
+Claude Opus 5.5 from 95.5% to 84.0% and 82.0%.
+Simulated robot manipulation further isolates two hidden
+physical failure layers missed by both 2D rendering and
+direct joint-torque checks, namely macro workspace reach-
+ability and micro handle contact geometry. The first drop
+from Part Match to Robot Open reflects not only internal
+joint jamming but also nearby furniture obstructing arm base
+placement and off-axis arcs extending beyond arm reacha-
+bility. Removing kinematic attach fallback reveals a further
+drop to pure parallel-jaw Grip Open, such as from 52.9% to
+45.0% on GLM 5.3 Flash. This gap exposes handle slippage
+caused by missing, shallowly recessed, or overly thin pulls,
+anticipating the alignment errors and limit stops observed
+during real-world transfer in Sec. 4.7.
+Table 6. Blind pairwise human preferences and matched au-
+tomated RIFT scores across six coding agents. Each model
+receives 100 votes per question across 150 pairs on 10 MuJoCo
+tasks, alongside mean Srebuilt on the identical 60 submissions.
+Q1: Scene
+Q2: Robot
+Auto.
+Model
+W/L/T
+Win%↑
+W/L/T
+Win%↑
+RIFT↑
+Claude Opus 5.5
+75/6/19
+92.59
+48/19/33
+71.64
+66.22
+GPT-6 Astra
+66/9/25
+88.00
+52/5/43
+91.23
+42.01
+Kimi K3.1 Pro
+49/25/26
+66.22
+36/26/38
+58.06
+29.84
+DeepSeek-V4.1-
+Flash-1017
+26/49/25
+34.67
+18/38/44
+32.14
+28.34
+GLM 5.3 Flash
+9/69/22
+11.54
+12/47/41
+20.34
+22.35
+MiniMax M3.1-Flash
+4/71/25
+5.33
+10/41/49
+19.61
+12.81
+4.6. Agreement with Human Judgment
+We check whether RIFT scores agree with human judgment
+through a double-blind pairwise study. The study covers
+all six native coding agents on 10 MuJoCo tasks, giving
+15 model pairs per photograph and 150 pairs in total. Five
+raters each judge 60 pairs in an offline browser interface,
+so every pair receives two independent judgments and the
+study collects 300 comparisons. Each submission appears
+as an anonymized evidence sheet with six rows: camera
+overlays, collision geometry, top-down layouts with parts
+closed and open, per-part articulation, an oblique overview,
+and simulated Franka Panda rollouts. Left and right positions
+are randomized for each rater. Raters vote win, loss, or tie
+on two questions, Scene Reconstruction Quality as Q1 and
+Robot Manipulation Readiness as Q2, and we rank models
+by their win rate over non-tied votes.
+Table 6 compares the votes with RIFT scores on the same
+60 submissions. For Q1, the two rankings are identical. RIFT
+scores fall from 66.22 for Claude Opus 5.5 to 12.81 for Min-
+iMax M3.1-Flash, and human win rates fall from 92.59%
+to 5.33% in the same order, giving Spearman ρ = 1.00
+and Kendall τ = 1.00 at p = 0.0028. For Q2, the rank
+correlation is ρ = 0.94 at p = 0.0048. Here GPT-6 Astra
+ranks above Claude Opus 5.5 with win rates of 91.23% and
+71.64%, which matches its higher simulated Robot Open rate
+of 93.8% versus 68.8% on the 16 scored parts. Raters also
+agree less with each other on Q2. Exact agreement drops
+from 69.3% to 48.0%, and κ drops from [0.396, 0.686] to
+[−0.147, 0.384]. Sub-centimeter clearances and grasp con-
+tact are hard to judge from renders, whereas RIFT measures
+them directly in simulation. Supplementary Sec. C.5 gives
+the full protocol and statistics.
+4.7. Real-World Robot Validation
+As shown in Figure 7, we conduct controlled trials on a bi-
+manual Franka Research 3 platform across two real cabinets
+and three contact tasks to test whether single-image agent
+reconstructions can support zero-shot sim-to-real transfer
+8
+
+
+RIFT: How Faithfully Can Agents Reconstruct Interactive Worlds?
+(a) Real-to-sim reconstruction
+(b) Sim-to-real validation
+Real scene
+Agent-reconstructed
+Human-refined
+Pull
+Pull
+Grasp
+Grasp
+Initial
+Open the cabinet drawer
+Initial
+Close the cabinet’s lower drawer
+Initial
+Contact
+Push
+Open the cabinet door
+→
+→
+(s, a) trajectories
+→
+Robot
+Policy π →
+Agent Scene
+Reconstruction
+Data Collection & 
+ Training in Simulation
+Zero-Shot Deployment
+in the Real World
+From Reconstruction to Deployment
+Figure 7. Real-to-sim-to-real validation on a physical bimanual Franka platform. Panel a: External reference photographs alongside
+raw Agent-reconstructed MuJoCo scenes built by GPT-6 Astra with Codex, Human-refined counterparts, and the end-to-end deployment
+pipeline. Third-person views are shown solely for visual comparison. Panel b: Zero-shot real-robot rollouts across three contact tasks:
+opening the wooden cabinet’s upper drawer and lower hinged door, and closing the organizer’s lower drawer.
+Table 7. Simulation vs. zero-shot real-robot manipulation. Suc-
+cess rates of the deployed 10,000-step π0.5 checkpoints in their
+training scenes with 100 seeds per task and on the physical biman-
+ual Franka Research 3 platform with 10 trials per task.
+Policy
+Open
+Open
+Close
+Mean
+Drawer ↑
+Door ↑
+Drawer ↑
+% ↑
+In-domain simulation, % over 100 seeds per task
+π0.5 + Agent-recon.
+100.0
+43.0
+37.0
+60.0
+π0.5 + Human-refined
+82.0
+38.0
+31.0
+50.3
+Zero-shot real-robot, successes of 10 trials and mean %
+Unfinetuned π0.5
+0/10
+0/10
+0/10
+0.0
+π0.5 + Agent-recon.
+2/10
+1/10
+2/10
+16.7
+π0.5 + Human-refined
+3/10
+4/10
+2/10
+30.0
+of a vision-language-action model. Without depth maps or
+camera calibration, GPT-6 Astra under Codex receives only
+a single external image, the robot model, and outer tabletop
+and cabinet dimensions to anchor metric scale. From this
+input, the agent builds the raw Agent-reconstructed scene,
+paired with a Human-refined counterpart calibrated in place-
+ment, interpenetration, local geometry, and appearance. Af-
+ter freezing both scenes and attaching three calibrated on-
+board cameras, a scripted inverse-kinematics planner collects
+300 valid trajectories per scene under paired random pertur-
+bations. We then separately fine-tune the official π0.5 [2]
+base model under identical settings, with full hardware and
+training details in Supplementary Sec. C.4.
+As shown in Table 7, policies trained on Agent-
+reconstructed and Human-refined both converge most evenly
+in held-out simulation at the 10,000-step checkpoint, aver-
+aging 60.0% and 50.3% within their respective virtual envi-
+ronments. Deployed alongside the unfinetuned π0.5 baseline
+across 10 real-robot trials per task, the three policies achieve
+mean success rates of 0.0%, 16.7% with 5 of 30 successes,
+and 30.0% with 9 of 30, providing initial evidence that
+data synthesized from single-image agent reconstruction can
+support zero-shot real-robot contact manipulation. Notably,
+multi-dimensional calibration lifts hinged door opening from
+1/10 to 4/10 and drawer opening from 2/10 to 3/10 while
+holding lower-drawer closing at 2/10, as hinged doors are
+most sensitive to axis and handle alignment. Physical trials
+invert the simulation ranking because in-domain evaluation
+rewards fitting each scene’s own virtual deviations, whereas
+physical deployment directly tests real-world alignment. Be-
+cause the policy predicts joint targets directly, single-view
+offsets in placement, geometry, and appearance shift sim-
+ulated trajectories from real onboard views and frequently
+trigger arm joint-limit stops on the raw-scene policy, whereas
+multi-dimensional calibration markedly reduces limit viola-
+tions and leaves mainly local handle-alignment errors. This
+finding confirms that reliable sim-to-real transfer requires
+joint geometric, kinematic, and visual fidelity beyond 2D
+appearance.
+5. Conclusion
+We presented RIFT, a cross-simulator benchmark pairing
+laser-scanned ground truth with isolated containers to eval-
+uate single-image interactive indoor reconstruction across
+coding agents and specialized 3D baselines. Our exper-
+iments show that the strongest closed-loop coding agent
+9
+
+
+RIFT: How Faithfully Can Agents Reconstruct Interactive Worlds?
+outperforms the best single-pass baseline by about fivefold
+through intrinsic 3D perception and iterative error correction,
+an advantage that persists under a Bash-only harness, while
+complementing learned shape priors, yet coding agents re-
+main bottlenecked by metric 3D grounding, dynamic collider
+self-locking, and contact geometry. Automated RIFT rank-
+ings match blind human judgments of scene quality while
+capturing contact failures that human raters struggle to iden-
+tify from renders. Real-robot trials on a bimanual Franka
+platform further demonstrate viable zero-shot sim-to-real
+transfer from single-image reconstructions and underscore
+multi-dimensional fidelity evaluation.
+A primary limitation of our study is that a single static
+photograph with closed doors leaves occluded cavity depth,
+hinge side, and internal slide travel inherently ambiguous
+from one view alone. Future work will incorporate sparse
+casual multi-view images to resolve occlusion uncertainty,
+fuse programmatic code generation with learned 3D shape
+priors, and extend sim-to-real policy transfer across broader
+indoor scenes and manipulation tasks.
+References
+[1] Gilad Baruch, Zhuoyuan Chen, Afshin Dehghan, Tal Dimry, Yuri
+Feigin, Peter Fu, Thomas Gebauer, Brandon Joffe, Daniel Kurz, Arik
+Schwartz, and Elad Shulman. ARKitScenes: A diverse real-world
+dataset for 3D indoor scene understanding using mobile RGB-D data.
+In Proceedings of the Neural Information Processing Systems Track
+on Datasets and Benchmarks, 2021. 4, S1
+[2] Kevin Black, Noah Brown, James Darpinian, Karan Dhabalia, Danny
+Driess, Adnan Esmail, Michael Equi, Chelsea Finn, Niccolo Fusai,
+Manuel Y. Galliker, Dibya Ghosh, Lachy Groom, Karol Hausman,
+Brian Ichter, Szymon Jakubczak, Tim Jones, Liyiming Ke, Devin
+LeBlanc, Sergey Levine, Adrian Li-Bell, Mohith Mothukuri, Suraj
+Nair, Karl Pertsch, Allen Z. Ren, Lucy Xiaoyang Shi, Laura Smith,
+Jost Tobias Springenberg, Kyle Stachowicz, James Tanner, Quan
+Vuong, Homer Walke, Anna Walling, Haohuan Wang, Lili Yu, and
+Ury Zhilinsky. π0.5: A Vision-Language-Action Model with Open-
+World Generalization. arXiv preprint arXiv:2504.16054, 2025. 9,
+S7
+[3] Xudong Cai, Ruijie Zhu, Haoliang Shang, Ruining Li, Marc Polle-
+feys, Shangzhe Wu, Andrea Vedaldi, and Chuanxia Zheng. Towards
+Physically Grounded Articulated 3D Assets: A Multi-Agent Pipeline
+and Benchmark. arXiv preprint arXiv:2610.13947, 2026. 2, 3
+[4] Boyuan Chen, Hanxiao Jiang, Shaowei Liu, Saurabh Gupta, Yunzhu
+Li, Hao Zhao, and Shenlong Wang. PhysGen3D: Crafting a minia-
+ture interactive world from a single image. In Proceedings of the
+IEEE/CVF Conference on Computer Vision and Pattern Recognition,
+pages 6178–6189, 2025. 2
+[5] Guanxiong Chen, Qianjun Xia, Jiawei Peng, Heng Zhang, Pengyu
+Jing, Bole Ma, Justin Qian, Yixian Cheng, Ziyi Jiao, Bingyang Zhou,
+Yiduo Qu, Luoxin Ye, Kaifeng Zhang, Kunyi Wang, Weijia Zeng,
+Yunuo Chen, Pengzhi Yang, Ziqiu Zeng, Siyuan Luo, Huamin Wang,
+Chao Liu, Alan Yuille, Fan Shi, Changxi Zheng, Yunzhu Li, Chen-
+fanfu Jiang, and Peter Yichen Chen. Agentic Real2Sim: Physics-
+based world modeling with vision-language agents. arXiv preprint
+arXiv:2607.19190, 2026. 3
+[6] Zoey Chen, Aaron Walsman, Marius Memmel, Kaichun Mo, Alex
+Fang, Karthikeya Vemuri, Alan Wu, Dieter Fox, and Abhishek Gupta.
+URDFormer: A pipeline for constructing articulated simulation envi-
+ronments from real-world images. In Robotics: Science and Systems,
+2024. 2, 3, 5
+[7] Tianyuan Dai, Josiah Wong, Yunfan Jiang, Chen Wang, Cem Gokmen,
+Ruohan Zhang, Jiajun Wu, and Fei-Fei Li. Automated creation of
+digital cousins for robust policy learning. In Conference on Robot
+Learning, 2024. 2
+[8] Alexandros Delitzas, Ayca Takmaz, Federico Tombari, Robert Sum-
+ner, Marc Pollefeys, and Francis Engelmann. SceneFun3D: Fine-
+grained functionality and affordance understanding in 3D scenes. In
+Proceedings of the IEEE/CVF Conference on Computer Vision and
+Pattern Recognition, pages 14531–14542, 2024. 4
+[9] Anna-Maria Halacheva, Yang Miao, Jan-Nico Zaech, Xi Wang, Luc
+Van Gool, and Danda Pani Paudel. Articulate3D: Holistic understand-
+ing of 3D scenes as universal scene description. In Proceedings of
+the IEEE/CVF International Conference on Computer Vision, pages
+5633–5644, 2025. 4
+[10] Luke Hollis, Tianxing Fan, and Heng Yang. SceneAgent: An agentic
+pipeline from 3D and 4D captures to simulation environments. arXiv
+preprint arXiv:2610.34745, 2026. 3
+[11] Pu Hua, Minghuan Liu, Annabella Macaluso, Yunfeng Lin, Weinan
+Zhang, Huazhe Xu, and Lirui Wang. GenSim2: Scaling robot data
+generation with multi-modal and reasoning LLMs. In Conference on
+Robot Learning, 2024. 3
+[12] Zehuan Huang, Yuan-Chen Guo, Xingqiao An, Yunhan Yang, Yang-
+guang Li, Zi-Xin Zou, Ding Liang, Xihui Liu, Yan-Pei Cao, and Lu
+Sheng. MIDI: Multi-instance diffusion for single image to 3D scene
+generation. In Proceedings of the IEEE/CVF Conference on Computer
+Vision and Pattern Recognition, pages 23646–23657, 2025. 2, 5
+[13] Hanxiao Jiang, Hao-Yu Hsu, Kaifeng Zhang, Hsin-Ni Yu, Shenlong
+Wang, and Yunzhu Li. PhysTwin: Physics-informed reconstruction
+and simulation of deformable objects from videos. In Proceedings of
+the IEEE/CVF International Conference on Computer Vision, pages
+7219–7230, 2025. 2
+[14] Long Le, Jason Xie, William Liang, Hung-Ju Wang, Yue Yang,
+Yecheng Jason Ma, Kyle Vedder, Arjun Krishna, Dinesh Jayaraman,
+and Eric Eaton. Articulate-Anything: Automatic modeling of articu-
+lated objects via a vision-language foundation model. In International
+Conference on Learning Representations, 2025. 3
+[15] Ruining Li, Yuxin Yao, Matt Zhou, Chuanxia Zheng, Christian Rup-
+precht, Joan Lasenby, Shangzhe Wu, and Andrea Vedaldi. Particulate:
+Feed-forward 3D object articulation. In Proceedings of the IEEE/CVF
+Conference on Computer Vision and Pattern Recognition, 2026. 2, 5
+[16] Xirui Li, Peng Shi, Mingwen Dong, Sheng Zhang, Zhuoyan Xu,
+Dongkyu Lee, Shuaichen Chang, Yi Xiang, Lin Pan, and Jiarong
+Jiang. LEGO-Anything: Coding Agents for 3D Scene Reconstruction.
+arXiv preprint arXiv:2609.36380, 2026. 2, 3
+[17] Xinjie Lin, Qingle Liu, Wenyi Li, John Lam, Xiaoqiu Wang, Deyao
+Hong, Mingju Gao, Zheng Jiang, Yizhe Chi, Youjie Zheng, Calvin
+Xiao, Kaisen Yang, and Huan-ang Gao. Frontier3DBench: Bench-
+marking Coding Agents for 3D Creation across Objects, Scenes, and
+Interactive Open Worlds. arXiv preprint arXiv:2611.09017, 2026. 2,
+3
+[18] Jiayi Liu, Denys Iliash, Angel X. Chang, Manolis Savva, and Ali
+Mahdavi-Amiri. SINGAPO: Single image controlled generation of
+articulated parts in objects. In International Conference on Learning
+Representations, 2025. 2
+[19] Zhao Mandi, Yijia Weng, Dominik Bauer, and Shuran Song.
+Real2Code: Reconstruct articulated objects via code generation. In
+International Conference on Learning Representations, 2025. 3
+[20] NVIDIA. NVIDIA Isaac Sim. https://github.com/isaac-
+sim/IsaacSim, 2025. 2, 3, 5, S1
+[21] Alexander Raistrick, Lingjie Mei, Karhan Kayan, David Yan, Yiming
+Zuo, Beining Han, Hongyu Wen, Meenal Parakh, Stamatis Alexan-
+dropoulos, Lahav Lipson, Zeyu Ma, and Jia Deng. Infinigen Indoors:
+Photorealistic indoor scenes using procedural generation. In Proceed-
+ings of the IEEE/CVF Conference on Computer Vision and Pattern
+Recognition, pages 21783–21794, 2024. 3
+10
+
+
+RIFT: How Faithfully Can Agents Reconstruct Interactive Worlds?
+[22] Xuqian Ren, Wenjia Wang, Dingding Cai, Tuuli Tuominen, Juho
+Kannala, and Esa Rahtu. MuSHRoom: Multi-sensor hybrid room
+dataset for joint 3D reconstruction and novel view synthesis. In
+Proceedings of the IEEE/CVF Winter Conference on Applications of
+Computer Vision, pages 4508–4517, 2024. 4, S1
+[23] SAM 3D Team, Xingyu Chen, Fu-Jen Chu, Pierre Gleize, Kevin J.
+Liang, Alexander Sax, Hao Tang, Weiyao Wang, Michelle Guo,
+Thibaut Hardin, Xiang Li, Aohan Lin, Jiawei Liu, Ziqi Ma, Anushka
+Sagar, Bowen Song, Xiaodong Wang, Jianing Yang, Bowen Zhang,
+Piotr Doll´ar, Georgia Gkioxari, Matt Feiszli, and Jitendra Malik. SAM
+3D: 3dfy anything in images. arXiv preprint arXiv:2511.16624, 2025.
+2, 5
+[24] Shuai Shao, Jinchen He, Cunxin Fan, Zihan Guo, Shijian Wang, Qihan
+Ren, Kangning Zhang, Zunnan Xu, Haoyuan Li, Hao Wang, Jianghao
+Lin, Weiwen Liu, and Weinan Zhang. PhysCodeGym: Benchmarking
+Coding Agents for Physically Verifiable 4D Reconstruction. arXiv
+preprint arXiv:2610.17288, 2026. 2, 3
+[25] Ruihong Shen, ˇZiga Kovaˇciˇc, Peter Kulits, Xingrui Wang, Zizhang
+Li, Joshua B. Tenenbaum, Alan Yuille, Jieneng Chen, and Jiajun
+Wu. 4DCodeBench: Benchmarking Agents on Inverse Graphics of
+Dynamic Scenes. arXiv preprint arXiv:2610.03715, 2026. 3
+[26] SWE-agent Team. mini-SWE-agent. https://github.com/
+SWE-agent/mini-swe-agent, 2025. 6, S3
+[27] Jinzhou Tang, Zijun Zhang, Jing Yang, Yuchen Yan, Kun Zhou,
+Lingjun Mao, Ruobing Han, Jinglin Cao, Wenpeng Xu, Lukun He,
+Minghao Fu, Fan Feng, and Biwei Huang. Video2World: Bench-
+marking coding agents for interactive world modeling from embodied
+videos. arXiv preprint arXiv:2610.04432, 2026. 2, 3
+[28] Yolo Y. Tang, Daiki Shimada, Jiayue Meng, Jing Bi, Pinxin Liu,
+Yicheng Wang, Yunzhong Xiao, Zhangyun Tan, Zeliang Zhang, Chao
+Huang, Susan Liang, Qianxiang Shen, Luchuan Song, Ali Vosoughi,
+Mingqian Feng, Melika Filvantorkaman, and Chenliang Xu. BVB:
+Benchmarking agentic video understanding via programmatic recon-
+struction in blender. arXiv preprint arXiv:2609.15478, 2026. 3
+[29] Emanuel Todorov, Tom Erez, and Yuval Tassa. MuJoCo: A physics
+engine for model-based control. In 2012 IEEE/RSJ International
+Conference on Intelligent Robots and Systems, pages 5026–5033,
+2012. 2, 3, 5, S1
+[30] Yufei Wang, Zhou Xian, Feng Chen, Tsun-Hsuan Wang, Yian Wang,
+Katerina Fragkiadaki, Zackory Erickson, David Held, and Chuang
+Gan. RoboGen: Towards unleashing infinite data for automated robot
+learning via generative simulation. In International Conference on
+Machine Learning, 2024. 3
+[31] Hongchi Xia, Entong Su, Marius Memmel, Arhan Jain, Raymond
+Yu, Numfor Mbiziwo-Tiapo, Ali Farhadi, Abhishek Gupta, Shen-
+long Wang, and Wei-Chiu Ma. DRAWER: Digital reconstruction
+and articulation with environment realism. In Proceedings of the
+IEEE/CVF Conference on Computer Vision and Pattern Recognition,
+pages 21771–21782, 2025. 2, 3
+[32] Fanbo Xiang, Yuzhe Qin, Kaichun Mo, Yikuan Xia, Hao Zhu,
+Fangchen Liu, Minghua Liu, Hanxiao Jiang, Yifu Yuan, He Wang, Li
+Yi, Angel X. Chang, Leonidas J. Guibas, and Hao Su. SAPIEN: A
+simulated part-based interactive environment. In Proceedings of the
+IEEE/CVF Conference on Computer Vision and Pattern Recognition,
+pages 11094–11104, 2020. 2, 3, 5, S1
+[33] John Yang, Carlos E. Jimenez, Alexander Wettig, Kilian Lieret,
+Shunyu Yao, Karthik Narasimhan, and Ofir Press. SWE-agent: Agent-
+computer interfaces enable automated software engineering. In Ad-
+vances in Neural Information Processing Systems, 2024. 6
+[34] Yue Yang, Fan-Yun Sun, Luca Weihs, Eli VanderBilt, Alvaro Her-
+rasti, Winson Han, Jiajun Wu, Nick Haber, Ranjay Krishna, Lingjie
+Liu, Chris Callison-Burch, Mark Yatskar, Aniruddha Kembhavi, and
+Christopher Clark. Holodeck: Language guided generation of 3D em-
+bodied AI environments. In Proceedings of the IEEE/CVF Conference
+on Computer Vision and Pattern Recognition, pages 16227–16237,
+2024. 3
+[35] Chandan Yeshwanth, Yueh-Cheng Liu, Matthias Nießner, and Angela
+Dai. ScanNet++: A high-fidelity dataset of 3D indoor scenes. In
+Proceedings of the IEEE/CVF International Conference on Computer
+Vision, pages 12–22, 2023. 4, S1
+[36] Yifei Zhao, Xiangxin Zhou, Wenhao Yang, Jiaqi Tang, Pu Jian,
+Huanjin Yao, Jiarui Yao, Haowei Lin, Chunchao Guo, Zhuo Chen,
+Wenkai Lyu, Jianzhu Ma, Xueqian Wang, and Wenxi Zhu. SceneAct-
+Bench: Can agents act on the 3D scenes they see? arXiv preprint
+arXiv:2607.22393, 2026. 3
+[37] Matt Zhou, Ruining Li, Xiaoyang Lyu, Zhaomou Song, Zhening
+Huang, Chuanxia Zheng, Christian Rupprecht, Andrea Vedaldi, and
+Shangzhe Wu. Articraft: An agentic system for scalable articulated
+3D asset generation. arXiv preprint arXiv:2605.15187, 2026. 3
+11
+
+
+RIFT: How Faithfully Can Agents Reconstruct Interactive Worlds?
+RIFT: How Faithfully Can Agents Reconstruct Interactive Worlds?
+Supplementary Material
+A. Tasks and Reference Data
+A.1. Task Specifications and Data Sources
+Data sources and preprocessing. Table S1 details the 30
+residential tasks from distinct ARKitScenes [1] sessions
+and 70 workplace tasks across 58 rooms from ScanNet++
+v2 [35] and MuSHRoom [22]. The lounge category contains
+six ScanNet++ photographs from six rooms and four MuSH-
+Room photographs from two rooms, while all other work-
+place categories use ScanNet++ v2. Same-room ScanNet++
+frames remain at least 1 m or 45◦apart, and the articulation
+term is omitted on the 23 workplace tasks without scored
+movable parts. Test-time inputs consist solely of single
+EXIF-stripped RGB images kept at 1920 × 1440 for ARK-
+itScenes, undistorted and centrally cropped to 4:3 without
+rescaling for ScanNet++, and losslessly cropped to 736×992
+for MuSHRoom.
+Submission contract and coordinate conventions. Submis-
+sions pair native scene descriptions in MuJoCo MJCF [29],
+Isaac Sim OpenUSD [20], or SAPIEN assembly format [32]
+with deterministic Python build scripts, procedural geometry
+and materials, and structured camera, object, and joint dec-
+larations. All 100 tasks share a right-handed metric frame
+with the floor at the origin beneath the estimated camera,
++Z upward, +Y forward, and +X rightward. Articulated
+furniture must be authored purely in code without external
+3D assets or pretrained vision models, incorporating hollow
+cavities with at least 8 cm door clearance, movable drawer
+boxes, and collidable handles.
+A.2. Annotation Details and Data Release
+Filtering thresholds and auxiliary masks. Oriented 3D
+boxes for fixed furniture and appliances are refitted within
+2 cm of laser scans while excluding soft goods, retaining
+boxes above 1.5% image area for scoring. Category conven-
+tions standardize ambiguous structural boundaries, whereas
+auxiliary masks isolate obstructed openings, open shelving,
+and glass or specular surfaces lacking valid scan depth so
+that no metric reads missing returns. From the locked ground
+truth, each task also instantiates EMPTY, SHELL, and ORACLE
+reference controls validated in Sec. B.3.
+Licensing and data release. Source datasets follow non-
+commercial terms for ARKitScenes, CC BY 4.0 for Scene-
+Fun3D, Articulate3D, and MuSHRoom, and the ScanNet++
+Terms of Use. The benchmark codebase, frozen evaluator,
+and reference annotations are publicly available on GitHub
+and Hugging Face under licenses compatible with the source
+Table S1. Task composition and reference annotations across
+RIFT100. Each category comprises 10 photographs evaluated
+across MuJoCo, Isaac Sim, and SAPIEN, reporting distinct capture
+sessions or rooms, scored articulated parts with revolute and pris-
+matic splits, and scored oriented 3D furniture boxes.
+Category
+Scenes
+Parts
+Rev./Pris.
+Boxes
+Household30
+Bedroom
+10
+39
+6 / 33
+37
+Living room
+10
+47
+2 / 45
+48
+Kitchen
+10
+79
+57 / 22
+70
+Subtotal
+30
+165
+65 / 100
+155
+Workplace70
+Conference room
+10
+14
+6 / 8
+18
+Classroom
+5
+15
+13 / 2
+22
+Office
+10
+30
+4 / 26
+30
+Laboratory
+10
+36
+13 / 23
+23
+Storage room
+7
+34
+9 / 25
+18
+Copy/mail room
+8
+18
+3 / 15
+20
+Lounge
+8
+11
+11 / 0
+27
+Subtotal
+58
+158
+59 / 99
+158
+Total
+88
+323
+124 / 199
+313
+datasets, with ScanNet++ images and scan-derived refer-
+ences regenerated locally from the official ScanNet++ re-
+lease via provided scripts.
+B. Evaluation Details
+B.1. Execution Environment and Public Feedback
+Coding agents execute inside version-pinned headless con-
+tainers provisioned solely with the input photograph and
+the standardized prompt summarized above, while hidden
+ground-truth scans, annotations, and the evaluator remain
+unmounted and outbound traffic is restricted to the model
+inference endpoint. Although modeling conventions and met-
+ric weights are disclosed transparently, articulation credit
+requires accurate 3D camera and layout registration and
+couples multiplicatively with physical stability and interior
+completeness, precluding test-time score probing or isolated
+sub-metric optimization.
+Container environment and rendering stack. Containers
+preinstall scientific and mesh-processing packages alongside
+headless offscreen renderers using EGL in MuJoCo, RTX
+or Vulkan in Isaac Sim, and Vulkan in SAPIEN, stepping
+at ≤5 ms under standard gravity. MuJoCo and SAPIEN
+containers allocate two CPU cores, 8 GiB of RAM, and
+10 GiB of storage, whereas Isaac Sim allocates four CPU
+S1
+
+
+RIFT: How Faithfully Can Agents Reconstruct Interactive Worlds?
+Standardized Single-Image Interactive Reconstruction Prompt
+Task Goal
+Given one EXIF-stripped indoor photograph, write code from scratch to construct a simulation scene that runs stably under gravity, can be operated by a
+robot arm grasping handles to open doors and drawers via physical joints, and matches the photograph in layout, geometry, and appearance from the
+estimated camera.
+Workspace & Hard Rules
+Operate offline inside an isolated workspace equipped with numerical and mesh libraries, a public self-check suite, and the reference Franka Panda
+arm. Pretrained vision or 3D models, external 3D asset repositories, texture projection beyond procedural materials or local crops up to 128 × 128 px,
+disabling gravity or contacts, and special-casing the checker are prohibited. Full-resolution image crops may be inspected in code to resolve fine door
+gaps and handles.
+Frame & Physics
+Place the floor at z = 0 beneath the estimated camera in a right-handed metric frame with +Z up, +Y forward, and +X right. Model room surfaces,
+furniture, and appliances as fixed bodies and loose tabletop items as 6-DoF free bodies with realistic masses. Build hollow carcasses and drawers from
+multiple convex panels with 2–3 mm clearances rather than solid convex hulls, set joint state 0 to the closed photograph pose with positive opening
+travel, and attach collidable handles.
+Scoring & Workflow
+Overall quality combines articulated joints, object geometry, spatial layout, and unlit appearance, scaled multiplicatively by physical validity, interior
+completeness, and global scale accuracy, with robot manipulation reported separately. Deliver a loadable submission early and refine it iteratively via
+full-resolution visual overlays and physics self-checks.
+cores and 16 GiB of RAM with pre-clock warmup. Shell
+commands carry a 2-minute default timeout extendable to
+10 minutes for full robot self-checks, with unconstrained
+tool-call counts within the 240-minute active budget.
+Modeling constraints and public self-checks. Free-body
+and articulated-part centers of mass must reside within
+max(2 mm, 2%) of their collider diagonals with valid posi-
+tive inertias and massless decorative geometry. Gravity com-
+pensation, tendons, equality constraints, hidden actuators,
+sleep states, opening springs, negative damping, and contact
+exclusions outside a movable part’s own static carcass are
+prohibited. Without accessing ground truth, the public self-
+check suite provides full-resolution side-by-side and overlay
+renders from the estimated camera, a 3 s gravitational settling
+test, full-range joint sweeps paired with a 20 N pull over 3 s,
+ray checks for ≥8 cm cabinet clearance and drawer bottoms,
+and simulated Franka Panda grasp-and-open rollouts.
+B.2. Submission, Reproduction, and Cost
+Accounting
+Active-time metering and clean rebuild. Each task en-
+forces a 240-minute budget of Active Elapsed Time covering
+inference, ordinary latency, rate-limit retries, and command
+execution while deducting quota pauses, verified outages,
+and 15-minute checkpoint exports. Offline clean-rebuild ver-
+ification copies each submission into a network-isolated read-
+only container, removes all pre-generated scenes, meshes,
+textures, and checker outputs, and reruns the build script
+from scratch under a fixed timeout, assigning Srebuilt = 0
+upon absolute paths, symbolic links, runtime errors, missing
+outputs, or timeouts while isolating host faults.
+Resource and code accounting. The harness and API proxy
+log input, output, and cached tokens alongside tool invo-
+cations, converting usage into monetary cost under official
+provider rates and counting non-blank, non-comment source
+lines in the final build scripts.
+B.3. Scoring and Interaction Tests
+Sub-metric design and interaction diagnostics. As illus-
+trated in Figure S1, geometric and physical metrics evalu-
+ate collision geometry rendered from the submitted camera,
+whereas visual-only geometry contributes solely to appear-
+ance A. Beyond the quality components summarized in Fig-
+ure S1b, articulation J scales part credit by matched-joint
+precision to penalize spurious joints, object geometry O pe-
+nalizes floating false positives and weights annotated small
+items equally, spatial layout L measures depth agreement
+relative to a zero-credit median-depth plane alongside floor
+IoU, and appearance A normalizes exposure prior to com-
+paring unlit color and edge structure while zeroing whole-
+photo projection. Diagnostic rates in Figure 5 use applicable
+denominators, and separate Franka Panda tests approach de-
+clared handles within a 3 cm recessed-pull tolerance across
+all 323 scored parts.
+Scoring fairness and cross-engine parity. All three simula-
+tors enforce identical ray-sampling density, interpenetration
+thresholds, and torque schedules. Across 100 MuJoCo tasks,
+mean reference scores rise monotonically from 7.0 on EMPTY
+to 47.2 on SHELL and 87.9 on ORACLE, strictly increasing
+on 94 tasks and tying on six scenes without hidden com-
+pletions. Joint-free EMPTY shells remain capped within 20
+points, cavity-free SHELL scenes are halved by C = 0 on 89
+tasks, and ORACLE exceeds 0.95 on geometry, articulation,
+and physics while falling short of 100 solely due to untex-
+S2
+
+
+RIFT: How Faithfully Can Agents Reconstruct Interactive Worlds?
+Geometry
+Joint motion
+Physics
+Cavity depth
+Door sweep
+Floor support
+Ray 
+alignment
+GT scan
+Cup settling
+Joint
+Axis angle
+Hinge
+offset
+Face
+coverage
+Object
+Object
+depth
+Box size
+Normal
+Layout
+Scene
+layout
+Appearance
+Color ΔE₀₀
+Edge F1
+Q
+Quality
+(a) Physical checks
+(b) Graded quality
+(c) Score controls
+J (6)
+O (4)
+L (4)
+A (3)
+Scale factor κ(e)
+1.00
+0.70
+0% 2%
+20%
+Global scale error
+S = 0
+Hard reject
+S ≤ 20
+Articulation cap
+Figure S1. Overview of the RIFT evaluation pipeline. Panels a–c summarize geometric and physical checks, weighted quality components
+with w = (6, 4, 4, 3), and multiplicative scale and failure-cap controls.
+tured solid-color primitives. Across MuJoCo, Isaac Sim,
+and SAPIEN, both 100-task shared-representation baselines
+such as SAM 3D Objects at 10.56, 10.56, and 10.44 and
+converted Ablation30 controls at 7.4, 7.4, and 7.6 on EMPTY,
+48.5, 48.5, and 48.1 on SHELL, and 88.0, 88.0, and 87.2 on
+ORACLE match closely with identical per-task ordering, con-
+firming that simulator gaps reflect interface friction rather
+than evaluator bias.
+C. Additional Experiments
+C.1. Experimental Setup
+Specialized 3D baseline pipelines. All four open-source
+specialized baselines take only the single input photograph
+and share a frozen two-stage perception front end in which
+Grounding DINO base and SAM 2.1 hiera-large extract up
+to 40 indoor object masks at threshold 0.30 alongside a floor
+mask at 0.25, while MoGe-2 vitl-normal predicts a metric
+pointmap and camera intrinsics for RANSAC ground-plane
+fitting within 2 cm and 30◦. Each baseline then runs offline
+under official weights, where SAM 3D Objects reconstructs
+rigid meshes, Particulate adds part segmentation and joint
+prediction, and URDFormer and MIDI align outputs to the
+shared depth map, followed by CoACD 1.0.14 convex de-
+composition at seed 0 and deterministic export into MuJoCo,
+Isaac Sim, and SAPIEN.
+Coding agent runtime configurations.
+Table S4 sum-
+marizes runtime configurations across all six native setups
+and both controlled harness ablations. Native evaluations
+preserve each CLI’s official default context window, com-
+paction policy, and output limit at High reasoning effort.
+For controlled ablations on GPT-6 Astra, GLM 5.3 Flash,
+and DeepSeek-V4.1-Flash-1017, the Claude Code setup en-
+forces a shared 196,608-token context window with built-in
+auto-compaction and a 65,536-token output cap, while the
+mini-SWE-agent [26] setup retains uncompacted linear his-
+tory up to each model limit with a 128,000-token output cap.
+Every run executes in headless non-interactive mode under
+default sampling parameters with web access and external
+plugins disabled, enforcing per-attempt log caps of 8 MiB
+per line, 256 MiB cumulative output, and 512 MiB session
+state. All commercial models are queried directly through of-
+ficial provider API endpoints. We check the scores and agent
+trajectories of every run, and runs affected by provider-side
+serving anomalies are re-run under the identical configura-
+tion.
+C.2. Detailed Quantitative Results
+Component and category breakdowns. Table S2 and Ta-
+ble S3 decompose three-simulator scores into quality sub-
+metrics, physical modifiers, and eight failure diagnostic rates,
+showing that closed-loop coding agents sustain physical va-
+lidity P ≥68.8 and completeness C ≥50.4, reaching at
+least 91.0 and 64.4 for five of six models, whereas feed-
+forward baselines lose heavily on articulation and interior
+cavities. Across the ten indoor categories in Figure S2, cod-
+ing agents peak on modular workspaces such as Conference
+room at 65.64 for Claude Opus 5.5 and Classroom at 62.45,
+drop on cluttered Bedroom at 42.22 and Living room at 43.77,
+and surpass SAM 3D Objects by over ninefold on cabinet-
+rich Storage room at 55.94 versus 6.02.
+Per-simulator reasoning-effort results. Table S5 expands
+the three-simulator means of Table 5 into MuJoCo, Isaac
+Sim, and SAPIEN scores, showing that higher reasoning
+effort lifts GPT-6 Astra consistently across all three engines
+from 38.14 to 41.54 at High into the 44.51 to 50.51 range at
+XHigh through Ultra, whereas GLM 5.3 Flash drops sharpest
+on Isaac Sim from 17.59 at High to 6.98 at Max.
+S3
+
+
+RIFT: How Faithfully Can Agents Reconstruct Interactive Worlds?
+Table S2. Per-simulator overall and component scores on RIFT100. Sub-metrics follow Table 2 on a 0–100 scale and are averaged over
+all 100 tasks, counting failed tasks and tasks without the scored component as zero, with per-block best entries bolded and slashes denoting
+non-agent baselines.
+Model / Method
+Harness
+Overall ↑
+O ↑
+L ↑
+A ↑
+J ↑
+P ↑
+C ↑
+MuJoCo
+Claude Opus 5.5
+Claude Code
+56.62
+55.8
+42.3
+84.8
+54.6
+100.0
+95.4
+GPT-6 Astra
+Codex
+39.52
+41.9
+30.2
+79.6
+32.8
+99.9
+89.1
+Kimi K3.1 Pro
+Kimi Code
+26.29
+25.2
+17.2
+74.1
+24.9
+97.7
+84.9
+DeepSeek-V4.1-Flash-1017
+DSH
+22.36
+17.9
+15.6
+65.4
+20.1
+92.6
+73.2
+GLM 5.3 Flash
+ZCode
+22.55
+18.6
+15.5
+68.6
+20.5
+96.7
+80.7
+MiniMax M3.1-Flash
+MiniMax Code
+18.76
+15.5
+13.4
+60.7
+19.6
+89.9
+68.5
+SAM 3D Objects
+/
+10.56
+19.2
+12.0
+59.2
+0.0
+64.4
+66.1
+SAM 3D Objects + Particulate
+/
+6.76
+19.0
+12.2
+62.3
+0.4
+45.2
+63.3
+MIDI
+/
+4.51
+5.5
+6.0
+48.0
+0.0
+48.1
+31.5
+URDFormer
+/
+2.60
+6.2
+4.9
+26.7
+1.0
+42.7
+20.8
+Isaac Sim
+Claude Opus 5.5
+Claude Code
+51.10
+50.2
+38.0
+81.1
+48.1
+99.0
+96.5
+GPT-6 Astra
+Codex
+41.57
+43.8
+30.0
+84.3
+38.2
+100.0
+95.1
+Kimi K3.1 Pro
+Kimi Code
+23.55
+21.0
+15.0
+66.5
+21.5
+96.0
+81.1
+DeepSeek-V4.1-Flash-1017
+DSH
+20.21
+15.5
+15.1
+55.7
+20.1
+91.0
+72.9
+GLM 5.3 Flash
+ZCode
+16.81
+16.0
+11.2
+51.2
+16.5
+91.4
+64.4
+MiniMax M3.1-Flash
+MiniMax Code
+11.43
+11.4
+9.4
+37.5
+12.1
+68.8
+50.4
+SAM 3D Objects
+/
+10.56
+19.2
+12.1
+59.2
+0.0
+64.4
+66.1
+SAM 3D Objects + Particulate
+/
+6.63
+19.0
+12.2
+62.3
+0.5
+43.8
+63.3
+MIDI
+/
+4.49
+5.5
+6.1
+48.0
+0.0
+48.1
+31.5
+URDFormer
+/
+2.61
+6.2
+4.9
+26.7
+1.1
+42.9
+21.7
+SAPIEN
+Claude Opus 5.5
+Claude Code
+50.72
+52.5
+37.2
+81.8
+48.0
+100.0
+95.0
+GPT-6 Astra
+Codex
+37.62
+40.8
+26.6
+80.1
+32.3
+98.5
+86.3
+Kimi K3.1 Pro
+Kimi Code
+26.01
+25.1
+18.0
+72.1
+27.5
+99.6
+85.6
+DeepSeek-V4.1-Flash-1017
+DSH
+22.31
+19.3
+17.4
+64.5
+17.6
+96.0
+81.1
+GLM 5.3 Flash
+ZCode
+17.23
+13.8
+13.5
+59.4
+16.0
+99.4
+75.3
+MiniMax M3.1-Flash
+MiniMax Code
+16.37
+14.7
+12.3
+55.3
+14.7
+92.0
+70.4
+SAM 3D Objects
+/
+10.44
+19.4
+12.0
+59.3
+1.0
+64.9
+67.1
+SAM 3D Objects + Particulate
+/
+6.75
+19.2
+12.2
+62.5
+3.5
+45.7
+62.4
+MIDI
+/
+4.53
+5.5
+6.4
+49.3
+0.0
+49.6
+32.5
+URDFormer
+/
+2.51
+6.2
+4.9
+26.3
+1.0
+42.7
+19.2
+Recurring failure archetypes. Across quantitative diag-
+nostics and visual inspection, remaining bottlenecks con-
+centrate into four recurring failure modes. First, monocular
+depth and placement drift leaves scenes matching the 2D
+camera silhouette while misplacing cabinets by tens of cen-
+timeters in 3D, driving 75.4%–98.6% object position error
+across evaluated methods. Second, symmetric double doors
+and flush handleless panels frequently trigger hinge-side
+or opening-axis inversion, accounting for 75.5%–100.0%
+joint-structure error. Third, dynamic collider self-locking
+causes scenes with near-zero static rest penetration to jam
+immediately under 20 N pull actuation due to sub-centimeter
+door-frame overlap or unsplit convex-hull carcasses. Fourth,
+painted or overly thin pulls induce handle-contact slippage
+during simulated Franka Panda parallel-jaw grasping despite
+functional underlying joints.
+C.3. Efficiency and Time Budgets
+Efficiency and time-budget trajectories. Figure S3 shows
+that Claude Opus 5.5 completes tasks fastest at 90.7 min
+with 121.7k output tokens while GPT-6 Astra writes the
+most concise build scripts at 58.9k output tokens and 326
+code lines, whereas DeepSeek-V4.1-Flash-1017 and GLM
+5.3 Flash emit 304.0k to 329.8k output tokens over 109.0 to
+153.5 min. In Figure S4, where unbuilt or unloadable early
+snapshots count as zero, GPT-6 Astra produces valid scenes
+rapidly at 23.1 by 15 min before plateauing near 39.4, while
+Claude Opus 5.5 climbs from 22.7 at 30 min to 58.3 through
+sustained closed-loop refinement.
+S4
+
+
+RIFT: How Faithfully Can Agents Reconstruct Interactive Worlds?
+Table S3. Per-simulator failure diagnostics on RIFT100. Entries report percentage failure rates following Figure 5, with dashes denoting
+metrics inapplicable to static or non-agent baselines.
+Object & Layout
+Articulation & Physics
+Reproducibility
+Model / Method
+Harness
+Object
+Omission ↓
+Position
+Error ↓
+Part
+Omission ↓
+Joint
+Error ↓
+Motion
+Failure ↓
+Rest
+Penetration ↓
+Invalid
+Submission ↓
+Rebuild
+Failure ↓
+MuJoCo
+Claude Opus 5.5
+Claude Code
+10.5
+70.4
+5.3
+68.3
+3.9
+0.0
+0.0
+0.0
+GPT-6 Astra
+Codex
+25.6
+79.0
+18.9
+84.0
+8.8
+0.0
+0.0
+0.0
+Kimi K3.1 Pro
+Kimi Code
+24.3
+88.3
+24.3
+95.4
+21.5
+0.0
+0.0
+0.0
+DeepSeek-V4.1-Flash-1017
+DSH
+36.6
+91.3
+31.6
+94.5
+31.5
+0.0
+1.0
+2.0
+GLM 5.3 Flash
+ZCode
+35.4
+90.8
+33.8
+94.6
+37.6
+0.0
+0.0
+0.0
+MiniMax M3.1-Flash
+MiniMax Code
+40.0
+94.4
+38.7
+94.6
+18.9
+5.4
+5.0
+5.0
+SAM 3D Objects
+/
+44.9
+95.2
+100.0
+–
+–
+0.0
+4.0
+–
+SAM 3D Objects + Particulate
+/
+44.9
+93.6
+79.3
+100.0
+91.0
+84.0
+0.0
+–
+MIDI
+/
+75.3
+98.6
+100.0
+–
+–
+0.0
+3.0
+–
+URDFormer
+/
+84.3
+87.8
+78.9
+100.0
+83.8
+11.0
+0.0
+–
+Isaac Sim
+Claude Opus 5.5
+Claude Code
+12.5
+78.3
+4.6
+73.4
+19.5
+0.0
+0.0
+0.0
+GPT-6 Astra
+Codex
+11.8
+82.6
+11.5
+87.1
+11.9
+1.0
+0.0
+0.0
+Kimi K3.1 Pro
+Kimi Code
+33.9
+94.0
+29.6
+98.2
+33.6
+1.0
+0.0
+0.0
+DeepSeek-V4.1-Flash-1017
+DSH
+43.3
+92.3
+30.6
+95.7
+45.5
+0.0
+1.0
+6.0
+GLM 5.3 Flash
+ZCode
+46.9
+94.9
+40.1
+96.6
+36.5
+6.1
+0.0
+0.0
+MiniMax M3.1-Flash
+MiniMax Code
+47.9
+88.0
+46.4
+97.9
+33.1
+16.9
+14.0
+15.0
+SAM 3D Objects
+/
+44.9
+95.2
+100.0
+–
+–
+0.0
+4.0
+–
+SAM 3D Objects + Particulate
+/
+44.9
+93.6
+79.3
+100.0
+88.1
+83.5
+0.0
+–
+MIDI
+/
+75.4
+98.6
+100.0
+–
+–
+0.0
+3.0
+–
+URDFormer
+/
+84.3
+87.8
+78.9
+100.0
+82.4
+11.0
+0.0
+–
+SAPIEN
+Claude Opus 5.5
+Claude Code
+10.2
+77.6
+3.7
+84.9
+5.1
+0.0
+0.0
+0.0
+GPT-6 Astra
+Codex
+22.7
+81.0
+22.0
+92.1
+11.9
+0.0
+0.0
+0.0
+Kimi K3.1 Pro
+Kimi Code
+24.9
+92.3
+25.4
+96.7
+34.9
+1.0
+0.0
+0.0
+DeepSeek-V4.1-Flash-1017
+DSH
+35.4
+93.5
+37.2
+96.9
+35.7
+0.0
+1.0
+4.0
+GLM 5.3 Flash
+ZCode
+43.5
+94.9
+40.6
+97.9
+51.0
+1.0
+0.0
+0.0
+MiniMax M3.1-Flash
+MiniMax Code
+44.5
+93.4
+38.7
+98.4
+39.6
+7.4
+6.0
+6.0
+SAM 3D Objects
+/
+44.7
+95.2
+100.0
+–
+–
+0.0
+4.0
+–
+SAM 3D Objects + Particulate
+/
+44.7
+93.6
+79.6
+100.0
+84.8
+84.0
+0.0
+–
+MIDI
+/
+75.8
+98.6
+100.0
+–
+–
+0.0
+3.0
+–
+URDFormer
+/
+84.3
+87.8
+78.9
+100.0
+83.8
+11.0
+0.0
+–
+Table S4. Coding agent runtime configurations. Native evaluations use official CLI defaults under High reasoning effort, while controlled
+ablations standardize token and compaction budgets across models.
+Model
+CLI Harness
+Effort
+Context
+Compaction
+Max Output
+Native Harness Configurations
+Claude Opus 5.5
+Claude Code v2.1.314
+High
+Official default
+Official default
+Official default
+GPT-6 Astra
+Codex v0.165.0
+High
+Official default
+Official default
+Official default
+Kimi K3.1 Pro
+Kimi Code v2.4.0
+High
+Official default
+Official default
+Official default
+DeepSeek-V4.1-Flash-1017
+DSH v0.2.1-rc.2
+High
+Official default
+Official default
+Official default
+GLM 5.3 Flash
+ZCode v0.16.9
+High
+Official default
+Official default
+Official default
+MiniMax M3.1-Flash
+MiniMax Code v0.6.5
+High
+Official default
+Official default
+Official default
+Controlled Harness Ablations
+Claude Code v2.1.314
+High
+196,608
+Auto-compact
+65,536
+GPT-6 Astra, DeepSeek-V4.1-
+Flash-1017, GLM 5.3 Flash
+mini-SWE-agent v2.4.6
+High
+Model limit
+Disabled
+128,000
+S5
+
+
+RIFT: How Faithfully Can Agents Reconstruct Interactive Worlds?
+Table S5. Per-simulator reasoning-effort ablation on Ablation30.
+Mean Code-Rebuilt Score Srebuilt under each native CLI harness
+across supported effort levels, with default High settings shaded.
+Model
+Effort
+MuJoCo↑
+Isaac↑
+SAPIEN↑
+Mean↑
+Low
+35.42
+37.25
+38.91
+37.19
+Medium
+34.57
+40.11
+34.50
+36.39
+High
+39.44
+41.54
+38.14
+39.71
+XHigh
+44.51
+48.75
+46.11
+46.46
+Max
+50.51
+48.31
+44.51
+47.78
+GPT-6 Astra
+Ultra
+48.87
+48.41
+49.43
+48.90
+Minimal
+22.99
+20.96
+20.93
+21.63
+Low
+25.04
+20.99
+23.27
+23.10
+Medium
+22.28
+22.07
+22.13
+22.16
+High
+20.01
+23.80
+24.02
+22.61
+XHigh
+21.75
+22.49
+22.72
+22.32
+DeepSeek-V4.1-
+Flash-1017
+Max
+26.77
+25.59
+22.38
+24.91
+Low
+14.48
+11.00
+11.74
+12.41
+High
+23.43
+17.59
+19.58
+20.20
+GLM 5.3 Flash
+Max
+13.98
+6.98
+17.95
+12.97
+Claude
+Opus 5.5
+GPT-6
+Astra
+Kimi
+K3.1 Pro
+DeepSeek-V4.1
+Flash-1017
+GLM 5.3
+Flash
+MiniMax
+M3.1-Flash
+SAM 3D
+Objects
+Bedroom
+Living room
+Kitchen
+Conference
+room
+Classroom
+Office
+Laboratory
+Storage room
+Copy/mail
+room
+Lounge
+42.22
+16.06
+19.65
+13.64
+14.04
+14.10
+11.41
+43.77
+30.14
+20.83
+16.39
+13.21
+14.92
+10.56
+54.74
+39.57
+21.78
+16.05
+18.80
+17.51
+12.03
+65.64
+55.07
+26.11
+29.98
+22.76
+21.75
+11.14
+62.45
+54.69
+36.57
+35.16
+24.74
+15.49
+11.18
+56.44
+48.39
+28.14
+18.54
+19.23
+12.16
+12.24
+50.56
+34.22
+22.77
+24.04
+19.95
+15.94
+6.11
+55.94
+39.88
+24.21
+20.68
+18.70
+16.45
+6.02
+44.92
+31.62
+23.62
+16.95
+16.51
+10.25
+7.85
+51.45
+46.07
+29.15
+24.84
+20.68
+16.67
+16.65
+Household30
+Workplace70
+0
+20
+40
+60
+80
+100
+Code-Rebuilt Score
+Figure S2. Category-wise reconstruction scores on RIFT100.
+Cells report three-simulator mean Srebuilt across the ten indoor cate-
+gories, separated by residential versus workplace splits and coding
+agents versus SAM 3D Objects.
+C.4. Real-World Robot Validation Details
+Scale priors, hardware, and paired policy training. In
+practical robot deployment, coarse outer tabletop and cabi-
+net dimensions are trivially obtainable within seconds from
+a tape measure or product specification without depth sen-
+0
+100
+200
+Minutes
+Claude
+Opus 5.5
+GPT-6
+Astra
+Kimi
+K3.1 Pro
+DeepSeek-V4.1
+Flash-1017
+GLM 5.3
+Flash
+MiniMax
+M3.1-Flash
+90.7
+94.3
+111.6
+109.0
+153.5
+144.0
+Active time
+0
+150
+300
+Thousands
+121.7
+58.9
+79.0
+329.8
+304.0
+239.9
+Output tokens
+0
+100
+200
+Count
+Claude
+Opus 5.5
+GPT-6
+Astra
+Kimi
+K3.1 Pro
+DeepSeek-V4.1
+Flash-1017
+GLM 5.3
+Flash
+MiniMax
+M3.1-Flash
+101.3
+65.4
+150.7
+198.3
+173.7
+158.8
+Tool calls
+0
+300
+600
+Count
+559
+326
+482
+640
+678
+600
+Code lines
+Figure S3. Per-task resource usage across coding agents. Panels
+report three-simulator mean active time, output tokens, tool calls,
+and source code lines on RIFT100 under each native harness.
+15
+30
+60
+90
+120
+150
+180
+210
+240
+Active Elapsed Time (minutes)
+0
+10
+20
+30
+40
+50
+60
+Mean Score (MuJoCo Ablation30)
+Claude Opus 5.5
+GPT-6 Astra
+Kimi K3.1 Pro
+GLM 5.3 Flash
+DeepSeek-V4.1
+Figure S4.
+Quality-vs-time trajectories from 15-minute
+workspace checkpoints on MuJoCo Ablation30. Early check-
+points without a valid loadable scene count as zero.
+sors, 3D scanning, or camera calibration. Prompts supply
+only these lightweight outer bounds of 37 × 34 × 53 cm in
+Scene A and 13×15×11.5 cm atop 24×16.5×14.5 cm in
+Scene B to anchor a safe metric workspace on the fixed-base
+platform, leaving 3D placement, part splits, joint axes, inte-
+rior cavities, and handle geometry entirely to single-image
+agent reconstruction before attaching calibrated chest and
+S6
+
+
+RIFT: How Faithfully Can Agents Reconstruct Interactive Worlds?
+Table S6. Held-out simulation success rates across π0.5 check-
+points. Percentage success over 100 held-out seeds per task within
+each policy’s own training scene, with deployed 10,000-step check-
+points shaded.
+Training Scene
+Steps
+Open
+Drawer ↑
+Open
+Door ↑
+Close
+Drawer ↑
+Mean
+% ↑
+Agent-reconstructed
+5,000
+90.0
+9.0
+11.0
+36.7
+Agent-reconstructed
+10,000
+100.0
+43.0
+37.0
+60.0
+Agent-reconstructed
+15,000
+100.0
+86.0
+27.0
+71.0
+Human-refined
+5,000
+52.0
+11.0
+11.0
+24.7
+Human-refined
+10,000
+82.0
+38.0
+31.0
+50.3
+Human-refined
+15,000
+86.0
+64.0
+3.0
+51.0
+dual-wrist RealSense D435i cameras on the bimanual Franka
+Research 3 after scene freeze, demonstrating that a single
+uncalibrated photograph paired with effortless dimension
+priors effectively boosts zero-shot real-robot manipulation.
+Under paired random perturbations of ±1 cm position, ±3◦
+yaw, and 5–7 cm initial drawer opening, a contact-dynamics
+IK planner collects 300 trajectories totaling 54,058 frames
+per variant with ≤3 mm penetration to fine-tune π0.5 [2]
+for 15,000 steps under four-GPU FSDP at batch size 16 and
+cosine learning rate 10−5 →10−6.
+Checkpoint selection and hardware transfer. Table S6
+evaluates 100 held-out seeds per task within each policy’s
+own training scene across 1,800 episodes to select con-
+verged checkpoints for hardware deployment, requiring tar-
+get contact and 1 s sustained opening of ≥8 cm for drawers,
+≥0.70 rad for doors, or ≤5 mm residual gap for closing
+without clipping out-of-range joint commands. Equally con-
+verged 10,000-step checkpoints transfer to unified hardware
+trials in Table 7 of the main paper, where unrefined geomet-
+ric and axis errors surface directly as handle-grasp offsets
+and premature limit stops.
+C.5. Human Study Protocol and Agreement
+Statistics
+Blind pairwise protocol. We conduct a double-blind pair-
+wise human study across 10 MuJoCo benchmark tasks and
+all six native coding agents, forming 15 model pairs per
+photograph and 150 distinct pairs across 60 submissions.
+Five raters each evaluate four tasks totaling 60 pairs via an
+offline browser interface so every pair receives two indepen-
+dent judgments, yielding 300 pairwise comparisons and 600
+question-level votes retained without post-hoc adjudication.
+Each submission is rendered as an anonymized six-row evi-
+dence sheet covering camera overlays, collision geometry,
+closed-and-open top-down layouts, per-part articulation, an
+oblique overview, and simulated Franka Panda rollouts, with
+randomized left-right order per rater. Raters independently
+judge Scene Reconstruction Quality in Q1 and Robot Ma-
+nipulation Readiness in Q2 via win, loss, or tie votes, and
+models are ranked by decisive win rate over non-tied votes.
+Alignment with automated RIFT metrics and rater agree-
+ment. Table 6 in the main paper compares all 300 pairwise
+votes per question against automated RIFT scores evalu-
+ated on the identical 60 submissions, where Sfrozen = Srebuilt
+across all six agents. On Q1 scene quality, automated RIFT
+scores descend monotonically from 66.22 on Claude Opus
+5.5 to 12.81 on MiniMax M3.1-Flash in exact six-of-six
+lockstep with human decisive win rates from 92.59% to
+5.33%, achieving Spearman ρ = 1.00 and Kendall τ = 1.00
+at p = 0.0028, with Pearson r = 0.93 against automated
+pairwise win rates. On Q2 robot readiness, RIFT scores
+maintain ρ = 0.94 at p = 0.0048, while GPT-6 Astra’s
+lead over Claude Opus 5.5 at 91.23% versus 71.64% mir-
+rors higher automated Franka Robot Open success of 93.8%
+versus 68.8% across the 16 scored parts in this subset. Mean-
+while, two-rater exact agreement drops from 69.3% across
+104 of 150 pairs with κ [0.396, 0.686] on Q1 to 48.0% across
+72 of 150 pairs with κ [−0.147, 0.384] and three negative-κ
+rater pairs on Q2, confirming that human raters struggle to di-
+agnose sub-centimeter clearances and grasp physics visually
+without inspecting raw rationales and tie distributions, and
+underscoring the necessity of RIFT’s automated physical
+evaluation.
+S7

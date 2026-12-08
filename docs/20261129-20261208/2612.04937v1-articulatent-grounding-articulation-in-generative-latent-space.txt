@@ -1,0 +1,2619 @@
+ArticuLatent: Grounding Articulation in Generative Latent Space
+Jiayi Liu1,2
+Bowen Wen1
+Zixi Liu1
+Yan Chang1
+Soha Pouya1
+Stan Birchfield1
+Tianwei Shen1
+Hesam Rabeti1
+1NVIDIA
+2Simon Fraser University
+Abstract
+Creating articulated 3D assets requires precise part geom-
+etry modeling and joint estimation, which remain challeng-
+ing under scarce articulation supervision. Recent advances
+in static 3D generation offer a promising solution, allowing
+us to decouple geometry modeling from articulation reason-
+ing. In this work, we repurpose a pretrained 3D generator
+as a geometric feature backbone for articulation ground-
+ing. Its spatially structured latents and intermediate flow
+features preserve fine-grained surface detail while captur-
+ing object-wide context, providing geometric knowledge on
+which articulation supervision can build. We introduce Ar-
+ticuLatent, a model that decodes these features through a
+kinematics-guided architecture. Given a single point click
+per moving part and a kinematic graph supplied by a VLM
+agent, three lightweight decoders perform part segmenta-
+tion, label upsampling, and relation-conditioned joint es-
+timation. Trained on just 18K articulation-supervised as-
+sets (approximately 12% of the training assets used by prior
+work), ArticuLatent achieves superior performance on syn-
+thetic benchmarks, transfers to noisy real-world scans,
+and supports single-image articulated asset creation when
+paired with an image-to-3D generator.
+1. Introduction
+Enabling robots to assist in everyday life requires a deep
+understanding of the diverse objects we interact with.
+Real2sim supports this goal by reconstructing real-world
+data in simulation for policy training and evaluation [7, 57,
+83]. While static asset generation has advanced rapidly [6,
+28, 76], transforming such geometry into articulated as-
+sets remains challenging: it necessitates decomposition into
+rigid parts and specification of their kinematic properties.
+Automating this process accurately and at scale remains an
+open challenge.
+Learning to model articulated objects is constrained by
+the scarcity of annotated data.
+Single-image articulated
+generators [3, 15, 37, 48] jointly synthesize part geome-
+try and kinematics, requiring training examples that sup-
+ArticuLatent · one click per moving part
+Real scans
+CAD models
+Generated meshes
+Static mesh
+Any articulated 
+state
+Articulated 
+asset
+Figure 1. ArticuLatent turns static meshes into articulated as-
+sets. Accepting as input a CAD model, generated mesh, or real-
+world scan in any articulated state, ArticuLatent decomposes the
+input shape into moving parts guided by point clicks (colored dots)
+while estimating articulation axes and parameters (red arrows).
+port both geometric diversity and motion modeling. Build-
+ing on the paradigm of decoupling geometry synthesis from
+articulation reasoning [29, 34, 35], shape modeling lever-
+ages abundant static 3D assets while focusing learning on
+the part decomposition and motion analysis. In this work,
+we take this connection a step further and ask: can a pre-
+trained 3D generator provide not only geometry but also
+representations that can be used to ground articulation?
+Articulation grounding requires representations that cap-
+ture object-wide context for partitioning, provide fine-
+grained geometry for precise part boundaries, and encode
+spatial relationships for joint estimation. Earlier approaches
+struggle to meet all these criteria. While specialized en-
+coders are trained directly on articulated datasets, the small
+size of these datasets limits their generalization [67, 79]. Se-
+mantic part field priors [47] are used to initialize the point
+cloud encoder [34, 35] but they emphasize semantic group-
+ing over kinematic grouping, and they struggle with inte-
+rior structures due to distillation from 2D mask projections.
+More recently, FunArt [59] leverages VAE latent features
+from TRELLIS.2 [77], which are designed for local detail
+compression, but these discard structural context needed for
+relational reasoning.
+1
+arXiv:2612.04937v1  [cs.CV]  3 Dec 2026
+
+
+In contrast, we propose to use the latent features from
+the generator of TRELLIS.2. This decision stems from the
+observation that intermediate features in 3D flow-matching
+models capture complementary cues, since their training
+objective encourages the preservation of rich geometric de-
+tails and the alignment of local structures within the object
+context, thereby ensuring high shape fidelity during denois-
+ing. Specifically, we employ the VAE latent space of TREL-
+LIS.2 to encode the mesh, which we subsequently feed into
+the pretrained flow transformer, extracting intermediate fea-
+tures from its middle layer. These serve as the upstream
+feature input for our articulation grounding.
+Building on this insight, we introduce ArticuLatent, a
+model that grounds articulation in the generative represen-
+tation of TRELLIS.2 [77].
+ArticuLatent formulates the
+grounding task as promptable decoding. Given point clicks
+and a kinematic graph inferred by VLM agents with their
+powerful reasoning capabilities, it grounds these spatial and
+kinematic prompts via three coupled lightweight decoders:
+(1) a click-prompted segmentor that associates object voxels
+with the clicked part prompts, partitioning an arbitrary num-
+ber of moving parts and a static remainder in a single pass;
+(2) a relation-prompted motion decoder that estimates ar-
+ticulation parameters for each joint specified in a kinematic
+graph; and (3) a label upsampler that refines part assign-
+ments at higher voxel resolution to recover precise bound-
+aries before projecting them onto the input mesh.
+We systematically evaluate our approach on three syn-
+thetic benchmarks [20, 40, 75], and we introduce a real-
+world benchmark based on the ARCTIC [10] and AKB-
+48 [46] datasets. Trained on only a fraction of the data scale
+used by [35], ArticuLatent achieves state-of-the-art perfor-
+mance and strong generalization across diverse settings and
+benchmarks. Moreover, beyond articulating a given mesh,
+we also demonstrate articulated object generation under the
+single-image conditional setting. Our contributions are:
+• Generative latent for articulation grounding.
+We
+demonstrate that intermediate features from a pretrained
+3D flow transformer enable superior articulation ground-
+ing compared with semantic part fields or reconstructive
+latents alone, by jointly encoding fine-grained geometry
+details, object-wide context, and spatial relations.
+• Lightweight articulation decoding framework. We de-
+sign a series of lightweight learnable modules operating
+on generative latents that propagate point prompts for part
+partitioning, upsample segmentation to high-resolution
+voxels for sharp boundaries, and condition kinematic
+trees for motion joint estimation.
+• State-of-the-art
+performance
+and
+generalization.
+Trained on only 12% of prior data scale, ArticuLatent
+achieves state-of-the-art accuracy on part decomposition
+and joint estimation across benchmarks, transfers to noisy
+real-world 3D scans, and directly extends image-to-3D
+generation to articulated object reconstruction.
+2. Related Work
+Articulated object reconstruction.
+Articulated objects
+have been studied from various observation setups [45]. Re-
+construction methods recover parts and joints from multi-
+view images [14, 38, 42, 49, 68–70, 81], from sparse or
+pose-free views [9], or from video [24, 74], and they typ-
+ically require dense observations of the object in multiple
+states. Generative methods learn to synthesize articulated
+objects [31] and condition the generation using graphs [43],
+part layout [11], partial point clouds [26], images of two
+states [72], a single image [2, 3, 5, 15, 37, 44, 48, 73],
+and multi-modality [4]. These methods train or fine-tune
+a generative model to learn prior from existing articulated
+datasets [22, 23, 39, 63, 75], but are constrained on gen-
+eralization by the data scale. ArticuLatent instead decou-
+ples geometry modeling from articulation reasoning, which
+is motivated by narrowing the task scope to trade for bet-
+ter generalizability. Agentic generators [60, 82] manage to
+write scripts using existing SDKs to create articulated as-
+sets. Inheriting the strong reasoning capability of VLMs,
+they reason well about the articulated elements, but model
+the shape and joints only as precisely as their geometric
+tools allow. ArticuLatent uses an agent only to specify the
+structure and learns its geometric realization.
+Articulating static 3D shapes.
+Predicting how a static
+shape moves has a long history, from mobility prediction
+with metrics learning [18] to part segmentation and mo-
+tion regression on point clouds [21, 67, 79].
+S2O [19]
+and GEOPARD [12] focus on openable parts articulation.
+Particulate [34] generalizes beyond openable objects, Ar-
+ticulate AnyMesh [56] and Rest2Art [30] combines VLM
+reasoning with segmentation tools and geometric heuris-
+tics or motion priors from video diffusion models. Instruct-
+Particulate [35] scales the feed-forward inference with more
+data, and adds control through kinematic structure, part
+names, and optional point prompts, which partially over-
+laps with inputs that ArticuLatent takes, and is our clos-
+est baseline. It operates on point-sampled PartField [47]
+features and aggregates per-point joint votes over each pre-
+dicted part. ArticuLatent differs in its input feature prior
+used, and also in its decoding model designs.
+Generative prior for perception tasks.
+Features of im-
+age diffusion models support segmentation and correspon-
+dence, and depend on the layer and noise level at which they
+are read [1, 51, 61, 64]. In 3D, structured latents [71, 76, 77]
+encode detailed geometry and appearance on a sparse voxel
+grid, which is explored in SegviGen [33] to repurpose the
+TRELLIS.2 flow model for part segmentation by generat-
+2
+
+
+0
+3
+2
+1
+2
+Point clicks
+Trellis.2 
+Geometry Flow
+Kinematic 
+connectivity
+Intermediate 
+feature
+Click-prompted 
+Segmentation 
+Decoder
+Relation-prompted
+Motion Decoder
+Segmentation + 
+joint parameters
+Part-aware feature
+Motion
+type
++
+Part Label
+Upsampler
+Static Mesh
+3
+1
+(on moving parts)
+Agent
+Screw
+Revolute
+Revolute
+Figure 2. Method overview. Given a static mesh and a kinematic
+prompt from a VLM agent, consisting of a click on each moving
+part and a kinematic graph, we encode the mesh with the frozen
+TRELLIS.2 flow transformer to obtain per-voxel features. Then
+we train three lightweight decoders. The click-prompted segmen-
+tation decoder lets the clicked voxels gather the object voxels of
+its part (see Fig. 3). It is followed by an upsampler that learns
+to populate and refine the voxel labels to higher resolution (see
+Fig. 5). The kinematic graph specifies part dependency and joint
+type, from which the motion decoder learns to estimate joint axis
+and motion limits for each joint (see Fig. 4).
+ing color codes. Closest to our work, the concurrent Fu-
+nArt [59] encodes objects into TRELLIS.2 VAE feature
+only as a structural prior. We both find TRELLIS.2 latent
+to be a strong prior for articulation, supporting the premise.
+Yet ArticuLatent differs in how much of the generator it
+uses and how we decode the feature. Beyond the VAE la-
+tent that focuses on the local geometric details, we also read
+more contextual feature from the flow transformer. With our
+promptable articulator design, we can achieve more accu-
+rate part and articulation grounding. We later demonstrate
+the advantage of our design in the ablation studies.
+3. Method
+Given a static 3D mesh and kinematic prompts, ArticuLa-
+tent partitions the shape into movable parts and estimates
+the motion parameters of each joint.
+A VLM agent is
+used for the kinematic prompts, which specify a 3D click
+per each movable part, a kinematic tree defining parent-
+child relationships, and the motion type of each joint. For
+each joint, its axis direction, travel limits, and a pivot point
+(for rotational joints) are predicted. Fig. 2 summarizes the
+overall pipeline. We design three lightweight decoders to
+ground kinematic prompts from the TRELLIS.2 [77] latent
+space into precise geometric realization of the articulation.
+Next, we describe each component in the pipeline.
+3.1. Specifying the Kinematic Structure
+At inference time, the kinematic prompts are automated
+from a VLM agent. We instruct the agent to inspect the
+input mesh by rendering with flexible camera control as
+needed, click moving parts on the multi-view renderings,
+and then specify parent-child relationships and motion type
+for each joint. Each click is depth-lifted onto the visible
+self-attn
+cross-attn
+Q
+K/V
+self-attn
+cross-attn
+Q
+K/V
+MLP
+MLP
+Two-way attention blocks ×4
+Object voxel
+tokens
+Prompt
+tokens
+Mask Logits  [N, K+1]
+K=2 
+in this case
++ remainder
+(learnable)
+RoPE
+RoPE
+Figure 3. Segmentation decoder. Projected from TRELLIS.2
+generator features, object voxel tokens and prompt tokens (one
+per clicked part plus a learnable remainder token), information is
+exchanged via two-way attention blocks: each stream applies self-
+attention and then cross-attends to the other. The similarity be-
+tween voxel and prompt embeddings yields mask logits that parti-
+tion the object into the clicked parts and the remainder.
+surface voxel as a spatial prompt for our downstream artic-
+ulator. More prompting details are in the supplementary.
+3.2. Features from a Frozen Generator
+TRELLIS.2 [77] represents meshes as O-Voxels and com-
+presses them into a structured latent: 32 feature channels on
+the N occupied voxels of a 643 grid, which describes fine-
+grained local geometry. To enrich the object context, we
+further take the generator’s flow transformers as our feature
+extractor, whose attention relates every voxel to the rest of
+the object. Specifically, we run the frozen shape flow model
+on the VAE-encoded feature at timestep 0, and read the hid-
+den states from the middle block. After normalization, this
+intermediate feature is projected to a 512-dimensional fea-
+ture Fi for each voxel i, serving as the input to our segmen-
+tation and motion decoders. We study the choice of block
+and positional encoding in the supplementary.
+3.3. Prompted Part Segmentation
+As shown in Fig. 3, the segmentation decoder learns to as-
+sign every object voxel to one of the K clicked parts or to
+a remainder that holds everything not clicked, including the
+static base. Because the parts are prompted by the clicks
+rather than defined by a fixed vocabulary, the decoder must
+handle any number of parts and be equivariant to their order.
+Prompt tokens.
+A click pk is a voxel index, and its to-
+ken is initialized with the feature Fpk at that voxel plus
+a learned embedding to indicate the prompt voxel, shared
+by all clicks.
+There is no separate prompt encoder and
+no part identity embedding, so the decoder is permutation-
+equivariant in the clicks. The remainder is represented by
+an additional query token, initialized with a learned embed-
+ding plus a projection of the mean object feature.
+Decoder.
+As shown in Fig. 3, four two-way attention
+blocks, in the spirit of SAM [25], update the voxel tokens
+and the K+1 prompt queries. Each block applies voxel
+3
+
+
+P
+C
+self-attn
+Object voxel 
+tokens
+Part tokens
+(learnable)
+T
+Joint tokens
+(learnable)
+self-attn
+MLP
+MLP
+MLP
+heads
+×4
+Joint axis direction 
++ travel limits
+heads
+Joint axis location
+P
+Parent
+C
+Child
+T
+Joint type
+FOR EACH JOINT IN GRAPH
+help focus on the 
+contact band per joint
+RoPE
+Figure 4. Motion decoder. For each joint in the kinematic graph,
+learnable part tokens with parent and child roles and a joint token
+embedded with the joint type pass through self-attention blocks
+together with the object voxel tokens. The part tokens act as mes-
+sengers: they alternately attend to the voxels and to the joint token,
+relaying joint-related evidence and focusing on regions useful for
+the joint (right: attention heatmap from a child token to the vox-
+els). Heads on the voxel tokens predict the axis location, and heads
+on the joint token the axis direction and the travel limits.
+self-attention, prompt self-attention, and prompt-to-voxel
+and voxel-to-prompt cross-attention, followed by MLPs on
+both streams. Positions enter through 3D rotary embed-
+dings [62] on voxel coordinates, and each query takes the
+phase of its clicked voxel, so a click carries both what it
+points at and where. During training, each object receives
+one click on each part (up to 20 parts, or randomly sampled
+when there are more), and everything not clicked falls into
+the remainder. In this way, we train the model to follow our
+guidance to segment the parts of interest, fully leveraging
+multiple datasets that annotate at certain granularities.
+Output and loss.
+Each voxel’s logit for a part is the scaled
+cosine similarity between the voxel’s embedding and the
+part’s query, and a softmax over the K+1 columns parti-
+tions the object. Targets are soft at part boundaries, where
+a voxel covers several parts. We minimize a class-balanced
+focal loss [41] plus a Dice loss [53] over the clicked parts.
+3.4. Relation-Conditioned Joint Estimation
+For each prompted joint, the motion decoder estimates its
+axis direction, travel limits, and pivot, given the joint type
+and the parent-child connectivity in the kinematic graph. A
+joint relates two parts, and its axis is determined mainly
+by the geometry where they meet, conditioned by the type.
+The decoder therefore learns to gather evidence from the
+corresponding pair of parts by attention, as shown in Fig. 4.
+Part, joint, and voxel tokens.
+Each joint is represented
+by a joint token and by part tokens for its parent and child.
+The joint token is a learned embedding of the given joint
+type, so it guides the part tokens to look for geometric ev-
+idence for a certain type. The part tokens are learnable,
+with a role embedding that tells parent from child. To know
+which part they stand for, they are anchored to that part’s
+prompt voxel with part-aware features from the segmenta-
+643
+SubMConv
+SubMConv
+Trellis.2  SC-VAE Decoder
++ subdiv
+logit
+logit
+uplift
+uplift
+feat
+feat
+1283
+2563
++ subdiv
+SubMConv
+feat
+logit
+emb
+Segmentation
+Decoder
+Figure 5. Label upsampler. Starting from the segmentation de-
+coder’s 643 logits, each stage uplifts the parent logits to the cells
+that the frozen TRELLIS.2 SC-VAE decoder subdivides, and a
+submanifold convolution over the segmentation embedding and
+the decoder’s features at that scale adds a residual logit, upsam-
+pling labels from 643 to 1283 to 2563 resolution.
+tion decoder. A static parent is anchored to the remainder
+query as no click is associated. The voxel tokens are fused
+with the segmentation decoder’s embeddings, which carry
+part-aware information, and a projection of the shape-flow
+feature at the same voxel, which injects the local geometry.
+Decoder.
+As shown in Fig. 4, the decoder consists of four
+blocks that alternate between two types of self-attention:
+one among a joint’s own tokens (i.e., its joint token and its
+parent and child part tokens), and another over all part to-
+kens together with all voxel tokens. In this shared stream,
+the part tokens exchange geometric evidence with voxel to-
+kens by carrying the guidance from the joint token, and the
+joint token collects that evidence through its part tokens,
+which act as a bottleneck for geometric information and are
+observed to help attention focus more on the contact band
+between the two connected parts as visualized.
+Joint parameterization.
+From the updated joint token,
+we regress an axis direction d, a point on the axis, and
+the travel limits. We supervise the axis direction through
+dd⊤, which does not depend on its sign. For non-prismatic
+joints, we predict the joint pivot by the point on the axis line
+closest to the origin, which removes the freedom of sliding
+along the axis. Travel limits are predicted relative to the ob-
+served joint state s, since the input may show the object in
+any pose. We regress a half range h > 0 and the position
+ρ ∈[−1, 1] of s within the range, which give the lower and
+upper limits s −h(1 + ρ) and s + h(1 −ρ); for example,
+ρ = −1 places the observed state at the lower limit. Be-
+cause d is defined only up to sign, and flipping it reverses
+the direction of motion, we obtain ρ by projecting a pre-
+dicted vector onto d: flipping d negates ρ and swaps the
+two limits, so the predicted motion is unchanged.
+Dense head for joint pivot prediction.
+Joint-axis loca-
+tion often depends on small contact regions, such as a thin
+hinge. Directly regressing a pivot from a single joint token
+can obscure this local evidence. It requires the joint token
+4
+
+
+Articulate 
+AnyMesh
+Particulate
+Instruct-
+Particulate
+Ours
+Ground
+Truth
+Synthetic meshes
+Real scans
+Figure 6. Qualitative comparison on synthetic and real-scanned meshes. Rows show each method and the ground truth. For each object,
+the left view shows the predicted parts and axes in the given state, and the right view the farthest articulated state. ArticuLatent shows
+better precision and generalization to noisy meshes overall, whereas the baselines often omit small parts, mislabel at part boundaries, or
+predict joints wrongly. Note that a tilted axis articulates a part along the wrong path, and an under-predicted range barely moves it.
+to pool evidence from part tokens and map that summary to
+coordinates, so small errors in the pooled evidence become
+large errors in position. We therefore design a per-voxel
+head that reads the updated voxel tokens of the child part
+to (1) classify whether a voxel lies within a small radius
+of the axis to narrow down the relevant voxels around the
+joint axis; and (2) regress each voxel’s offset to the closest
+point on the axis, so that the confident voxels can vote for
+the pivot. The child membership is defined by the predicted
+mask at test time. We empirically find that the median of
+the projected points is 1.5–3× more reliable than a direct
+regression at test time, and we choose to only fall back to
+the regressed pivot when all voxels are in low confidence.
+We ablate the difference in the supplementary.
+3.5. Part Label Super-Resolution
+Articulating on the 643 latent grid keeps the decoders ef-
+ficient, but a 643 cell is coarse: it can lose accuracy for
+thin parts and part boundaries. So rather than segmenting
+at high resolution from the start, which would multiply the
+memory cost, we train a lightweight label upsampler as a
+separate stage. As shown in Fig. 5, we reuse the frozen SC-
+VAE decoder from TRELLIS.2 to up-sample the latent in
+steps up to 2563 resolution, deciding which cells to subdi-
+vide and computing a feature for each child. At every scale,
+a submanifold 33 sparse convolution mixes each cell with its
+neighbors, so a cell can refer to the adjacent cells for label-
+ing. At each subdivision, each child cell inherits its parent’s
+logits and adds a residual predicted from a fusion of our seg-
+mentor’s last embeddings and the VAE features. The resid-
+ual is conditioned on the parent’s label distribution (i.e., its
+per-part log-probabilities) through zero-initialized per-cell,
+per-part MLPs. So training starts from the coarse labels and
+learns to leave confident regions unchanged while revising
+uncertain cells. The upsampler is supervised with 2563 la-
+bels computed from the mesh. Finally, each mesh face takes
+the area-weighted label probabilities of the cells it covers.
+4. Experiments
+4.1. Experimental Setup
+Training data.
+We train on 18.1K articulated assets col-
+lected from PartNet-Mobility [75], GRScenes [65], Arti-
+craft [82], and Artiverse [20]. The first three sources and
+splits are shared with Instruct-Particulate, whose 150K ob-
+jects further include generic and pseudo-labeled parts. As-
+sets are converted to a shared frame aligned by dataset con-
+vention. We pose each object in one resting state and up to
+11 sampled articulated states via forward kinematics. Each
+posed asset is voxelized into O-Voxels at 10243 as prepro-
+cessing. Part labels are stored as fractional voxel-to-part
+memberships, so multiple parts can share a voxel at part
+boundaries. For robustness in practice, we apply data aug-
+mentation by randomly rotating objects around the vertical
+axis to relax the object-orientation assumption, and adding
+Gaussian noise to the input shape latent to imitate imperfect
+geometry in generated or scanned meshes. Please check the
+supplementary material for more details and ablation.
+Test data.
+For synthetic evaluation, we benchmark on
+964 objects sampled from Lightwheel [40],
+PartNet-
+Mobility [75] and Artiverse [20]. The protocol follows prior
+work [35, 44] and the expanded Artiverse split inherits their
+official release. Lightwheel is an unseen source for every
+method, and Artiverse adds meshing diversity by curating
+from 10 repositories. To test on real scanned meshes, we in-
+troduce a new benchmark by collecting all 11 objects from
+ARCTIC [10] and sampling 135 objects from AKB-48 [46]
+5
+
+
+Table 1. Articulating meshes on our synthetic test split. Segmentation is measured with area-weighted mIoU on shared surfaces. AE
+is the sign-agnostic joint-axis angular error; LE the axis location error (cm, objects normalized to 1 m box) for non-prismatic joints; Eφ
+α
+and Eφ,tree
+α
+follow ArticulateArena [16]. Part and edge matching, mIoUsurf, and Eφ,tree
+α
+penalize unmatched parts; the other metrics use
+matched parts only. The top rows show the full pipeline comparison (best/second best); the bottom rows show performance given the
+oracle kinematic prompt (bold: better).
+Prompts
+Part matching
+Segmentation
+Motion joint
+Graph edge
+Method
+ú
+Prec.↑
+Rec.↑
+mIoUsurf ↑
+Type acc.↑
+AE (◦)↓
+LE (cm)↓
+Eφ
+α↓
+Eφ,tree
+α
+↓
+Prec.↑
+Rec.↑
+Articulate AnyMesh [56]
+VLM
+0.516
+0.310
+0.291
+0.943
+21.2
+2.06
+N/A
+N/A
+0.487
+0.295
+Particulate [34]
+N/A
+0.707
+0.604
+0.535
+0.917
+13.7
+4.06
+0.273
+1.47
+0.652
+0.569
+Instruct-Particulate [35]
+VLM
+0.907
+0.720
+0.607
+0.954
+11.2
+3.66
+0.269
+1.48
+0.858
+0.688
+Ours
+VLM
+0.920
+0.888
+0.830
+0.961
+8.2
+1.33
+0.166
+0.94
+0.884
+0.848
+Instruct-Particulate [35]
+GT
+0.900
+0.887
+0.704
+0.996
+12.0
+4.74
+0.236
+1.00
+0.879
+0.866
+Ours
+GT
+0.985
+0.964
+0.906
+1.000
+6.5
+1.05
+0.125
+0.53
+0.977
+0.957
+Table 2. Articulating real scans from ARCTIC [10] and AKB-48 [46]. Since scans are partially annotated, only part recall is presented
+(precision would penalize correct but unannotated parts). Other metrics and notation follow Tab. 1.
+Prompts
+Matching
+Segmentation
+Motion joint
+Graph edge
+Method
+ú
+Recall↑
+mIoUsurf ↑
+Type acc.↑
+AE (◦)↓
+LE (cm)↓
+Eφ
+α↓
+Eφ,tree
+α
+↓
+Recall↑
+Articulate-AnyMesh [56]
+VLM
+0.478
+0.520
+0.835
+34.8
+2.33
+N/A
+N/A
+0.450
+Particulate [34]
+N/A
+0.721
+0.685
+0.780
+20.3
+5.34
+0.535
+0.759
+0.698
+Instruct-Particulate [35]
+VLM
+0.840
+0.747
+0.905
+18.0
+6.02
+0.444
+0.590
+0.796
+Ours
+VLM
+0.895
+0.796
+0.896
+13.5
+3.28
+0.386
+0.718
+0.822
+Instruct-Particulate [35]
+GT
+0.933
+0.789
+0.998
+28.5
+7.57
+0.487
+0.603
+0.923
+Ours
+GT
+0.938
+0.835
+0.996
+15.6
+3.94
+0.318
+0.384
+0.930
+across all categories. Note that some annotations can be
+incomplete (e.g., ARCTIC only selects one parts to anno-
+tate per object). Every object is evaluated in its rest pose
+and one articulated pose, with all joints moved to sampled
+states, and we report the average.
+Settings.
+In the mesh-input setting, each baseline fully
+automates the articulation reasoning with its proposed
+pipeline.
+To separate the VLM reasoning on the kine-
+matic structure and point prompts, we additionally report
+our method and Instruct-Particulate [35] (IP) when receiv-
+ing the ground-truth kinematic tree, the motion type of each
+joint, and the same click on each part, placed in the part’s
+medoid; IP additionally receives the name of each part, as
+its prompts require. In the image-input setting, our pipeline
+uses TRELLIS.2 [77] to generate the object meshes from in-
+put images, instructs GPT-6 Astra [55] in low effort to spec-
+ify the kinematic structure on renders of it, and our trained
+articulator reasons the articulation.
+Baselines.
+On meshes, we compare with the VLM-driven
+pipeline Articulate AnyMesh [56] and the feed-forward
+models Particulate [34] and Instruct-Particulate [35]. From
+an image, we compare with generators trained on artic-
+ulated data, one per paradigm:
+articulation layout dif-
+fusion with geometry retrieval (SINGAPO [44]), part-
+centric generation (PAct [48]), VLM-finetuned genera-
+tion (PhysX-Anything [3]), autoregressive part generation
+(URDF-Anything+ [73]), and progressive structural reason-
+ing backboned with TRELLIS [76] (MonoArt [32]), and
+with the agentic Articraft [82] harness on GPT-6 Astra [55].
+Metrics.
+We evaluate four aspects of articulation: part
+discovery (part matching), part geometry, joint motion, and
+kinematic structure (graph edges), as defined in Tabs. 1
+and 3.
+Completeness metrics penalize missed and ex-
+tra parts, while others are computed on matched ones
+only, which decouples discovery from accuracy. Parts are
+matched by surface mIoU ≥0.2 for mesh input, and by
+gIoUbbox ≥0.1 for generated geometries. For motion es-
+timation, we complement joint axis angular error (AE) and
+axis location error (LE) with the sample-based metrics of
+ArticulateArena [16]. More metric explanations are in the
+caption of Tab. 1 and Tab. 3. All metrics are averaged over
+objects after aggregating all parts or joints per object.
+4.2. Articulating Given Meshes
+Synthetic meshes.
+Table 1 compares the articulators on
+synthetic meshes. Without kinematic prompts, part match-
+ing measures how well each method discovers the mov-
+ing parts, and the segmentation and motion metrics how
+precisely it recovers them. ArticuLatent matches Instruct-
+Particulate (IP) in part precision but leads in segmentation
+and joint accuracy, most clearly in where a part separates
+and where its axis lies. Articulate AnyMesh, which seg-
+6
+
+
+Table 3. Articulating objects from a single image on our synthetic test split. Gen% is the percentage of successful generation; a failure
+scores zero precision and recall and is excluded from the other metrics. Since predicted and ground-truth geometry differ, parts are
+compared via Hungarian matching and the following geometric metrics: part bounding-box gIoU (gIoUbbox), chamfer distance of whole-
+object (CDobject) and part (CDpart), all at the input pose and in cm. Other metrics and notation follow Tab. 1.
+Part matching
+Geometry
+Motion Joint
+Graph edge
+Method
+Gen%↑Prec.↑Rec.↑gIoUbbox↑CDobject↓CDpart↓Type acc.↑AE (◦)↓LE (cm)↓
+Eφ
+α↓
+Eφ,tree
+α
+↓Prec.↑Rec.↑
+SINGAPO [44]
+99.7
+0.304
+0.260
+0.466
+6.51
+6.50
+0.867
+15.4
+6.9
+0.315
+2.50
+0.172
+0.141
+PhysX-Anything [3]
+76.0
+0.322
+0.156
+0.409
+9.80
+9.25
+0.889
+24.0
+12.6
+0.416
+1.95
+0.051
+0.031
+URDF-Anything+ [73]
+100.0
+0.618
+0.286
+0.540
+5.64
+5.94
+0.746
+36.2
+12.6
+0.481
+1.98
+0.209
+0.089
+PAct [48]
+97.4
+0.330
+0.382
+0.489
+4.64
+5.00
+0.869
+15.9
+10.5
+0.206
+2.16
+0.167
+0.240
+MonoArt [32]
+100.0
+0.601
+0.318
+0.583
+4.08
+5.90
+0.668
+45.6
+18.3
+0.440
+2.02
+0.144
+0.103
+Articraft [82] – Astra
+90.7
+0.560
+0.480
+0.561
+4.26
+3.58
+0.881
+11.9
+6.2
+0.166
+1.02
+0.494
+0.414
+Ours – Trellis.2 [77]
+100.0
+0.740
+0.707
+0.648
+1.98
+2.07
+0.962
+10.2
+2.5
+0.190
+1.10
+0.635
+0.593
+URDF-Anything+
+PAct
+Articraft
+Ours
+Ground Truth
+Input Image
+Figure 7. Qualitative comparison on single image input. The native generators are limited in both geometric fidelity and motion accuracy,
+e.g., URDF-Anything+ incorrectly factorizes the parts, and PAct models better geometry but often fails to articulate the parts plausibly.
+Articraft models the joints well, but its geometry can be misaligned with the input, e.g., missing a drawer in the last row. Overall,
+ArticuLatent (ours) reconstructs both the shape and the articulation more accurately.
+ments rendered 2D views, has the lowest recall. With ora-
+cle kinematic prompts, both methods receive the same in-
+puts, apart from the part names given to IP, which isolates
+the articulator. The gap then widens, and ArticuLatent with
+the VLM’s prompts is already more precise than IP with
+ground-truth ones. Our own drop without prompts coin-
+cides with the parts the VLM fails to click, so a stronger
+agent should translate directly into better articulation. Qual-
+itative comparison can be found in Fig. 6.
+Real scans.
+Scanned meshes are usually noisy and in-
+complete, and none of the methods, including ours, was
+trained on scans. Tab. 2 evaluates every method on ARCTIC
+and AKB-48 scans. With ground-truth prompts, which iso-
+late the articulator, our segmentation stays at its synthetic
+level, and our lead over baselines holds on all other met-
+rics as well. With agentic prompts, ArticuLatent stays close
+and consistently accurate to its GT-prompted results, while
+Instruct-Particulate degrades when given GT prompts, sug-
+gesting the more joints it matches, the more errors it makes.
+Staged reasoning methods, where the agent specifies the
+structure as prompts, clearly outperform Particulate direct
+prediction of the full articulation. The low LE of Articulate
+AnyMesh comes from missing more than half of the joints.
+4.3. Articulating Objects from a Single Image
+Since ArticuLatent accepts any static mesh, pairing it with
+an image-to-3D generator yields a single-image pipeline,
+and here we choose TRELLIS.2 [77] for demonstration. Ta-
+ble 3 compares this pipeline with state-of-the-art articulated
+generators that condition on a single-view image. Articu-
+Latent outperforms the native articulated generators on ev-
+ery metric. These generators learn articulated part distribu-
+tion from limited training data, so their joint geometry and
+motion reasoning degrade more on out-of-distribution ob-
+jects. ArticuLatent is also better than the agentic Articraft
+on geometries and most motion metrics, while Articraft is
+better in the ArticulateArena metrics, indicating better mo-
+tion range given comparable joint axis direction. Figure 7
+shows several generated examples. Supplementary shows
+more comparisons for articulators [34, 35, 56], including
+the Astra agent itself, on the same generated meshes.
+4.4. Ablation Studies
+Frozen feature and decoder design.
+ArticuLatent pairs
+a frozen generator feature with our decoders. Table 4 ab-
+7
+
+
+Table 4. Ablation of the feature and the decoders. rows): With
+PartField [47] features fixed, the first two rows compare our de-
+coders with those of Instruct-Particulate [35] (IP). (∗We use the
+released IP model trained on 150K objects.) With our decoders
+fixed, the bottom two rows compare the choice of frozen feature
+sampled on the active voxels. Both design choices are critical for
+achieving the best performance (last row).
+Frozen feature
+Decoder
+mIoUsurf ↑
+AE (◦)↓
+LE (cm)↓
+PartField
+IP∗
+0.710
+12.9
+4.89
+PartField
+Ours
+0.804
+11.1
+1.91
+TRELLIS.2 shape VAE
+Ours
+0.845
+9.6
+1.67
+TRELLIS.2 shape flow
+Ours
+0.888
+6.5
+1.05
+lates the contribution of each, changing one component at a
+time. Here we report the key metrics on the synthetic test
+split. In this ablation, we exclude the label upsampler mod-
+ule to isolate the decoder’s effect, and all parts are evaluated
+in a one-to-one mapping with the prompts so no Hungar-
+ian matching is applied. The first two rows share the Part-
+Field [47] feature and differ only in the decoder design. De-
+spite about 8× less training data than the released Instruct-
+Particulate model, our decoders are better on every metric.
+With our decoders held fixed, the last three rows compare
+frozen features on the same active voxels, under the same
+training recipe. Both TRELLIS.2 VAE and flow features
+outperform PartField, the discriminative part feature used
+in prior work [34, 35]. Flow features further improve upon
+the VAE latent it starts from, showing the additional bene-
+fit of generative feature beyond VAE latents alone. Overall,
+our decoder and the choice of flow feature contribute sepa-
+rately, and together account for the full gain from the first
+row to the last.
+Part label upsampler.
+The part segmentation is predicted
+at 643, and the label upsampler is meant to refine the la-
+beling at 2563 by correcting the mislabels and enhancing
+part-boundary regions where low resolution is ambiguous.
+In Tab. 6, we evaluate our module prediction at 2563 com-
+pared to the directly uplifted labels from segmentor at 643,
+on all voxels, on voxels at part boundaries, and on the final
+mesh, on the synthetic test split with ground-truth prompts.
+Our trained upsampler improves every measure, and we ob-
+serve that most of the gain lies at part boundaries, exactly
+where a 643 cell span two parts.
+Data efficiency.
+Tab. 5 studies how ArticuLatent scales
+with training data. We train it on three nested sets and eval-
+uate on the held-out Lightwheel dataset. The 2.1K set is
+shared with both Particulate and IP, the 13.4K set covers
+all the articulated assets used by IP, and the full 18.1K set
+further adds Artiverse. First, ArticuLatent is data-efficient.
+Trained on the same data scale, we clearly outperform Par-
+ticulate, and using about 11× less data than IP, we already
+Table 5.
+Performance vs. training data scale.
+We ablate
+our model trained on three nested sets of data, compared with
+the baselines trained with shared data, evaluated on the held-out
+Lightwheel dataset [40]. Instruct-Particulate (IP) and ours receive
+oracle prompts, while Particulate takes no prompts.
+Part matching
+Seg.
+Motion joint
+Method
+Data Prec.↑Rec.↑mIoUsurf ↑AE (◦)↓LE (cm)↓
+Eφ
+α↓
+Eφ,tree
+α
+↓
+Particulate [34]
+2.1K
+0.621
+0.440
+0.404
+16.7
+3.96
+0.315
+1.44
+Ours
+2.1K
+0.802
+0.763
+0.636
+24.2
+3.29
+0.262
+1.20
+IP [35]
+150.0K
+0.870
+0.821
+0.640
+12.9
+3.65
+0.276
+1.24
+Ours
+13.4K
+0.965
+0.918
+0.849
+13.6
+1.94
+0.207
+0.86
+Ours
+18.1K
+0.988
+0.940
+0.881
+12.0
+1.09
+0.216
+0.92
+Table 6. Effectiveness of the voxel label upsampler, evaluated at
+2563 resolution voxels and their projection onto mesh surface. The
+first row uplifts predicted labels from our 643 segmentor directly;
+the second row predicts labels from our trained upsampler on top
+of the segmentor at 643. Boundary mIoU is computed on voxels
+with mixed labels at the part boundaries.
+2563 labels from 643
+mIoUvoxel ↑
+Boundary mIoUvoxel ↑
+mIoUsurf ↑
+direct uplift
+0.827
+0.373
+0.888
+w/ our upsampler
+0.878
+0.635
+0.906
+surpass it on most metrics. We attribute this to the powerful
+pretrained generator with the feature encoding the shape at
+hand, so that the scarce articulated data focus on articulation
+learning rather than the shape encoding from scratch. Sec-
+ond, ArticuLatent scales well with data diversity. Artiverse,
+curated from many repositories, is the smallest addition, yet
+it brings the largest gain, suggesting that our model readily
+benefits from more varied categories and mesh modeling.
+5. Conclusion
+We presented ArticuLatent, a data-efficient framework for
+generalizable 3D articulation that pairs kinematic prompt-
+ing with fine-grained geometric decoding in the frozen la-
+tent space of TRELLIS.2 [77]. Using only 12% of the train-
+ing data required by prior state-of-the-art, ArticuLatent ex-
+cels on both synthetic meshes and real scans, outperform-
+ing native articulated generators when paired with strong
+3D generative models for static mesh initialization.
+Limitations and future work.
+Despite these gains, our
+method remains constrained by dataset coverage, partic-
+ularly for complex multi-DoF mechanisms.
+Kinematic
+prompting provides structural guidance but introduces an
+extra inference stage, and errors in part discovery or joint
+types propagate to the decoded articulation. A single static
+configuration may not uniquely determine the underlying
+mechanism or its motion limits. Future work could use ar-
+ticulation feedback to refine prompts and validate structural
+hypotheses against geometric evidence.
+8
+
+
+References
+[1] Dmitry
+Baranchuk,
+Ivan
+Rubachev,
+Andrey
+Voynov,
+Valentin Khrulkov, and Artem Babenko. Label-efficient se-
+mantic segmentation with diffusion models. In ICLR, 2022.
+2, 7
+[2] Ziang Cao, Zhaoxi Chen, Liang Pan, and Ziwei Liu. PhysX-
+3D: Physical-grounded 3D asset generation.
+In NeurIPS,
+2025. 2
+[3] Ziang Cao, Fangzhou Hong, Zhaoxi Chen, Liang Pan, and
+Ziwei Liu. PhysX-Anything: Simulation-ready physical 3D
+assets from single image. In CVPR, pages 5839–5848, 2026.
+1, 2, 6, 7, 5, 8
+[4] Ziang Cao, Yinghao Liu, Haitian Li, Runmao Yao, Fangzhou
+Hong, Zhaoxi Chen, Liang Pan, and Ziwei Liu.
+PhysX-
+Omni: Unified simulation-ready physical 3D generation for
+rigid, deformable, and articulated objects.
+arXiv preprint
+arXiv:2605.21572, 2026. 2
+[5] Honghua Chen, Yushi Lan, Yongwei Chen, and Xingang
+Pan. ArtiLatent: Realistic articulated 3D object generation
+via structured latents. In SIGGRAPH Asia Conference Pa-
+pers, 2025. 2
+[6] Xingyu Chen, Fu-Jen Chu, Pierre Gleize, Kevin J Liang,
+Alexander Sax, Hao Tang, Weiyao Wang, Michelle Guo,
+Thibaut Hardin, Xiang Li, Aohan Lin, Jia-Wei Liu, Ziqi
+Ma, Anushka Sagar, Bowen Song, Xiaodong Wang, Jianing
+Yang, Bowen Zhang, Piotr Doll´ar, Georgia Gkioxari, Matt
+Feiszli, and Jitendra Malik. SAM 3D: 3Dfy anything in im-
+ages. In CVPR, pages 7220–7232, 2026. 1
+[7] Zoey Chen, Aaron Walsman, Marius Memmel, Kaichun Mo,
+Alex Fang, Karthikeya Vemuri, Alan Wu, Dieter Fox, and
+Abhishek Gupta. URDFormer: A pipeline for constructing
+articulated simulation environments from real-world images.
+In Robotics: Science and Systems (RSS), 2024. 1
+[8] Mostafa Dehghani, Josip Djolonga, Basil Mustafa, Piotr
+Padlewski, Jonathan Heek, Justin Gilmer, Andreas Steiner,
+Mathilde Caron, Robert Geirhos, Ibrahim Alabdulmohsin,
+et al. Scaling vision transformers to 22 billion parameters.
+In Int. Conf. Mach. Learn., 2023. 1
+[9] Jianning Deng, Kartic Subr, and Hakan Bilen. PAOLI: Pose-
+free articulated object learning from sparse-view images.
+arXiv preprint arXiv:2509.04276, 2025. 2
+[10] Zicong Fan, Omid Taheri, Dimitrios Tzionas, Muhammed
+Kocabas, Manuel Kaufmann, Michael J. Black, and Otmar
+Hilliges. ARCTIC: A dataset for dexterous bimanual hand-
+object manipulation. In CVPR, pages 12943–12954, 2023.
+2, 5, 6, 8
+[11] Daoyi Gao, Yawar Siddiqui, Lei Li, and Angela Dai. Me-
+shArt: Generating articulated meshes with structure-guided
+transformers. In CVPR, pages 618–627, 2025. 2
+[12] Pradyumn Goyal, Dmitry Petrov, Sheldon Andrews, Yizhak
+Ben-Shabat, Hsueh-Ti Derek Liu, and Evangelos Kaloger-
+akis. GEOPARD: Geometric pretraining for articulation pre-
+diction in 3D shapes. In ICCV, pages 9332–9341, 2025. 2
+[13] Benjamin Graham, Martin Engelcke, and Laurens van der
+Maaten. 3D semantic segmentation with submanifold sparse
+convolutional networks. In CVPR, 2018. 2
+[14] Junfu Guo, Yu Xin, Gaoyi Liu, Kai Xu, Ligang Liu, and
+Ruizhen Hu.
+ArticulatedGS: Self-supervised digital twin
+modeling of articulated objects using 3D gaussian splatting.
+In CVPR, pages 27144–27153, 2025. 2
+[15] Yumeng He, Ying Jiang, Jiayin Lu, Yin Yang, and Chen-
+fanfu Jiang. SPARK: Sim-ready part-level articulated recon-
+struction with VLM knowledge. In CVPR, pages 7233–7243,
+2026. 1, 2
+[16] Yumeng He, Yongfei She, Huanyu Chen, Chun Yuan, Peihao
+Li, Joseph Masterjohn, Yin Yang, Ying Jiang, and Chenfanfu
+Jiang. ArticulateArena: A metric for articulated kinematics.
+arXiv preprint arXiv:2609.33931, 2026. 6, 5
+[17] Dan Hendrycks and Kevin Gimpel.
+Gaussian error linear
+units (GELUs). arXiv preprint arXiv:1606.08415, 2016. 1
+[18] Ruizhen Hu, Wenchao Li, Oliver Van Kaick, Ariel Shamir,
+Hao Zhang, and Hui Huang. Learning to predict part mo-
+bility from a single static snapshot. ACM TOG, 36(6):1–13,
+2017. 2
+[19] Denys Iliash, Hanxiao Jiang, Yiming Zhang, Manolis Savva,
+and Angel X Chang. S2O: Static to openable enhancement
+for articulated 3D objects. In IEEE/CVF Winter Conference
+on Applications of Computer Vision (WACV), pages 6785–
+6795, 2026. 2
+[20] Denys Iliash, Jiayi Liu, Egor Fokin, Qirui Wu, Ali Mahdavi
+Amiri, Manolis Savva, and Angel X Chang. Artiverse: A di-
+verse and physically grounded dataset for articulated objects.
+In Proceedings of the IEEE/CVF Conference on Computer
+Vision and Pattern Recognition, pages 8932–8942, 2026. 2,
+5, 3, 4
+[21] Zhenyu Jiang, Cheng-Chun Hsu, and Yuke Zhu.
+Ditto:
+Building digital twins of articulated objects from interaction.
+In CVPR, 2022. 2
+[22] Zhao Jin, Zhengping Che, Zhen Zhao, Kun Wu, Yuheng
+Zhang, Yinuo Zhao, Zehui Liu, Qiang Zhang, Xiaozhu Ju,
+Jing Tian, et al. ArtVIP: Articulated digital assets of visual
+realism, modular interaction, and physical fidelity for robot
+learning. In ICLR, 2026. 2
+[23] Abhishek Joshi, Beining Han, Jack Nugent, Max Gonzalez
+Saez-Diez, Yiming Zuo, Jonathan Liu, Hongyu Wen, Stama-
+tis Alexandropoulos, Karhan Kayan, Anna Calveri, Tao Sun,
+Gaowen Liu, Yi Shao, Alexander Raistrick, and Jia Deng.
+Procedural generation of articulated simulation-ready assets.
+arXiv preprint arXiv:2505.10755, 2025. 2
+[24] Justin Kerr, Chung Min Kim, Mingxuan Wu, Brent Yi, Qian-
+qian Wang, Ken Goldberg, and Angjoo Kanazawa. Robot
+see robot do: Imitating articulated object manipulation with
+monocular 4D reconstruction.
+In Conference on Robot
+Learning (CoRL), pages 587–603, 2024. 2
+[25] Alexander Kirillov, Eric Mintun, Nikhila Ravi, Hanzi Mao,
+Chloe Rolland, Laura Gustafson, Tete Xiao, Spencer White-
+head, Alexander C Berg, Wan-Yen Lo, Piotr Doll´ar, and Ross
+Girshick. Segment anything. In ICCV, 2023. 3
+[26] Jens U Kreber and Joerg Stueckler. Guiding diffusion-based
+articulated object generation by partial point cloud alignment
+and physical plausibility constraints. In ICCV, pages 3206–
+3214, 2025. 2
+9
+
+
+[27] Harold W. Kuhn. The Hungarian method for the assignment
+problem. Naval Research Logistics Quarterly, 2(1–2):83–
+97, 1955. 5
+[28] Zeqiang Lai, Yunfei Zhao, Haolin Liu, Zibo Zhao, Qingxi-
+ang Lin, Huiwen Shi, Xianghui Yang, Mingxin Yang, Shuhui
+Yang, Yifei Feng, et al.
+Hunyuan3D 2.5: Towards high-
+fidelity 3D assets generation with ultimate details.
+arXiv
+preprint arXiv:2506.16504, 2025. 1
+[29] Long Le, Jason Xie, William Liang, Hung-Ju Wang, Yue
+Yang, Yecheng Jason Ma, Kyle Vedder, Arjun Krishna, Di-
+nesh Jayaraman, and Eric Eaton. Articulate-Anything: Auto-
+matic modeling of articulated objects via a vision-language
+foundation model. In ICLR, 2025. 1
+[30] Daeun Lee, Jaeah Lee, Woosung Kim, Haebeom Jung, and
+Jaesik Park. Articulated object reconstruction from rest-state
+observation. In ECCV, 2026. arXiv:2607.27749. 2
+[31] Jiahui Lei, Congyue Deng, Bokui Shen, Leonidas Guibas,
+and Kostas Daniilidis. NAP: Neural 3D articulated object
+prior. In NeurIPS, 2023. 2
+[32] Haitian Li, Haozhe Xie, Junxiang Xu, Beichen Wen,
+Fangzhou Hong, and Ziwei Liu.
+MonoArt: Progressive
+structural reasoning for monocular articulated 3D recon-
+struction. arXiv preprint arXiv:2603.19231, 2026. 6, 7, 8
+[33] Lin Li, Haoran Feng, Zehuan Huang, Haohua Chen, Wenbo
+Nie, Shaohua Hou, Keqing Fan, Pan Hu, Sheng Wang, Buyu
+Li, and Lu Sheng. SegviGen: Repurposing 3D generative
+model for part segmentation. ACM TOG, 45(4), 2026. 2
+[34] Ruining Li, Yuxin Yao, Chuanxia Zheng, Christian Rup-
+precht, Joan Lasenby, Shangzhe Wu, and Andrea Vedaldi.
+Particulate: Feed-forward 3D object articulation. In CVPR,
+pages 27708–27718, 2026. 1, 2, 6, 7, 8, 5
+[35] Ruining Li, Yuxin Yao, Matt Zhou, Chuanxia Zheng, Chris-
+tian Rupprecht, Joan Lasenby, Shangzhe Wu, and Andrea
+Vedaldi. Instruct-Particulate: Scaling feed-forward 3D ob-
+ject articulation with kinematic control. In NeurIPS, 2026.
+1, 2, 5, 6, 7, 8
+[36] Yangguang Li, Zi-Xin Zou, Zexiang Liu, Dehu Wang, Yuan
+Liang, Zhipeng Yu, Xingchao Liu, Yuan-Chen Guo, Ding
+Liang, Wanli Ouyang, and Yan-Pei Cao.
+TripoSG: High-
+fidelity 3D shape synthesis using large-scale rectified flow
+models. arXiv preprint arXiv:2502.06608, 2025. 5
+[37] Zhe Li, Xiang Bai, Jieyu Zhang, Zhuangzhe Wu, Che Xu,
+Ying Li, Chengkai Hou, and Shanghang Zhang.
+URDF-
+Anything: Constructing articulated objects with 3D multi-
+modal language model. In NeurIPS, pages 105273–105301,
+2025. 1, 2
+[38] Zizhang Li, Cheng Zhang, Zhengqin Li, Henry Howard-
+Jenkins, Zhaoyang Lv, Chen Geng, Jiajun Wu, Richard New-
+combe, Jakob Engel, and Zhao Dong. ART: Articulated re-
+construction transformer. In CVPR, pages 7468–7479, 2026.
+2
+[39] Xinyu Lian, Zichao Yu, Ruiming Liang, Yitong Wang,
+Li Ray Luo, Kaixu Chen, Yuanzhen Zhou, Qihong Tang,
+Xudong Xu, Zhaoyang Lyu, et al. Infinite mobility: Scalable
+high-fidelity synthesis of articulated objects via procedural
+generation. arXiv preprint arXiv:2503.13424, 2025. 2
+[40] Lightwheel.
+Lightwheel SimReady assets.
+https:
+/ / github . com / LightwheelAI / Lightwheel -
+simready-asset, 2025. 2, 5, 8, 4
+[41] Tsung-Yi Lin, Priya Goyal, Ross Girshick, Kaiming He, and
+Piotr Doll´ar. Focal loss for dense object detection. In ICCV,
+2017. 4, 1
+[42] Jiayi Liu, Ali Mahdavi-Amiri, and Manolis Savva. PARIS:
+Part-level reconstruction and motion analysis for articulated
+objects. In ICCV, pages 352–363, 2023. 2
+[43] Jiayi Liu, Hou In Ivan Tam, Ali Mahdavi-Amiri, and Mano-
+lis Savva. CAGE: Controllable articulation generation. In
+CVPR, pages 17880–17889, 2024. 2
+[44] Jiayi Liu, Denys Iliash, Angel X Chang, Manolis Savva, and
+Ali Mahdavi-Amiri.
+SINGAPO: Single image controlled
+generation of articulated parts in objects.
+In ICLR, 2025.
+2, 5, 6, 7, 8
+[45] Jiayi Liu, Manolis Savva, and Ali Mahdavi-Amiri. Survey
+on modeling of human-made articulated objects. Computer
+Graphics Forum, 44(2):e70092, 2025. 2
+[46] Liu Liu, Wenqiang Xu, Haoyuan Fu, Sucheng Qian, Qiaojun
+Yu, Yang Han, and Cewu Lu. AKB-48: A real-world articu-
+lated object knowledge base. In CVPR, pages 14809–14818,
+2022. 2, 5, 6, 8
+[47] Minghua Liu, Mikaela Angelina Uy, Donglai Xiang, Hao Su,
+Sanja Fidler, Nicholas Sharp, and Jun Gao. PartField: Learn-
+ing 3D feature fields for part segmentation and beyond. In
+ICCV, pages 9704–9715, 2025. 1, 2, 8
+[48] Qingming Liu, Xinyue Yao, Shuyuan Zhang, Yueci Deng,
+Guiliang Liu, Zhen Liu, and Kui Jia. PAct: Part-decomposed
+single-view articulated object generation.
+arXiv preprint
+arXiv:2602.14965, 2026. 1, 2, 6, 7, 5, 8
+[49] Yu Liu, Baoxiong Jia, Ruijie Lu, Junfeng Ni, Song-Chun
+Zhu, and Siyuan Huang. Building interactable replicas of
+complex articulated objects via gaussian splatting. In ICLR,
+2025. 2
+[50] Ilya Loshchilov and Frank Hutter. Decoupled weight decay
+regularization. In ICLR, 2019. 3
+[51] Grace Luo, Lisa Dunlap, Dong Huk Park, Aleksander Holyn-
+ski, and Trevor Darrell. Diffusion hyperfeatures: Search-
+ing through time and space for semantic correspondence. In
+NeurIPS, 2023. 2, 7
+[52] Xiao Luo, Mingyang Du, Xin Zhou, Tianrui Feng, Xiwu
+Chen, Xiaofan Li, Jiangning Zhang, and Dingkang Liang.
+ROAD: Reciprocal-objective alignment of discriminative
+semantics for 3D shape generation.
+arXiv preprint
+arXiv:2607.28581, 2026. 7
+[53] Fausto Milletari, Nassir Navab, and Seyed-Ahmad Ahmadi.
+V-Net: Fully convolutional neural networks for volumetric
+medical image segmentation. In International Conference
+on 3D Vision (3DV), 2016. 4, 1
+[54] Jisu Nam, Soowon Son, Dahyun Chung, Jiyoung Kim, Siy-
+oon Jin, Junhwa Hur, and Seungryong Kim. Emergent tem-
+poral correspondences from video diffusion transformers. In
+NeurIPS, 2025. 7
+[55] OpenAI.
+GPT-6 Astra System Card.
+https : / /
+deploymentsafety.openai.com/gpt-6-astra,
+2026. Accessed: 2026-11-03. 6, 3, 8
+10
+
+
+[56] Xiaowen Qiu, Jincheng Yang, Yian Wang, Zhehuan Chen,
+Yufei Wang, Tsun-Hsuan Wang, Zhou Xian, and Chuang
+Gan. Articulate AnyMesh: Open-vocabulary 3D articulated
+objects modeling. In Conference on Robot Learning (CoRL),
+pages 4585–4606, 2025. 2, 6, 7, 5, 8
+[57] Nadun Ranawaka, Josiah Wong, Wei-Lin Pai, Wei-Teng
+Chu, Tianyuan Dai, Masoud Moghani, Hang Yin, Yunfan
+Jiang, Wesley Durbano, Brandon Huynh, et al. SimFoundry:
+Modular and automated scene generation for policy learning
+and evaluation. arXiv preprint arXiv:2606.28276, 2026. 1
+[58] Nikhila Ravi, Valentin Gabeur, Yuan-Ting Hu, Ronghang
+Hu, Chaitanya Ryali, Tengyu Ma, Haitham Khedr, Roman
+R¨adle, Chloe Rolland, Laura Gustafson, Eric Mintun, Junt-
+ing Pan, Kalyan Vasudev Alwala, Nicolas Carion, Chao-
+Yuan Wu, Ross Girshick, Piotr Dollar, and Christoph Feicht-
+enhofer. SAM 2: Segment anything in images and videos. In
+ICLR, 2025. 5
+[59] Dennis Rotondi, Abdelrhman Werby, and Kai O Arras. Fu-
+nArt: Decoding functional structure and articulation from
+generative 3D latents.
+arXiv preprint arXiv:2609.20673,
+2026. 1, 3
+[60] Yuan Shui, Yandong Guan, Zhanwei Zhang, Juncheng Hu,
+Jing Zhang, Dong Xu, and Qian Yu.
+ArtiCAD: Articu-
+lated CAD assembly design via multi-agent code generation.
+arXiv preprint arXiv:2604.10992, 2026. 2
+[61] Nick Stracke, Stefan Andreas Baumann, Kolja Bauer, Frank
+Fundel, and Bj¨orn Ommer. CleanDIFT: Diffusion features
+without noise. In CVPR, pages 117–127, 2025. 2
+[62] Jianlin Su, Murtadha Ahmed, Yu Lu, Shengfeng Pan, Wen
+Bo, and Yunfeng Liu. RoFormer: Enhanced transformer with
+rotary position embedding. Neurocomputing, 568:127063,
+2024. 4, 1
+[63] Jianhua Sun, Yuxuan Li, Jiude Wei, Longfei Xu, Nange
+Wang, Yining Zhang, and Cewu Lu. Arti-PG: A toolbox for
+procedurally synthesizing large-scale and diverse articulated
+objects with rich annotations. In ICCV, pages 6396–6405,
+2025. 2
+[64] Luming Tang, Menglin Jia, Qianqian Wang, Cheng Perng
+Phoo, and Bharath Hariharan.
+Emergent correspondence
+from image diffusion. In NeurIPS, 2023. 2, 7
+[65] Hanqing Wang, Jiahe Chen, Wensi Huang, Qingwei Ben,
+Tai Wang, Boyu Mi, Tao Huang, Siheng Zhao, Yilun Chen,
+Sizhe Yang, et al. GRUtopia: Dream general robots in a city
+at scale. arXiv preprint arXiv:2407.10943, 2024. 5, 3
+[66] Shuai Wang, Zhi Tian, Weilin Huang, and Limin Wang.
+DDT: Decoupled diffusion transformer. In CVPR, 2026. 7
+[67] Xiaogang Wang, Bin Zhou, Yahao Shi, Xiaowu Chen, Qin-
+ping Zhao, and Kai Xu. Shape2Motion: Joint analysis of
+motion parts and attributes from 3D shapes. In CVPR, pages
+8876–8884, 2019. 1, 2
+[68] Xuyang Wang, Zhenyu Li, Jian Ding, Habib Slim, Peter
+Wonka, Hongdong Li, and Mohamed Elhoseiny. Artic-O:
+End-to-end articulated object reconstruction via latent geom-
+etry learning. In SIGGRAPH Asia Conference Papers, 2026.
+2
+[69] Yijia Weng, Bowen Wen, Jonathan Tremblay, Valts Blukis,
+Dieter Fox, Leonidas Guibas, and Stan Birchfield. Neural
+implicit representation for building digital twins of unknown
+articulated objects. In CVPR, pages 3141–3150, 2024.
+[70] Di Wu, Liu Liu, Linli Zhou, Anran Huang, Liangtu Song,
+Qiaojun Yu, Qi Wu, and Cewu Lu. REArtGS: Reconstruct-
+ing and generating articulated objects via 3D gaussian splat-
+ting with geometric and motion constraints.
+In NeurIPS,
+2025. 2
+[71] Qirui Wu, Stan Birchfield, Hesam Rabeti, Angel X. Chang,
+and Bowen Wen. GATOR: Generative and agentic 3D object
+reconstruction from casual images, 2026. 2
+[72] Ruiqi Wu, Xinjie Wang, Liu Liu, Chunle Guo, Jiaxiong Qiu,
+Chongyi Li, Lichao Huang, Zhizhong Su, and Ming-Ming
+Cheng. DIPO: Dual-state images controlled articulated ob-
+ject generation powered by diverse data. In NeurIPS, 2025.
+2
+[73] Zhuangzhe Wu, Yue Xin, Chengkai Hou, Minghao Chen,
+Yaoxu Lyu, Jieyu Zhang, and Shanghang Zhang. URDF-
+Anything+: End-to-end generation for simulation-ready ar-
+ticulated assets. In NeurIPS, 2026. 2, 6, 7, 5, 8
+[74] Hongchi Xia, Entong Su, Marius Memmel, Arhan Jain, Ray-
+mond Yu, Numfor Mbiziwo-Tiapo, Ali Farhadi, Abhishek
+Gupta, Shenlong Wang, and Wei-Chiu Ma. DRAWER: Digi-
+tal reconstruction and articulation with environment realism.
+In Proceedings of the Computer Vision and Pattern Recogni-
+tion Conference, pages 21771–21782, 2025. 2
+[75] Fanbo Xiang, Yuzhe Qin, Kaichun Mo, Yikuan Xia, Hao
+Zhu, Fangchen Liu, Minghua Liu, Hanxiao Jiang, Yifu Yuan,
+He Wang, et al. SAPIEN: A simulated part-based interactive
+environment. In Proceedings of the IEEE/CVF conference
+on computer vision and pattern recognition, pages 11097–
+11107, 2020. 2, 5, 3, 4
+[76] Jianfeng Xiang, Zelong Lv, Sicheng Xu, Yu Deng, Ruicheng
+Wang, Bowen Zhang, Dong Chen, Xin Tong, and Jiaolong
+Yang. Structured 3D latents for scalable and versatile 3D
+generation. In CVPR, pages 21469–21480, 2025. 1, 2, 6
+[77] Jianfeng Xiang, Xiaoxue Chen, Sicheng Xu, Ruicheng
+Wang, Zelong Lv, Yu Deng, Hongyuan Zhu, Yue Dong, Hao
+Zhao, Nicholas Jing Yuan, et al. Native and compact struc-
+tured latents for 3D generation.
+In CVPR, pages 14419–
+14429, 2026. 1, 2, 3, 6, 7, 8
+[78] Weilai Xiang, Hongyu Yang, Di Huang, and Yunhong Wang.
+Denoising diffusion autoencoders are unified self-supervised
+learners. In ICCV, 2023. 7
+[79] Zihao Yan, Ruizhen Hu, Xingguang Yan, Luanmin Chen,
+Oliver van Kaick, Hao Zhang, and Hui Huang. RPM-Net:
+Recurrent prediction of motion and parts from point cloud.
+ACM Transactions on Graphics (Proceedings of SIGGRAPH
+Asia), 38(6):240:1–240:15, 2019. 1, 2
+[80] Sihyun Yu, Sangkyung Kwak, Huiwon Jang, Jongheon
+Jeong, Jonathan Huang, Jinwoo Shin, and Saining Xie.
+Representation alignment for generation: Training diffusion
+transformers is easier than you think. In ICLR, 2025. 7
+[81] Sylvia Yuan, Ruoxi Shi, Xinyue Wei, Xiaoshuai Zhang, Hao
+Su, and Minghua Liu. LARM: A large articulated-object re-
+construction model. In SIGGRAPH Asia Conference Papers,
+2025. 2
+11
+
+
+[82] Matt Zhou, Ruining Li, Xiaoyang Lyu, Zhaomou Song,
+Zhening Huang, Chuanxia Zheng, Christian Rupprecht, An-
+drea Vedaldi, and Shangzhe Wu. Articraft: An agentic sys-
+tem for scalable articulated 3D asset generation. In NeurIPS,
+2026. 2, 5, 6, 7, 3, 8
+[83] Xinghao Zhu, Zixi Liu, Shalin Jain, Chenran Li, Milad
+Noori, Michael Andres Lin, Huihua Zhao, John Welsh, Mri-
+nal Verghese, Wei Liu, et al. Learning dexterous manipula-
+tion using contact wrench guidance from human demonstra-
+tion. arXiv preprint arXiv:2607.00033, 2026. 1
+12
+
+
+ArticuLatent: Grounding Articulation in Generative Latent Space
+Supplementary Material
+6. Implementation Details
+6.1. Segmentation Decoder
+The segmentation decoder is deliberately light, which has
+34.98 M trainable parameters in total. As the frozen shape
+flow already encodes much of the part structure, the decoder
+only has to read it out for the clicked parts. We detail its
+blocks, positional encoding, and training objective below.
+Network architecture.
+Each of the four blocks is a two-
+way transformer block of width 512 with 8 heads, an MLP
+ratio of 4 (tanh-GELU [17]), pre-normalization, and QK-
+RMS normalization [8]. Within a block, the voxels and
+the queries inform each other in a fixed order.
+Voxel
+self-attention first gathers shape context, and query self-
+attention lets the clicked parts and the remainder compete
+for territory. Query-to-voxel cross-attention, followed by
+a query MLP, then collects the evidence of each part, and
+voxel-to-query cross-attention, followed by a voxel MLP,
+returns it to the voxels. Attention is dense within an object,
+so every voxel can attend to every part.
+Positional encoding.
+Voxels and queries share the 3D ro-
+tary embedding [62] of TRELLIS.2 [77], applied to integer
+coordinates on the 643 grid. With head dimension 64, each
+axis receives 10 frequencies 10000−i/10, and the two re-
+maining rotation pairs are left as identity. A query takes the
+phase of its clicked voxel, so its attention to a voxel depends
+on where the two lie relative to each other. The remainder
+has no location and takes the identity phase. Section 8.2.1
+shows that this relative encoding is critical for segmenta-
+tion.
+Output and loss.
+Voxel and query embeddings are pro-
+jected to 256 channels and ℓ2-normalized, so each logit is
+a cosine similarity scaled by a learned temperature exp(σ),
+initialized at 10 and clamped at 100. Parts vary widely in
+size, and a per-voxel loss would let a cabinet body outweigh
+its handle. We therefore balance the loss across classes: the
+softmax focal loss [41] (γ=2) is summed over the voxels of
+each class, divided by that class’s target mass, and averaged
+over the active classes, including the remainder. A soft Dice
+loss [53] with weight 1 over the prompted classes, averaged
+per pose, further rewards complete masks regardless of part
+size.
+6.2. Motion Decoder
+The motion decoder reads the same voxels as the segmen-
+tation decoder but asks a different question: how each pair
+of connected parts moves relative to the other. We describe
+how its tokens are formed and updated, how the joint pa-
+rameters are read out, and how the dense voxel head turns
+per-voxel predictions into a joint location.
+Network architecture.
+The voxel tokens combine what
+the segmentation decoder knows about parts with the lo-
+cal geometry of the shape flow.
+Each is LN(v) +
+Linear(LN(f)), where v is the segmentation decoder’s out-
+put embedding and f the 1536-channel block-15 feature.
+The projection is initialized to unit-RMS output, so both
+terms start at the same scale and neither dominates early
+training. The connected parts of a joint are represented as
+learnable part tokens, and the joint itself is represented as
+a learnable joint token. At the start of every block, the an-
+chors (i.e., the prompt voxel tokens) are added to the part
+tokens through Linear(LN(·)), which keeps each token tied
+to its part while it gathers evidence. One self-attention with
+rotary position embeddings then runs over all part tokens
+and voxel tokens and updates the voxels residually with a
+skip connection. A second self-attention runs among the
+joint token and part tokens, and MLPs update each type of
+tokens. The last block has no part-token MLP, as only the
+joint token is read out for joint parameters.
+Outputs.
+All quantities live in the normalized TREL-
+LIS.2 cube [−0.5, 0.5]3. Since the direction is defined only
+up to sign, the decoder regresses the six unique entries
+of dd⊤instead of d itself.
+It also regresses a point p,
+and the pivot q = p −(p⊤d)d is the axis point clos-
+est to the origin. The half range h = softplus(·) is posi-
+tive by construction, and the position of the observed state,
+ρ = clip(⟨d,⃗ρ⟩, −1, 1), is read from a predicted vector⃗ρ
+so that it flips together with d. Screw joints additionally
+regress a pitch.
+Dense head for joint pivot.
+The head reads only the voxel
+tokens of the child part, the part that moves about the axis;
+in training they are weighted by ground-truth membership.
+Its axis-tube classifier predicts, for each voxel, the probabil-
+ity pi that it lies within the tube of radius R=0.05 around
+the axis (about 3 voxels), and its offset head regresses each
+voxel’s vector to the axis.
+1
+
+
+Joint location decoding.
+At test time, the dense predic-
+tions are reduced to one pivot by voting. The child voxels
+are those of the predicted mask, and each voxel i casts a
+projected point xi + oi, its center plus the regressed off-
+set, with tube probability pi. The pivot is the coordinate-
+wise median of the projected points over the voxels with
+pi > 0.5; if there is none, over those with pi > 0.1; and if
+there is still none, the pivot regressed from the joint token.
+The chosen point is then moved along the predicted axis to
+its point closest to the origin. Prismatic joints have no pivot
+and are not decoded this way.
+Losses.
+Every regressed quantity, q, dd⊤, h,⃗ρ, and the
+pitch, takes a smooth ℓ1 loss with weight 1. Tube voxels
+are a small fraction of the child part, so the tube classifier
+takes a focal loss (γ=2, α=0.25). The offsets take a smooth
+ℓ1 loss inside the tube, normalized by R. A last term with
+weight 0.01 penalizes the root-mean-square distance from
+the offset-corrected tube voxels to the regressed line, tying
+the dense votes to the axis of the joint token. The decoder
+has 33 M trainable parameters.
+6.3. Label Upsampler
+The upsampler refines the 643 labels to 2563 without run-
+ning the decoders at high resolution. It borrows what it
+needs from two frozen networks, part identity from the seg-
+mentation decoder and fine geometry from the SC-VAE de-
+coder, and learns only a small correction at each subdivi-
+sion.
+Inputs.
+The frozen segmentation decoder provides the
+voxel embeddings, the 643 logits, the normalized queries,
+and the logit scale, which together define the coarse labels
+and the space in which a cell is scored against the parts. The
+frozen SC-VAE shape decoder provides the subdivisions for
+64→128 and 128→256, which decide which cells exist at
+each scale, and its features before each up-block (1024, 512,
+and 256 channels), each projected to 64 channels.
+Network architecture.
+Each of the two stages turns a par-
+ent cell into its children in three steps. A linear layer ex-
+pands the parent into its 8 children, a zero-initialized resid-
+ual MLP fuses each child with the decoder feature of its
+scale, and a 33 submanifold sparse convolution [13] adds
+neighbourhood context. Each child then inherits its parent’s
+logits plus a residual δ = (1 + ∆g) a + β log π + MLP(c),
+where a scores the child feature against the part queries, π
+is the parent’s distribution, and c describes how confident
+the parent is through its margin, entropy, and gap to the best
+class, computed from detached logits. The gate (∆g, β)
+comes from a zero-initialized linear layer, so δ = 0 at ini-
+tialization and training starts exactly from the coarse labels.
+The upsampler has 0.63 M trainable parameters.
+Figure 8. Finer labels give a more precise mesh segmentation.
+Example shows cluttered small buttons on the control panel of a
+range hood, each an articulated part. Left: part labels on the vox-
+els. Right: the labels projected onto the mesh, where each face
+takes the area-weighted vote of the voxels it covers. Top: at 643
+resolution, a button spans only a few cells, and these 23 cells also
+hold the panel surface around the buttons, so the votes of two large
+panel faces tip toward the buttons. Bottom: our learned upsampler
+refines the labels on voxels at 2563 that follow the outline of each
+button, so misclassified triangles get corrected.
+Supervision.
+The targets are recomputed from the posed
+mesh at 10243 rather than inherited from the coarse grid, so
+they contain the boundaries that the 643 labels cannot ex-
+press. The 2563 output takes the class-balanced focal and
+Dice losses of the segmentation decoder, and the 1283 out-
+put the same losses at weight 0.3. When projecting to the
+mesh, we refine only the 643 cells whose children disagree
+with each other or with the parent, since the remaining cells
+carry a single label anyway, and each face blends the area-
+weighted fine probabilities with the coarse ones. The largest
+gain is at the part boundary regions as shown in the abla-
+tion study in the main manuscript. In Fig. 8, we visualize
+an example where small parts are cluttered on a larger sur-
+face, such as the buttons on a control panel of a range hood.
+There, a 643 cell can span the boundary between a part and
+the surface around it but carries a single label. As each face
+takes the area-weighted vote of the cells it covers, the share
+of the face inside such cells can tip its label, and a large
+face of a coarse mesh then mislabels a large area at once.
+Refining the labels at 2563 separates the part from its sur-
+roundings before the projection (Fig. 8).
+Mesh projection.
+No connected-component information
+is leveraged for the mesh projection process when report-
+ing the metrics across all methods. As the sub-meshing can
+largely align with the articulated part boundary in the eval-
+uation datasets, it would be a leakage of the ground-truth
+partition to allow such post-processing, which departs from
+the real practical usage of the methods.
+6.4. Training
+All networks are trained on the same data with the same
+click sampling strategy. The segmentation and motion de-
+2
+
+
+coders are trained end-to-end, and the upsampler afterwards
+on top of the frozen segmentation decoder.
+Data.
+Our training set consists of 18.1K objects from
+PartNet-Mobility [75] (12%), GRScenes [65] (9%), Arti-
+craft [82] (53%), and the Artiverse [20] train split (26%),
+with 603 held-out objects from these sources for the val-
+idation set.
+The training data covers 1-DoF joints in
+revolute, prismatic, continuous, and screw
+joints. The parts connected by a free joint are also seg-
+mented but have no motion supervision, as there are no spe-
+cific articulation constraints. We merged the link connected
+by a fixed type to its parent link for consistency.
+Pose sampling.
+An input may show an object in any state,
+so each object is posed offline in up to 12 states. The rest
+pose sets every bounded joint to its lower limit and every
+unbounded one to zero. For the articulated poses, the range
+of each joint is split into four quartiles, and one normal-
+ized state is drawn inside each randomly; continuous joints
+span the full turn [−π, π]. Every combination of these per-
+joint states is a candidate pose, and at most 11 of them are
+kept, chosen uniformly when there are more. A pose whose
+non-adjacent parts still collide after up to 8 resamplings is
+discarded. In each epoch, an object contributes its rest pose
+and articulated poses drawn anew from this set, one for the
+segmentation and motion decoders and up to three for the
+upsampler.
+Augmentation.
+We apply two augmentation strategy to
+narrow the gap between our clean, canonically oriented
+training meshes and casually oriented generated meshes or
+real scans (Sec. 8.2.3). Rotation turns a rest-pose object
+about the vertical axis by an angle drawn uniformly from
+{0◦, ±45◦, ±90◦, 180◦} and re-encodes the rotated mesh
+with the SC-VAE, so the decoders see the latent of the ro-
+tated geometry rather than a rotated copy of the canonical
+latent; part labels, axes, and pivots are rotated with it. Since
+encoding is costly, the rotated latents are computed once
+before training. The rotation probability per training step
+ramps up linearly from 0 to 1 over the first 10 epochs with
+0◦as one of the six angles. Gaussian noise then perturbs the
+shape latent of each object, independently with probability
+0.5, as z + σs ϵ with ϵ ∼N(0, I), s the standard deviation
+of the shape latent over the training set, and σ ∼U[0.1, 0.5]
+(Fig. 9).
+It is applied on the GPU during training only,
+leaves the targets unchanged, and is never used at test time.
+Clicks.
+A click anchors exactly one part. In training, each
+link receives one click, sampled from its voxels with mem-
+bership at least 1−3×10−3, i.e., voxels not shared with an-
+other part. At inference time, the click is the link’s medoid
+Reference: decoded GT mesh
+Add gaussian noise (𝜎=0.25) to VAE latent
+Add gaussian noise (𝜎=0.5) to VAE latent
+Figure 9. Gaussian noise augmentation. Meshes decoded from
+the shape latent of two training objects (left), and from the same
+latent perturbed by white noise with a standard deviation of 0.25
+and 0.5 relative to that of the latent; 0.5 is the largest value we
+sample. The noise roughens surfaces and scatters holes and float-
+ing fragments, designed to resemble and simulate the artifacts of
+generated meshes and scans in real practice.
+among part voxels under oracle setting or chosen by the
+agent by point clicking for the full inference pipeline.
+Optimization.
+All stages use AdamW [50] (learning rate
+10−4, weight decay 0.01), bf16 mixed precision, and token-
+packed batches, which place objects of different sizes in one
+sequence. The two decoders are trained jointly from scratch
+for 22k steps with cosine decay to 10−6 and gradient clip-
+ping 1.0. Each of the 16 L40S GPUs, covers 4M tokens per
+step. The checkpoint is selected on validation by a weighted
+score of voxel mIoU, axis angle error, and the tube’s median
+distance to the axis, so that segmentation and motion are se-
+lected together. The upsampler is then trained on the frozen
+segmentation decoder with 4 warmup epochs and cosine de-
+cay, on 16 L40S GPUs, and selected on 2563 voxel mIoU.
+6.5. Agentic Kinematic Reasoning
+Without ground-truth prompts, the kinematic prompt of Ar-
+ticuLatent comes from a VLM agent, both on given meshes
+and on the meshes generated from images. Figure 10 gives
+its full instruction.
+Model and environment.
+The agent is GPT-6 Astra [55]
+at low reasoning effort. It works in a sandbox that holds the
+textured mesh in the canonical frame, with names, scene hi-
+erarchy, and metadata removed. Every turn must call a tool:
+it can read and write files, run commands such as geome-
+try scripts with the installed mesh libraries, render the mesh
+from a perspective camera of its choice, and view an image.
+A case is limited to 30 turns, 15 commands, and 6 images,
+rendered or viewed.
+Output.
+The agent submits its answer once through a
+structured tool call: a static root and every moving link,
+3
+
+
+Infer the rigid-link kinematic structure of the single textured object in /input/object.glb. The object is in canonical TRELLIS coordinates,
+approximately [-0.5, 0.5], with +Z up and −Y front. Its scene hierarchy, names, and metadata have been removed; material and texture
+appearance are preserved.
+Explore the object in whatever way is most useful. You may inspect the GLB, write and run geometry scripts, use the installed mesh libraries, create
+your own renders, or call render view with freely chosen perspective camera parameters. The canonical front-left suggestion is azimuth −45◦,
+elevation 20◦, horizontal FOV 55◦, zoom 1, and an automatic target, but it is only a convenient starting point. Choose other global or targeted views
+whenever they help you understand the object.
+Return the designated static support root and every rigid part that can move independently relative to its parent. Collapse fixed attachments into the
+link that carries them; never emit a fixed joint. Appearance and object semantics may suggest hypotheses, but the final decomposition should be
+supported by geometry and mechanical evidence.
+Be alert to common articulation mistakes. Repeated doors, drawers, buttons, knobs, switches, sliders, and piano or keyboard keys may be distinct
+moving instances, while handles, trim, glass, and decorations often move rigidly with a larger carrier. Do not merge independently moving repeated
+instances or duplicate one instance after seeing it from multiple views. Mechanisms may be nested: a moving part’s parent is the moving carrier on
+which its joint is physically mounted, not automatically the static root. Distinguish bounded rotation from continuous rotation, linear translation, and
+unconstrained free motion using the visible mechanism rather than shape alone.
+Give every moving link one [x,y,z] point on the actual mesh surface that belongs to that exact intended instance. Prefer a representative central
+region with clearance from seams, contacts, thin edges, and neighboring instances. Computing an interior point of a real triangle, such as its centroid,
+is safer than visually estimating an off-surface coordinate. Include the explicit static root with surface point=null.
+Build one connected acyclic tree rooted at the static base. Every moving link has exactly one incoming joint classified as one of free, revolute,
+continuous, or prismatic. Submit the complete answer once with submit articulation; return no prose as the final answer.
+Figure 10. Agent kinematic reasoning prompt. The instruction given to GPT-6 Astra (low reasoning effort) to specify the kinematic
+structure of an object. The agent works in a sandbox holding the textured mesh, with at most 30 steps, 15 commands, and 6 images, and
+returns the tree, the joint types, and one surface click per moving part through a structured tool call.
+each with one incoming joint whose type is one of free, rev-
+olute, continuous, screw, prismatic, or cylindrical, its par-
+ent, and one point on the mesh surface of that link. Fixed
+attachments are merged into the link that carries them. A
+submission that fails validation, such as a moving link with-
+out a surface point, is returned with the error, and a case fails
+after three invalid submissions.
+Instruction.
+The prompt asks the agent to support each
+part by geometric and mechanical evidence rather than by
+appearance alone, and names the common mistakes: merg-
+ing repeated instances that move independently, such as
+drawers or keys, or counting one instance twice across
+views; attaching a nested part to the static root instead of
+to its moving carrier; and confusing bounded with continu-
+ous rotation. It also asks for a point inside a real triangle,
+away from seams and neighboring parts, since a point on a
+boundary can fall on the wrong part.
+From answer to prompt.
+The agent does not click in an
+image. The mesh it receives is already in the normalized
+TRELLIS.2 frame, the frame of the voxels, so it reports
+each point directly as 3D coordinates, for instance, as the
+instruction suggests, the centroid of a triangle chosen with
+a geometry script. The submission checks only that every
+moving link has a finite point, so a point may lie slightly
+off the surface. Each point then becomes the click of its
+link on the 643 grid: the occupied voxel that contains the
+point, or else the nearest occupied voxel by center distance.
+When two points would land on the same voxel, the links
+are matched to distinct voxels among their 64 nearest ones,
+so every link keeps its own click. The static root is never
+clicked and becomes the remainder. Joints whose parent is
+the root attach to the static base, and a joint that would close
+a cycle is re-attached to it as well. A link whose joint type
+the motion decoder does not support, such as free, keeps
+its click and is segmented, but receives no joint.
+7. Evaluation Protocol
+Test splits.
+The synthetic split has 964 objects (Arti-
+verse [20] 652, Lightwheel [40] 238, PartNet-Mobility [75]
+74), and all objects are with 1-DoF joints. Each object is
+presented in two poses. In the rest pose, every bounded
+joint is at its lower limit and every continuous joint at zero.
+In the articulated pose sampled, all joints move at once to
+a random pose, each to a deterministic, hash-seeded state.
+Every method sees the same 1,928 object poses.
+Object orientation.
+The objects in the synthetic split are
+rotated into a shared coordinate frame by dataset conven-
+tion (+Z up, front along −Y ), centered on its one-meter
+bounding box, and scaled so that its longest side is one. For
+AKB-48 objects, the original paper claimed that the data
+has been aligned within each category, so we only align the
+coordinate frame to our convention in a per-category man-
+ner. For ARCTIC objects, we manually align the 11 objects
+to our convention.
+4
+
+
+Mesh-input metrics.
+Fixed links are merged into their
+nearest moving ancestor. Predicted and ground-truth mov-
+ing parts are matched by a Hungarian assignment [27] on
+area-weighted surface IoU, and a pair with positive IoU is
+a match. mIoU averages over all ground-truth moving parts
+and the base, with zero for unmatched parts. CDpart uses 10k
+area-uniform samples per side. CDpart and the joint metrics
+use matched pairs only, and a method that returns nothing
+for an object pose predicts no parts. We average over parts
+within an object pose and then over object poses.
+Image-input metrics.
+Each method’s output is rotated
+once into the shared convention by a fixed, method-specific
+rotation and normalized like the ground truth, without per-
+object registration. Parts, including the base, are matched
+by Hungarian assignment on gIoUbbox, and a pair is a match
+when gIoUbbox ≥0. CDobject compares the whole surfaces
+with 10k samples per side.
+Joint metrics.
+Joint angular error (AE) ignores the axis
+sign, so it lies in [0◦, 90◦], and location error (LE) is the
+distance between the two axis lines for non-prismatic joints.
+Angles are in degrees. Eφ
+α follows ArticulateArena [16]:
+each joint is a unit twist whose endpoints are its lim-
+its relative to the input pose, compactified by φ(z) =
+tanh(∥z∥α/κ) z/∥z∥α with α = 1 and κ = π, and the
+distance is invariant to swapping the endpoints. Eφ,tree
+α
+is a
+tree edit distance with Eφ
+α as the substitution cost, where a
+missing or spurious joint costs its distance to a fixed joint.
+Joints that are neither bounded single-DoF nor continuous
+are matched but excluded from the ArticulateArena metrics.
+Raw segmentation outputs.
+Several baseline methods
+have an optional post-processing step after their segmen-
+tation: leveraging the connected-component information to
+relabel the parts, which exist for Particulate [34], Articulate
+AnyMesh [56], and Instruct-Particulate [35]. We disable
+this feature for all methods, including ours, and only re-
+port raw outputs for fair comparison because in many cases,
+the connected components are well aligned with the articu-
+lated part itself after the re-meshing process in the original
+datasets.
+Method inputs on meshes.
+With kinematic prompts,
+Instruct-Particulate receives the surface point nearest our
+medoid click, the ground-truth tree and joint types, and the
+link names. Without them, ArticuLatent receives one click
+per moving part and a typed tree from GPT-6 Astra, which
+inspects the textured mesh through up to six renders it re-
+quests; Instruct-Particulate uses Gemini 3.5 Flash on four
+renders; and Articulate AnyMesh uses GPT-5.6 Sol in place
+of GPT-4o on its own eight views, with the ground-truth cat-
+egory. Articulate AnyMesh and the agent see texture, Artic-
+uLatent reads only geometry, and Particulate and Instruct-
+Particulate get the untextured mesh. The 18 object poses
+with invalid textures fall back to the untextured mesh. Sec-
+tion 6.5 describes the agent, and Fig. 10 gives its prompt.
+Method inputs from images.
+The input is one 10242 ren-
+der from the front left at 20◦elevation with a 55◦field
+of view. SINGAPO [44] uses GPT-5.6 Sol in place of its
+GPT-4o stage due to the unavailable model version, and its
+retrieval stage excludes the object from the test split. We
+switch the backbone model of Articraft [82] to the latest
+powerful model GPT-6 Astra with at most 50 turns as a
+strong baseline to compare with. Other baselines follow
+their released setups: PAct [48] uses automatic SAM2 [58]
+masks with an RMBG-2.0 segmented foreground, URDF-
+Anything+ [73] uses TripoSG [36] to generate mesh of the
+whole object, and PhysX-Anything [3] runs unchanged.
+Real scans.
+The 11 ARCTIC [10] objects and the 175
+AKB-48 [46] test objects give two articulated states per ob-
+ject and 482 joints in total. ARCTIC scans are used as cap-
+tured (20k–122k faces), and each object is only annotated
+with one revolute part even though there could be more ar-
+ticulated parts. We follow their original annotation for our
+evaluation.
+8. Additional Analyses
+8.1. Articulators on Generated Meshes
+In this experiment, we further evaluate how the existing
+methods articulate generated meshes, including the fron-
+tier agent GPT-6 Astra. Table 7 shows quantitative com-
+parison and qualitative examples are shown in Fig. 11. All
+baseline methods share the same input: they are given the
+TRELLIS.2 outputs from the single-image condition that
+we use in the image-input setting. Articulate-AnyMesh [56]
+and Particulate [34] reuse their original inference pipeline.
+Instruct-Particulate [35] and ours share the same kinematic
+prompt that comes from GPT-6 Astra reasoning (the instruc-
+tion can be found in Fig. 10. For the GPT-6 Astra baseline,
+we ask it to perform the same task from scratch by instruct-
+ing the Astra agent to articulate the given textured mesh
+directly: we specify the goal, the output format, and con-
+straints only, and it figures how to finish the task itself by
+running in the local sandbox (see prompt details in Fig. 16).
+Among the open-source articulators, ArticuLatent per-
+forms best on both part segmentation and joint estimation,
+with the highest gIoUbbox and the lowest CDpart, AE, LE,
+and ArticulateArena [16] errors. Figure 11 shows where the
+gap comes from. Particulate and Articulate AnyMesh often
+leave a moving part unsegmented or break it into scattered
+5
+
+
+Table 7. Articulators on generated meshes. Every method articulates the same set of meshes generated from TRELLIS.2 [77] Each
+method runs its proposed pipeline end-to-end, and Instruct-Particulate and ours share the same kinematic prompt reasoned with GPT-6
+Astra. As a reference for the performance of the frontier agentic model, we also ask GPT-6 Astra to articulate the mesh directly with the
+prompt in Fig. 16. Valid% is the fraction of objects for which a method produces a prediction.
+Part matching
+Geometry
+Motion Joint
+Graph edge
+Articulator
+Valid%↑Prec.↑Rec.↑gIoUbbox↑CDpart↓Type acc.↑AE (◦)↓LE (cm)↓
+Eφ
+α↓
+Eφ,tree
+α
+↓Prec.↑Rec.↑
+Articulate AnyMesh [56]
+84.1
+0.507
+0.405
+0.605
+3.00
+0.953
+27.7
+8.37
+0.836
+1.64
+0.306
+0.253
+Particulate [34]
+100.0
+0.660
+0.574
+0.598
+2.75
+0.883
+13.3
+4.59
+0.284
+1.53
+0.495
+0.427
+Instruct-Particulate [35]
+100.0
+0.711
+0.678
+0.599
+2.43
+0.962
+12.5
+4.60
+0.252
+1.48
+0.599
+0.528
+Ours
+100.0
+0.740
+0.707
+0.648
+2.07
+0.962
+10.2
+2.47
+0.190
+1.10
+0.635
+0.593
+GPT-6 Astra [55]
+100.0
+0.782
+0.701
+0.656
+1.91
+0.972
+5.10
+2.90
+0.196
+1.11
+0.681
+0.598
+Input Image
+Articulate-AnyMesh
+Particulate
+Instruct-Particulate
+GPT-6 Astra
+Ours
+Ground Truth
+Figure 11. Articulators on the same generated meshes. Every method articulates the TRELLIS.2 meshes generated from the input image
+shown in the first column. Articulate AnyMesh and Particulate run their own pipelines end to end. Instruct-Particulate and ours share the
+same kinematic prompts, reasoned by GPT-6 Astra on the mesh. The GPT-6 Astra column instead articulates the mesh directly with no
+step-by-step instruction but the goal itself and output format(see prompt details in Fig. 16). For each method, the two columns show its
+predicted parts in two articulation states, with the left one in the given state and the right one articulated to the farthest limit from the input
+state for all joints, and predicted joint axes are annotated in red. The last two columns show the ground-truth asset in the same two states,
+for reference, and its geometry is from the original dataset instead of the generation.
+6
+
+
+fragments, as on the sideboard and the dresser. Instruct-
+Particulate, which receives the same kinematic prompts as
+ours, finds the right parts, yet its labels still leak across part
+boundaries: on the dresser they spill from one drawer onto
+its neighbors and the frame, and on the flat lid in the tenth
+row they speckle the base below. Ours follow the seams of
+the generated mesh and stay close to the ground truth. These
+leaks also explain why Instruct-Particulate has higher recall.
+Labels scattered beyond the true part enlarge its bounding
+box, so the part is matched more easily, while the part itself
+is less accurate, as CDpart shows (3.43 versus 2.72).
+GPT-6 Astra, a recent proprietary agent with strong
+3D capability, is the strongest reference, and ArticuLa-
+tent comes close to it. The two are on par in segmenta-
+tion (gIoUbbox 0.586 versus 0.603, CDpart 2.72 versus 2.57)
+and in the ArticulateArena errors (0.210 versus 0.216), and
+ours places the joint pivots more precisely (LE 2.74 ver-
+sus 3.20 cm). The largest gap lies in the axis direction (AE
+12.3◦versus 6.9◦). The agent tends to lose track of some
+articulated parts (as shown in the third and fourth rows in
+Fig. 11).
+Its segmentation can still be imperfect: it can
+under-segment (e.g., the handle of the door in the sixth row
+and the bins on the fridge door in the eleventh row) and
+over-segment some boundary region (e.g., the extra space
+connected to the drawer box in the sixth row and the extra
+stripe along with the door segmentation in the seventh row).
+The agent alone, however, discovers fewer parts than our
+staged pipeline recovers from the agent’s own kinematic
+prompts (recall 0.757 versus 0.783). On the bottle in the
+third row, for example, it articulates the flip lid but leaves
+the cap as part of the body, while ours separates both. When
+the agent must cut every part out of the faces and keep track
+of them itself, it drops or merges some parts that it identifies
+when it only has to prompt them. Letting the agent reason
+about the structure and our articulator decode the geome-
+try combines the strengths of both: agentic reasoning and
+dense geometric decoding are complementary.
+8.2. Ablation Studies
+8.2.1. Flow Block and Positional Encoding
+This ablation studies two design choices in how our de-
+coders read the frozen TRELLIS.2 shape flow: which of
+its 30 blocks provides the features most beneficial for ar-
+ticulation prediction, and how the decoder encodes posi-
+tions, where we test the importance of 3D rotary embed-
+dings (RoPE). The runs come from our early exploration.
+Each probes the frozen flow with the segmentation decoder
+alone, trained for the same number of steps and evaluated
+by voxel mIoU on the validation split, so their numbers are
+not comparable to the test-split tables. Table 8(a) varies the
+block, with the decoder using an absolute embedding on
+the prompt voxels only, and Tab. 8(b) compares, at block
+15, this embedding with 3D RoPE on all voxels in every
+Table 8. Ablation of the flow block as upstream features and
+the effect of positional encoding. Here we report the segmen-
+tation mIoU on voxels by using our segmentation decoder as the
+probing module in the early stages of our exploration. We report
+the results on the val split under the same training steps, with the
+frozen TRELLIS.2 shape flow and the same two-way decoder and
+partition supervision in every row. (a) The variant blocks of the
+shape flow model whose output the segmentation decoder reads.
+(b) The decoder’s positional encoding at block 15. These earlier
+runs are not comparable to the tables reported on the test split.
+Variant
+mIoUvoxel ↑
+(a) Flow block
+5
+0.657
+10
+0.668
+15
+0.675
+20
+0.656
+25
+0.654
+30
+0.613
+(b) Positional encoding
+(on block 15)
+Add absolute embeddings on prompt-voxels
+0.675
+Add 3D RoPE on all voxels in every attention
+0.894
+attention. We draw two observations.
+Middle blocks give the best features.
+Accuracy rises
+from block 5 to a peak at block 15, the middle of the 30-
+block flow, and drops most at the last block.
+This pro-
+file matches what has been observed in generators of other
+modalities. In image diffusion U-Nets, the middle decoder
+blocks give the most informative features for semantic seg-
+mentation [1] and semantic correspondence [51, 64]. In dif-
+fusion transformers, linear-probe accuracy peaks at an inter-
+mediate block and then declines [78, 80], which has moti-
+vated splitting the network into a semantic encoder and a
+velocity decoder for high frequencies [66]. Video diffusion
+transformers concentrate temporal correspondence in a few
+intermediate layers [54], and in a 3D shape generator, shape
+classification from the DiT blocks peaks at an intermediate
+block before declining [52]. The shared reading is that the
+first blocks still encode local structure, the middle blocks
+have related every token to the rest of the object, and the
+last blocks specialize in predicting the velocity rather than
+in describing the object. So we choose the middle layer as
+our frozen feature backbone.
+3D RoPE is essential for segmentation.
+Replacing the
+absolute embedding on the prompt voxels only with 3D
+RoPE over all voxels in every layer of our decoder raises
+mIoU from 0.675 to 0.894. To segment a part, the decoder
+must relate the click to every voxel it attends to, yet the
+voxel features alone do not say where a voxel lies, and an
+absolute embedding on the clicks marks their positions only
+at the input. 3D RoPE instead encodes the relative posi-
+tion between every pair of tokens in every attention, so each
+layer can group voxels by where they lie with respect to the
+click by both the spatial adjacency and similarity in each
+voxel latent.
+7
+
+
+Table 9. Ablation of the joint pivot readout. The table reports
+mean location error (cm) of non-prismatic joints on the synthetic
+and real-scan test splits with ground-truth prompts. All readouts
+come from the same motion decoder. Reg. regresses the pivot
+from the joint token, and Votes>τ takes the median of the axis
+points projected by the child voxels whose tube probability ex-
+ceeds τ; each arrow falls back to the next readout only when no
+voxel passes the threshold. Bold marks the lowest error.
+Readout
+Synthetic
+Real
+Reg.
+2.61
+5.52
+Votes>0.5 →Reg.
+0.86
+3.83
+Votes>0.5 →Votes>0.1 →Reg. (ours)
+0.83
+3.72
+8.2.2. Dense Voxel Head for Joint Pivot
+This ablation validates our readout of the joint pivot in two
+aspects. First, we compare the dense voting results with di-
+rect regression from the joint token to show the advantage
+of our dense prediction head. Second, we ablate how much
+each stage of the hierarchical readout contributes. In Tab. 9,
+we measure the location error of non-prismatic joints on the
+synthetic and real-scan test splits with ground-truth prompts
+given. The rows in Tab. 9 compares direct regression alone,
+voting above tube probability 0.5 with regression as the fall-
+back, and our full readout, which relaxes the threshold to
+0.1 before falling back. We draw two observations.
+Dense voting greatly improves the pivot accuracy.
+Vot-
+ing above 0.5 alone lowers the location error from 2.61 to
+0.86 cm on synthetic objects and from 5.52 to 3.83 cm on
+real scans. Each voxel locates the axis from its own neigh-
+borhood, and the median over the confident votes is robust
+to a few wrong ones, whereas a single token must compress
+the whole part into one point.
+Each stage of the hierarchical readout contributes.
+Confident voxels exist for most joints, 98% on synthetic ob-
+jects and 89% on real scans, so the first stage carries most
+of the gain. For the remaining joints, votes above 0.1 con-
+fidence are still more accurate than regression, and relaxing
+the threshold before falling back further lowers the error to
+0.83 and 3.72 cm. Overall, the readout is 3.1× and 1.5×
+more accurate than regression, and regression remains only
+as the last resort for the 0.6% of synthetic and 3% of real
+joints on which no voxel passes 0.1.
+8.2.3. Data Augmentation for Generalization
+Generated meshes and real scans often differ from our train-
+ing data in two respects. They may not follow the canon-
+ical orientation of the curated datasets, and, unlike the
+clean topology of artist-made assets, their surfaces typi-
+cally suffer from noise, holes, and fragmented geometry.
+Table 10. Ablation of data augmentation. ArticuLatent trained
+with no augmentation, with yaw rotation, and also with Gaus-
+sian noise on the input shape latent to simulate noisy generated
+or scanned meshes. We evaluate on held-out data unseen in train-
+ing: the Lightwheel dataset of the synthetic test split, and the real
+eval split, with other train and test settings the same.
+Lightwheel [40]
+Real scans
+Augmentation
+mIoUsurf ↑
+AE (◦)↓
+LE (cm)↓
+mIoUsurf ↑
+AE (◦)↓
+LE (cm)↓
+None
+0.852
+16.6
+1.38
+0.809
+19.8
+4.91
++ Rotation
+0.860
+13.9
+1.18
+0.828
+19.3
+4.88
++ Rotation + Noise (ours)
+0.882
+12.1
+1.15
+0.839
+17.4
+4.25
+Table 11. Inference time per input object on the image-input
+benchmark. The inference across all methods is timed on a single
+L40S GPU and local CPUs.
+Method
+Stage
+Time (s)↓
+SINGAPO [44]
+end to end
+120
+MonoArt [32]
+end to end
+134
+PAct [48]
+end to end
+36
+URDF-Anything+ [73]
+end to end
+50
+PhysX-Anything [3]
+end to end
+534
+Articraft [82]
+end to end
+408
+Ours
+TRELLIS.2 mesh generation
+128
+Kinematic prompt (GPT-6 Astra)
+106
+Prompted articulation
+27
+Particulate [34]
+end-to-end
+1
+Instruct-Particulate [35]
+prompted articulation
+13
+Articulate AnyMesh [56]
+end-to-end
+1048
+GPT-6 Astra direct [55]
+end-to-end
+131
+We therefore study two data augmentation strategies (de-
+tails in Sec. 6.4), designed to address these discrepancies
+and close the gap between training data and real applica-
+tions. In Tab. 10, we ablate ArticuLatent trained with no
+augmentation, with yaw rotation augmentation, and with
+both rotation and noisy latent augmentation, and evaluate
+the model performance on the Lightwheel [40] objects and
+the real scans [10, 46].
+We observe that the gain appears more on real scans for
+segmentation, which carry the defects that the noise imi-
+tates. In motion estimation, the two augmentations improve
+both test sets substantially, reducing AE from 16.6◦to 12.1◦
+and LE from 1.38 to 1.15 cm on Lightwheel, and AE from
+19.8◦to 17.4◦and LE from 4.91 to 4.25 cm on real scans.
+Without a fixed orientation or a clean surface to rely on, the
+decoder must infer the axes from the geometry where the
+parts meet, which transfers better to unseen objects, indi-
+cating better generalization and robustness with both aug-
+mentation added.
+8.3. Inference Time
+Table 11 reports the inference time per object on the image-
+input benchmark, for the native articulated generators, our
+pipeline by stage, and the mesh articulators run on the same
+TRELLIS.2 meshes.
+8
+
+
+Image-generated meshes
+Real-scanned meshes
+Input scan
+Ours
+Ground-truth
+Input image
+Ours
+Ground-truth
+Figure 12. Failure cases. Top: generated meshes. Bottom: real
+scans.
+Errors come from four sources: the kinematic prompt
+misses part clicks (desk handles) or adds parts (calendar pages);
+the segmentor confuses a part with its sub-part or merges neigh-
+bors (desk drawers, kettle handle); the static root is ambiguous
+(pepper grinder); and the joint axis is tilted (pepper grinder).
+Image input.
+Our full pipeline takes about 4.4 minutes
+per object. Most of it is spent in TRELLIS.2 generation and
+the VLM agent, which any pipeline built on them shares.
+Given the kinematic prompt, ArticuLatent articulates the
+mesh in 27 s, 90% of which goes to the label upsampler
+and the mesh projection; the decoders themselves take only
+a few seconds. Among the native generators, PAct is the
+fastest and PhysX-Anything the slowest.
+Articraft takes
+about 7 minutes and is the only one with an API cost, as its
+agent iterates the modeling over up to 50 tool-calling turns.
+Mesh input.
+Given the same prompt, Instruct-Particulate
+is faster than ArticuLatent (13 vs. 27 s), and Particulate,
+which takes no prompt, runs in about a second, but both
+are less accurate. Articulating a mesh directly with GPT-
+6 Astra takes about as long as our prompt and articulation
+together, while Articulate AnyMesh, which segments ren-
+dered 2D views, is the slowest at over 17 minutes.
+8.4. Failure cases.
+Figure 12 shows some typical failures in our approach,
+which stem from four sources.
+Kinematic prompts.
+Our articulator follows the kine-
+matic prompt as given, so structural errors of the agent prop-
+agate to the result. On the desk example, the agent does not
+consider the handles movable and misses all six of them.
+On the kettle example, it does not recognize that the kettle
+lifts off its stand base, which is a very challenging case. On
+the calendar case, it prompts two moving pages instead of
+one.
+Segmentation error.
+The segmentor may mislabel a part
+when the click lands on a small sub-part or when the train-
+ing data suggest a different decomposition. On the desk,
+the dark blue click lands on the handle of a drawer, so only
+the handle is segmented as an over-segmentation example,
+and the purple click merges two drawers into one part as
+an under-segmentation example. On the kettle, the handle
+is separated from the body, since kettle bodies are usually
+the static remainder in our training data. Such ambiguity
+can be potentially reduced with more guidance (e.g., part
+descriptions) beyond just spatial prompts.
+Root ambiguity.
+On the pepper grinder, which of the two
+parts is the static root is ambiguous: the ground truth fixes
+the body and turns the base, whereas ours fixes the base and
+turns the body. Both of them can be considered correct as
+the relative motion is the same, yet the evaluation counts the
+part as wrong.
+Motion joint error.
+The tilted joint axis is one of the
+biggest error sources in our method, and even a small er-
+ror can break the functionality it is supposed to have. As
+an example, the joint axis of the blue part of the pepper
+grinder leans away from the vertical. How to make the joint
+axis prediction more reliable is a natural extension for fu-
+ture work.
+8.5. Additional Qualitative Results
+Figures 13 to 15 show more qualitative comparison results
+on synthetic meshes, real scans, and single image input set-
+tings, against the baseline approaches.
+Synthetic meshes.
+Figure 13 shows that the baselines
+mostly fail at part boundaries rather than at the overall struc-
+ture. Articulate AnyMesh often merges neighboring parts
+or misses small ones, such as the pump head of the bot-
+tle and the stacked drawers of the desk, and a merged part
+then moves with a single joint. Particulate and Instruct-
+Particulate find the right parts more often, but their seg-
+ments are speckled and bleed into the body, so a drawer
+leaves holes in the cabinet or carries pieces of it along. Ar-
+ticuLatent separates thin and small parts cleanly, such as the
+bucket handle, the pump head, and adjacent drawers, and its
+joints closely follow the ground truth.
+Real scans.
+On real scans (Fig. 14), the noisy surfaces
+and thin structures widen this gap. The baselines either miss
+thin parts, e.g. the temples of the glasses, or let a part spread
+over the whole object, e.g. Particulate segments the entire
+faucet spout and Instruct-Particulate the whole book. Ar-
+ticuLatent keeps such parts compact and places their hinges
+correctly, e.g. on the glasses and the container lids. This
+9
+
+
+robustness comes from pairing a strong shape encoder with
+our grounding design: the frozen generator describes the
+noisy geometry reliably, and the prompted decoders turn
+each click and kinematic relation into a compact part and
+its joint.
+Single image.
+From a single image (Fig. 15), the base-
+lines trade geometry for articulation. PhysX-Anything and
+URDF-Anything+ often drift from the input, turning a mir-
+ror or a toilet into a chair-like shape or producing frag-
+mented geometry. PAct keeps the overall shape closer but
+mislabels parts, e.g. on the fan and the toilet. Articraft pro-
+duces clean articulation, yet its geometry is often simplified
+or misaligned with the image, e.g. the flattened photo frame.
+ArticuLatent articulates the mesh generated by TRELLIS.2,
+so it stays faithful to the input while recovering fine kine-
+matic chains, such as the lamp arm, the fan head, and the
+mixer head.
+10
+
+
+Articulate AnyMesh
+Particulate
+Instruct-Particulate
+Ours
+Ground Truth
+Figure 13. Additional qualitative results of articulating synthetic meshes. Each row shows the input mesh, the articulated objects
+predicted by each method, and the ground truth. Each object shows the articulation at the input state and its articulated state in each pair.
+Articulate 
+AnyMesh
+Particulate
+Instruct-
+Particulate
+Ours
+Ground
+Truth
+Figure 14. Additional qualitative results on real scans from ARCTIC and AKB-48. Each row shows the input mesh, the articulated
+objects predicted by each method, and the ground truth. Each object shows the articulation at the input state and its articulated state in each
+pair.
+11
+
+
+Input Image
+PhysX-Anything
+URDF-Anything+
+PAct
+Articraft
+Ours
+Ground Truth
+(failed)
+Figure 15. Additional qualitative results from a single image input. Each row shows the input image, the articulated objects generated
+by each generative baseline method, our results, and the ground truth.
+12
+
+
+Task: produce the articulated object for the mesh in /input: its static root part, every independently moving rigid part, a segmentation of the mesh’s
+faces into these parts, the parent tree of joints that connects them, and each joint’s motion type, axis, origin and limits.
+Inputs (read-only):
+– /input/object.glb: the textured mesh.
+– /input/geometry.npz: vertices (V, 3) and faces (F, 3) of the same mesh, same order.
+Frame: the object lies within the unit box [−0.5, 0.5]3, +Z is up, −Y is the front.
+Output: call submit articulated object once, with
+– schema version: 1.
+– root part id: the id of the static root part.
+– parts: every part, root included, as {id, description}; ids are unique strings.
+– face labels path: a .npy file under /workspace holding a 1-D array of part-id strings of length F; element i is the part of face i of
+/input/geometry.npz. Every face belongs to exactly one part, and every part has at least one face.
+– joints: one per part other than the root, {parent part id, child part id, motion type, axis, origin, lower, upper}; together
+they form one tree rooted at root part id.
+– motion type: revolute, continuous or prismatic.
+– axis: direction of motion in the frame above (non-zero 3-vector); the rotation axis for revolute and continuous, the sliding direction for
+prismatic.
+– origin: a point on the rotation axis for revolute and continuous; a point on the part for prismatic. Within [−0.75, 0.75]3.
+– lower, upper: the motion range relative to the CURRENT pose (current = 0), with lower ≤0 ≤upper; radians for rotation (positive =
+right-hand rule about +axis), object-frame length units for translation (positive = along +axis). continuous: lower = −3.14159, upper
+= 3.14159.
+Figure 16. Prompt for GPT-6 Astra articulating a mesh directly. The instruction for the last row of Tab. 7. Unlike Fig. 10, the agent
+receives no kinematic structure and returns the whole articulated object: the parts as face labels of the generated mesh, the tree, and every
+joint’s type, axis, origin, and limits. It runs in the same sandbox and tools as the kinematic agent (Sec. 6.5), at low reasoning effort, with at
+most 50 turns, 50 commands, and 16 images per object.
+13

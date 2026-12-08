@@ -1,0 +1,2411 @@
+Articulating Static Splats: Skill-Evolving Agents for Parameterized 3DGS via
+Replay-based Policy Improvement
+Ruoyu Wu1
+Beier Wang1
+Zhongju Wang1
+Junyan Wang2
+Yawen Chen1
+Anton van den Hengel2
+Huadong Mo1*
+Zhenhong Sun3*
+1University of New South Wales
+2Australian Institute for Machine Learning (AIML), Adelaide University
+3Australian National University
+Figure 1. From Static Splats to Interactive Parameterized 3DGS. ARISE-GS transforms a single static 3DGS into a controllable
+Part–Joint–Motion Gaussian Representation, preserving the original Gaussian primitives. By combining native-3D structural feedback
+with skill evolution and learned selection, it turns execution experience into transferable articulation capabilities.
+Abstract
+Articulating a static 3D Gaussian Splatting (3DGS) as-
+set enables controllable interaction with visual reconstruc-
+tions, supporting interactive digital twins and virtual en-
+vironments. LLM agents offer a promising route by com-
+bining semantic priors of object functionality with pro-
+grammatic execution.
+However, plausible reasoning can
+yield structurally inconsistent edits, and repeated trial and
+error does not automatically become reusable construc-
+tion expertise.
+Skills can turn successful repairs into
+reusable expertise, but their transferability across objects
+must be validated. Effective skill selection also requires
+considering the current structural state and expected re-
+covery benefit.
+We introduce ARISE-GS (Articulation
+via Replay-based policy Improvement and Skill Evolution
+for Gaussian Splatting), skill-evolving agents that trans-
+form static Gaussian assets into Parameterized 3DGS of
+a Part-Joint-Motion Gaussian representation. Evaluator-
+Guided Gaussian Parameterization combines a Native-3D
+*Correspondence to huadong.mo@unsw.edu.au and
+zhenhong.sun@anu.edu.au
+Structural Evaluator with Skill-Augmented LLM Agents,
+grounding flexible execution in explicit asset structure and
+actionable three-dimensional feedback. Replay-Validated
+Skill Evolution converts local repair experience into vali-
+dated, reusable procedures, supporting capability accumu-
+lation across objects. Description-Conditioned DQN Cu-
+rator learns context-dependent skill values through replay-
+based policy improvement, directing skill use according to
+expected recovery benefit and execution cost. Experiments
+demonstrate improved articulation recovery and reduced
+execution costs with parameterized 3DGS representation.
+Project page: engineeringai-lab.github.io/arise-gs
+1. Introduction
+Articulating static 3D Gaussian Splatting (3DGS) assets
+aims to transform appearance-rich object representations
+into controllable digital assets for interactive digital twins,
+virtual content creation, and embodied environments. A re-
+constructed cabinet, for example, should support opening
+its doors and sliding its drawers while retaining its instance-
+specific geometry and appearance. This requires recovering
+1
+arXiv:2612.03233v1  [cs.CV]  2 Dec 2026
+
+
+three interdependent aspects of the object: which Gaussians
+constitute each part, how these parts are connected by joints,
+and how joint configurations determine their motion. We
+refer to this part–joint–motion representation as Parame-
+terized 3DGS. Our goal is to recover this representation
+directly from an existing static 3DGS, without observing
+additional articulation states. Such parameterization would
+reduce manual effort in part decomposition, joint specifica-
+tion, and motion authoring, enabling existing visual recon-
+structions to support controllable interaction.
+Existing methods recover articulated structure using
+complementary sources of geometric and semantic evi-
+dence.
+ArtGS [17] and SplArt [16] exploit observations
+across articulation configurations, while SPAGS [29] in-
+corporates vision-language reasoning to estimate parts and
+joints from sparse views of a single state.
+Articulate-
+Anything [12] further demonstrates the effectiveness of
+LLM-driven programmatic construction for articulated
+mesh assets. More recently, frontier agentic systems pow-
+ered by GPT-6 Astra [20] and Claude Opus [1] have pop-
+ularized the LLM+Skill paradigm, combining adaptive rea-
+soning with reusable executable workflows. However, ex-
+tending such capabilities to Gaussian assets is challenging,
+as 3DGS lacks the explicit surfaces and topology that fa-
+cilitate structural editing and verification in meshes. While
+skill-augmented LLM agents can still reason over Gaussian
+geometry and perform structural revisions, plausible edits
+may conceal incorrect articulations, and successful repairs
+do not necessarily generalize across objects. This raises our
+central question: How can skill-augmented LLM agents re-
+liably parameterize static Gaussian assets while turning ex-
+ecution experience into reusable skills and increasingly ef-
+fective construction policies?
+Addressing this question presents three interrelated chal-
+lenges. First, structural grounding and consistency: static
+Gaussians lack explicit part and joint structures, while vi-
+sually plausible hypotheses may produce inconsistent mo-
+tion.
+Reliable parameterization therefore requires a uni-
+fied framework to represent, evaluate, and iteratively refine
+part–joint–motion relationships using native-3D evidence.
+Second, skill transferability: a repair that succeeds on one
+object may fail elsewhere or undermine previously success-
+ful behavior. Reusable skills must therefore be validated
+beyond their original execution. Third, adaptive skill selec-
+tion: the value of a skill depends not only on the current
+structural state but also on its downstream impact on re-
+covery quality and execution cost. Effective selection must
+learn from execution rather than semantic relevance alone.
+We present ARISE-GS, a skill-evolving agent frame-
+work for constructing Parameterized 3DGS through pro-
+gressively improved execution.
+First, Evaluator-Guided
+Gaussian Parameterization integrates an explicit part-joint-
+motion representation, a Native-3D Structural Evaluator,
+and Skill-Augmented LLM Agents, grounding iterative con-
+struction in geometric and motion evidence to improve
+structural consistency. Building on this process, Replay-
+Validated Skill Evolution transforms execution failures and
+repairs into reusable procedures, validating them through
+matched-state replay and cross-object evaluation to pro-
+mote reliable skill transfer. As these capabilities accumu-
+late, Description-Conditioned DQN Curator learns context-
+dependent skill values from execution trajectories and coun-
+terfactual outcomes, improving selection based on down-
+stream recovery quality and execution cost. Together, these
+components establish a feedback-driven cycle that progres-
+sively improves structural reliability, reusable capabilities,
+and execution decisions across objects. During develop-
+ment, the skill library evolves through feedback while the
+Curator is periodically trained with the library fixed. At
+inference, both are fixed and operate with native-3D evalu-
+ation without requiring ground-truth rewards.
+2. Related Work
+Articulated Structure Recovery. Articulated structure re-
+covery seeks to infer movable parts and their kinematic re-
+lationships from limited observations. Shape2Motion [28]
+jointly predicts movable parts and motion attributes from
+a shape, while Particulate [14] predicts articulation from
+a static mesh in a feed-forward manner.
+ArtLLM [27],
+SIMART [34], and Articulate AnyMesh [22] incorporate
+language or multimodal priors into part and joint recovery.
+GEOPARD [5] searches feasible part motions for pretrain-
+ing, while Articulate-Anything [12] iteratively revises sim-
+ulated articulations through feedback. ARISE-GS directly
+constructs and iteratively refines articulated structures from
+a single static 3DGS using native-3D geometric feedback.
+Geometry and Motion Reasoning with 3DGS. Beyond
+rendering, 3DGS supports geometric queries and artic-
+ulated motion reasoning, although existing approaches
+rely on different observation conditions. Gaussian Opac-
+ity Fields [33] enable geometry queries, while Splat-
+Nav [3] plans around obstacles represented by Gaus-
+sians.
+ArtGS [17], SplArt [16], Part2GS [32], and
+REArtGS++ [30] exploit observations from different ar-
+ticulation states; Part2GS uses contact and collision con-
+straints.
+FreeArtGS [4] relies on RGB-D video motion.
+Recently, SPAGS [29] reconstructs planar Gaussians from
+sparse single-state images before estimating per-Gaussian
+parts, a kinematic tree, and joint parameters. ARISE-GS
+instead operates directly on an existing static 3DGS, lever-
+aging native-3D structural feedback to recover and refine
+articulation without source images or observed motion.
+Skill Learning and Self-Evolving Agents.
+Feedback-
+driven agents can improve both the skills they execute and
+the policies used to select them. Reflexion [24] stores ver-
+bal feedback, Voyager [26] accumulates executable skills,
+2
+
+
+𝒢
+𝒢0
+closed-state 
+3DGS
+𝒢param = (𝒢0, p, 𝒯)
+single Gaussian set
+pose any q via FK(q)
+Each Gaussian gi
+μi, Σi, αi, ci
+kept from input 𝒢0
+p(i)
+part label (recovered)
+𝒯
+kinematic tree (recovered 
+joint-motion parameter)
+μi(q) = Rp(i)(q) μi + tp(i)(q)
+Σi(q) = Rp(i)(q) Σi Rp(i)(q)⊤
+Plan
+Decide what to fix
+Agent
+Curator
+Score all skills at once
+pick argmaxa Qθ(s, a)
+DQN
+Executor
+Run skill script,
+edit p, 𝒯
+script
+Receipt
+log result + progress
+fail → Skill Evolution
+Skill library (script + description)
+</> find_part.py
+find a missing part
+</> refine_bnd.py
+fix a boundary
+</> fit_joint.py
+refit a joint
+Agent replan
+ask the LLM again
+∅
+NONE
+keep current state
++
+new skills
+added / revised by (b)
+all skills 𝒜(s) + descriptions
+Native-3D Structural Evaluator
+progress
+receipts → replay buffer
+commit
+check joint & motion
+no mesh,
+no motion,
+no source images
+done
+(a) Evaluator-Guided Gaussian Parameterization evidence-guided structural revision
+Parameterized 3DGS output asset
+(b) Replay-Validated Skill Evolution
+A failed case only becomes a reusable skill after replay validation
+(c) Description-Conditioned DQN Curator
+Learn context-dependent skill selection from execution experience.
+1
+2
+3
+4
+next step
+1
+Planner 
+proposal
+Infer joint 
+type, rough 
+axis, hinge 
+side
+2
+Geometric 
+localization
+Use the part's 
+Gaussians to 
+ground the 
+joint (e.g., door 
+edge)
+3
+Bi-directional 
+motion test
+Move both ways 
+and compare 
+contact; reverse if 
+one way overlaps 
+more.
+4
+Evaluate & 
+feedback
+Output 
+refined joint 
+parameters 
+and motion 
+direction.
+1
+Fail
+Collision / No fit
+2 Edit (Agent)
+Add / revise skill
+3 Replay Check
+Rerun to verify the fix
+4
+Commit
+Save to skill library
+Replay validation  (two complementary checks)
+A/B test (same-object validation)
+Regression test (cross-object validation)
+Same saved state, 
+new skill solves the 
+failure.
+⋯
+Test on multiple 
+objects, no new 
+failures.
+Only if both checks pass, the edited skill is added to the skill library.
+Development rounds
+Round 1 · Opus warm-up
+Round 2+ · Curator-guided collection
+⋯
+Collect trajectories and forks in each round, then update the Curator with DQN.
+1
+Observe
+2
+Learn (DQN)
+3
+Choose
+Execution data
+Recorded 
+trajectories
+(s, a, r, s′, d)
+Same-state action 
+forks
+(all skills + no-op)
+Qθ(s, a)
+Bellman TD (value regression)
+Return ranking (Go
+a)
+Origin-balanced training
+Score eligible skills + no-op
+find_part · locate a part
+fit_joint · refine a joint
+refine_bnd · fix boundary
+NONE · keep current hypothesis
+Next execution → new execution data
+DQN
+Formulation
+State s
+structural hypothesis +
+execution feedback
+Action a
+eligible skill /
+no-op
+Reward r
+terminal utility − 0.01 × LLM calls
+Figure 2. Overview of ARISE-GS. (a) Evaluator-Guided Gaussian Parameterization uses a Plan–Curator–Executor–Receipt loop to
+revise part ownership and joint hypotheses using native-3D evidence, yielding Parameterized 3DGS. Execution records support (b) replay-
+validated skill evolution, which verifies revised skills through matched replay, and (c) description-conditioned DQN Curator, which
+learns skill selection from recovery trajectories and same-state forks. The evolved skills and trained Curator are reused across objects.
+and Skill-3D [13] revises reusable spatial-reasoning skills.
+SkillOS [21] learns repository curation, while Skill-V [18]
+verifies versioned revisions through historical replay. For
+action selection, deep Q-learning [19] estimates long-term
+action values from replayed experience. Building on these
+advances, ARISE-GS combines replay-validated skill evo-
+lution with context-dependent policy learning to progres-
+sively improve reliability and efficiency.
+3. Method
+Overview. ARISE-GS transforms static Gaussian recon-
+structions into controllable assets through explicit part–
+joint–motion parameterization. Given a single closed-state
+3DGS asset G0, we recover its part ownership and kine-
+matic structure while preserving the original Gaussians,
+without source images, meshes, or observed motion. To
+address structural ambiguity, Evaluator-Guided Gaussian
+Parameterization enables iterative construction and refine-
+ment through native-3D feedback. Building on this pro-
+cess, Replay-Validated Skill Evolution converts execution
+experience into transferable skills, while the Description-
+Conditioned DQN Curator learns their context-dependent
+selection.
+Together, these components progressively im-
+prove articulation reliability and execution efficiency across
+objects as shown in Figure 2.
+3.1. Evaluator-Guided Gaussian Parameterization
+Let G0 = {gi}N
+i=1, where gi = (µi, Σi, αi, ci) specifies
+Gaussian center, covariance, opacity, and appearance. We
+define the resulting Parameterized 3DGS and its editable
+structural hypothesis as
+Gparam = (G0, p, T ),
+H = (p, T ).
+(1)
+The ownership map p : {1, . . . , N} →{0, . . . , K} as-
+signs each Gaussian to exactly one rigid part, where 0 is
+the base and K is the number of non-base parts. The kine-
+matic tree T specifies parent–child connections and joint
+3
+
+
+parameters, including type, degrees of freedom, axis, pivot,
+and motion limits. Parts are distinguished by shared motion
+rather than appearance. Both p and T can be revised, in-
+cluding changes in part count, while G0 remains fixed. Tak-
+ing the input closed state as canonical, forward kinemat-
+ics at joint displacements q yields the composed transform
+(Rk(q), tk(q)) of each part k:
+µi(q) = Rp(i)(q)µi + tp(i)(q),
+Σi(q) = Rp(i)(q)ΣiRp(i)(q)⊤.
+(2)
+Thus, articulation is controlled by the recovered part–joint
+structure without replacing the Gaussian primitives.
+Native-3D Structural Evaluator. The evaluator tests struc-
+tural hypotheses using static geometry and counterfactual-
+motion evidence.
+A sparse voxel table of visible Gaus-
+sian centers supports approximate occupancy and inter-part
+proximity queries, while spatial gaps, color discontinuities,
+and disconnected groups suggest part boundaries. Contact
+layout and hinge alignment constrain candidate joint axes
+and pivots; feasible translation directions indicate prismatic
+joint axes. Since closed-state geometry may not distinguish
+plausible motion directions, the evaluator probes candidate
+revolute and prismatic joints at multiple displacements in
+both directions. These probes measure newly introduced
+overlap relative to closed-state contact, hinge-adjacent an-
+choring, and rotational symmetry for continuous joints. We
+summarize the diagnostics of the hypothesis Ht at step t as
+Dt = E(G0, Ht), comprising localized measurements, di-
+agnostic flags, and part–joint–motion verdicts. These diag-
+nostics guide revisions to part ownership, joint placement,
+and motion direction, or prompt further inspection.
+Skill-Augmented LLM Agent for Structural Revision.
+ARISE-GS turns these diagnostics into executable edits
+through a Plan–Curator–Executor–Receipt loop, where a
+Receipt logs each step. Recovery begins with all Gaussians
+assigned to the base and no movable joints. The LLM Plan-
+ner uses rendered views and native-3D evidence to propose
+part–joint hypotheses, revisiting missing parts and uncer-
+tain joints during execution. At step t, the Curator uses the
+decision state st, which summarizes the Planner’s objective,
+current hypothesis Ht = (pt, Tt), its diagnostics Dt, previ-
+ous attempts, and preceding Receipt. The eligible set A(st)
+consists of applicable versioned skills from the library and
+the no-op action ∅. Each skill specifies its applicability, in-
+puts, operations, and verification conditions. The Curator
+selects at ∈A(st); the Executor then produces a candidate
+hypothesis for structural evaluation:
+eHt+1 = Exec(Ht, at; G0, st),
+eDt+1 = E(G0, eHt+1).
+(3)
+The agent uses evaluator feedback to retain or undo the can-
+didate, producing Ht+1. The Receipt ρt+1 records the at-
+tempted edit, resulting diagnostics, retention decision, and
+unresolved issues, informing the next state st+1. For ex-
+ample, an obstructed drawer may require correcting Gaus-
+sian ownership rather than reversing its joint direction. No-
+op leaves Ht unchanged without terminating recovery, al-
+though further inspection may update the decision state.
+Saved hypotheses, execution contexts, and Receipts enable
+same-state replay during development.
+3.2. Replay-Validated Skill Evolution
+Structural execution yields object-specific corrections, but a
+successful local repair does not establish a reusable proce-
+dure. Moreover, an unresolved failure may reflect a miss-
+ing operation, an ineffective skill, or poor skill selection.
+ARISE-GS therefore diagnoses execution traces to propose
+procedural changes, and uses matched replay and broader
+recovery tests to determine whether these changes should
+enter the skill library.
+Failure Diagnosis and Skill Revision. During develop-
+ment, an LLM agent examines execution traces, Receipts,
+and unresolved structural issues. Missing operations mo-
+tivate new skills, ineffective operations motivate revisions,
+and applicable but unselected skills may reveal a Curator se-
+lection issue. A skill version specifies applicability, inputs,
+executable operations, and verification conditions; revisions
+may change any component rather than storing a context
+lesson. For example, when two adjacent push buttons were
+merged into one part, we introduced split_pieces to
+separate their Gaussians and assign individual press joints.
+The skill was added only after replay validation.
+Matched Replay and Recovery Validation. Each new or
+revised skill σ′ is first compared with the incumbent pro-
+cedure from a saved failure state. The two branches share
+G0, the structural hypothesis Ht, the recorded Planner pa-
+rameters, and the execution context. Both branches run to
+completion, and we rerun recovery on the triggering ob-
+jects from the initial closed state; ABPass(σ′) holds when
+the candidate resolves the triggering failure and improves
+the final articulation in both tests.
+We then run paired
+replays on additional development objects; RegPass(σ′)
+holds when they show no measurable regression in joint re-
+covery or part segmentation. A candidate is committed to
+the library only when it improves recovery without mea-
+surable regression in joint recovery or part segmentation:
+Commit(σ′) = ABPass(σ′) ∧RegPass(σ′). Transfer is
+assessed on objects excluded from version selection. This
+validation compares procedural versions; the same-state ac-
+tion forks used to train skill selection are defined next.
+3.3. Description-Conditioned DQN Curator
+An evolved skill library provides reusable repairs, but se-
+lecting an appropriate skill requires considering the cur-
+rent structural hypothesis. The effect of a selected skill can
+also extend beyond its immediate execution to later recov-
+4
+
+
+ery steps. We therefore learn description-conditioned action
+values from recovery trajectories and controlled same-state
+action forks, using final structural quality and execution cost
+to supervise state-dependent skill selection.
+Description-Conditioned Action Values.
+Given st
+(Sec. 3.1), the Curator scores each eligible skill and no-op
+in A(st) using the candidate’s description, the current target
+context, and available native-3D evidence. We first adapt
+a Qwen3.5-0.8B backbone [25] with LoRA [6] for skill
+selection, then freeze the adapted backbone and train an
+action-value head Qθ. The backbone provides description-
+conditioned candidate representations, while Qθ(s, a) es-
+timates the expected discounted recovery return following
+action a in state s. At inference, the Curator selects
+at = arg max
+a∈A(st) Qθ(st, a).
+(4)
+Same-State Action Forks. A recovery trajectory observes
+the consequences of the chosen action but offers limited ev-
+idence about alternatives at the same state. We therefore re-
+store a saved decision state and execute every eligible skill
+and no-op from the same Gaussian asset, structural hypoth-
+esis, and pre-action context. Each skill receives its required
+parameters, and every branch follows a common continu-
+ation protocol until recovery terminates. These forks pro-
+vide fork-action and branch-continuation transitions for TD
+learning, as well as observed returns for comparing actions
+from the same origin. Unlike matched skill-version replay,
+they compare alternative action choices rather than revi-
+sions of one procedure. We score each completed hypothe-
+sis using the development utility:
+U(H) = I(H) + J(H) −0.1F(H),
+(5)
+where I is part mIoU including the base, J is the fraction of
+correctly recovered ground-truth joints, and F counts un-
+matched predicted movable parts. This annotation-based
+utility is used only during development, not at inference.
+Trajectory Reward and DQN Training. We collect tran-
+sitions (si, ai, ri, s′
+i, di) from recovery trajectories, fork ac-
+tions, and the continuations of their branches, where si and
+s′
+i are the decision states before and after action ai, and di
+indicates termination of the overall recovery. The reward
+combines the terminal articulation quality with the cost of
+LLM invocations in the transition:
+ri = −0.01ni + diU(Hterm
+i
+),
+(6)
+where ni is the number of LLM calls and Hterm
+i
+is the ter-
+minal hypothesis of the recovery trajectory containing tran-
+sition i. The utility term contributes only if di = 1; non-
+terminal transitions receive the invocation penalty. We train
+the action-value head with the Bellman target
+yi = ri + γ(1 −di)
+max
+a′∈A(s′
+i) Q¯θ(s′
+i, a′),
+(7)
+where γ = 0.99 and Q¯θ is the target head. Because each
+fork continues to termination, it also yields an observed dis-
+counted return for action a selected at a shared origin o:
+Ga
+o =
+La
+o−1
+X
+k=0
+γkra
+o,k,
+(8)
+where La
+o is the branch length and ra
+o,k is its reward at step
+k. We prefer a over b when Ga
+o −Gb
+o ≥0.01. Bellman
+targets propagate observed rewards across successive deci-
+sions, while fork returns compare same-state actions. To
+prevent heavily forked origins from dominating training, we
+group transitions by origin o into B(o) and normalize the
+weights wi|o within each origin. The Curator objective is
+LCurator = Eo
+" X
+i∈B(o)
+wi|oℓSL1
+ Qθ(si, ai) −yi
+
+#
++ λconsLcons + λrankLrank.
+(9)
+Here ℓSL1 is the smooth-L1 temporal-difference loss, the
+conservative term Lcons discourages overestimating unex-
+ecuted actions in states where only the behavior action
+was measured (excluding protocol-imposed stops), and the
+ranking term Lrank favors higher-return actions within a
+shared fork origin. Their exact definitions, weights, and
+optimization details are in Sec. F. Skill revisions occur dur-
+ing development data collection, whereas Curator updates
+use the collected trajectories and forks with the skill library
+fixed for each update. Both the library and the trained Cu-
+rator are fixed at inference.
+4. Experiments
+4.1. Implementation Details
+ARISE-GS-500 Benchmark. Existing articulation bench-
+marks can exhibit uneven category coverage:
+storage
+furniture accounts for 71.4% of a 77-object PartNet-
+Mobility [31] test split, while 31 of 88 categories in the Arti-
+verse [8] test split contain only one object. To evaluate re-
+covery across more diverse structures, we construct ARISE-
+GS-500 from PartNet-Mobility [31], ArtVIP [9], ACD [7],
+and Artiverse [8].
+The benchmark contains 500 objects
+from 108 merged categories, with at most six objects per
+category, including 450 multi-joint objects. Each instance
+provides a closed-state asset for inference and ground-truth
+part assignments and a kinematic tree for evaluation. Joints
+whose child parts are unobservable in the closed state are
+excluded from scoring. Further dataset statistics and con-
+struction details are provided in Sec. A.
+Evaluation protocol. We assess part decomposition, joint
+correctness, and articulated geometry. ARISE-GS uses only
+the static 3DGS; mesh-based baselines use original ground-
+truth meshes (or the indicated watertight variant), while
+5
+
+
+Table 1. Articulation recovery on ARISE-GS-500 (500 objects, 2,401 scored movable parts). ARISE-GS takes a single closed-state 3DGS,
+while competing methods use ground-truth meshes or rendered views. The Sonnet variant replaces the default Opus Planner with Sonnet.
+Part mIoU and joint accuracy are averaged over objects; correct joints, well-matched parts, and correct parents are reported as counts.
+Method
+Input
+Part
+mIoU ↑
+Joint
+Acc. ↑
+Correct
+Joints ↑
+Parts IoU
+≥0.5 ↑
+Parent
+OK ↑
+Open
+gIoU ↑
+ARISE-GS
+3DGS
+0.627
+0.564
+1527
+1348
+1791
+0.470
+ARISE-GS (Sonnet [2]) 3DGS
+0.561
+0.450
+1145
+1028
+1469
+0.397
+Particulate [14]
+Original mesh
+0.508
+0.392
+606
+689
+1057
+0.346
+Particulate
+Watertight mesh
+0.392
+0.277
+412
+429
+918
+0.219
+SIMART [34]
+Original mesh
+0.303
+0.105
+149
+248
+581
+0.108
+ArtLLM [27]
+Original mesh
+0.274
+0.119
+161
+170
+534
+0.068
+FAMOS [23]
+4 views
+0.242
+0.024
+25
+100
+500
+0.086
+S2O [7]
+Original mesh
+0.257
+0.045
+80
+142
+266
+0.129
+URDF-Anything [15]
+Original mesh
+0.182
+0.027
+36
+20
+585
+-0.022
+ArticulateAnymesh [22]
+Original mesh
+0.383
+0.152
+230
+392
+637
+0.182
+Figure 3. Qualitative articulation recovery. Rows show the closed-state input 3DGS, ground truth, and articulated outputs from ARISE-
+GS and competing methods. Colors identify movable parts and reveal recovered motion and part boundaries. Methods are visualized in
+their native output representations.
+6
+
+
+Table 2.
+Articulation recovery and efficiency on a 100-object
+ARISE-GS-500 subset (517 joints), averaged per object. Free-
+form Opus uses no skills; Opus-ruled skill runs the Round 5 library
+in a fixed Opus-written order, ARISE-GS via the DQN Curator.
+Method
+Part
+mIoU ↑
+Joint
+Acc. ↑
+LLM Calls
+↓
+Cost ($)
+↓
+Time (s)
+↓
+Free-form Opus
+0.446
+0.357
+9.5
+0.243
+76.4
+Opus-ruled skill
+0.592
+0.520
+2.0
+0.118
+35.5
+ARISE-GS
+0.636
+0.591
+2.0
+0.115
+31.4
+FAMOS uses multi-views. We evaluate publicly available
+baselines in their native output representations. Part mIoU
+and joint accuracy are object-averaged; correct joints, par-
+ents, and parts with IoU ≥0.5 are aggregate counts. A
+joint is correct when its type, degrees of freedom, axis
+(within 10◦), applicable pivot and opening direction agree
+with ground truth. We report open bbox gIoU following
+Particulate [14], using open states only for evaluation.
+Development Protocol. Development objects are drawn
+from the same source datasets as ARISE-GS-500, exclud-
+ing its evaluation objects. Each 3DGS asset is reconstructed
+from multi-view renders of its closed-state mesh; only the
+3DGS is provided at inference.
+Development uses five
+rounds of 400 new objects each. Opus selects skills dur-
+ing warm-up, followed by Curator-guided collection. Skills
+evolve during collection, and the DQN is updated after each
+round from recorded trajectories and same-state forks. The
+library and Curator are then fixed, so ARISE-GS-500 results
+measure reusable recovery on unseen objects.
+4.2. Main Results
+Quantitative Evaluation.
+Table 1 evaluates part decom-
+position and articulation of the recovered Parameterized
+3DGS Gparam. ARISE-GS achieves the highest part mIoU
+(0.627), joint accuracy (0.564), and full-open gIoU (0.470)
+among the compared methods. Compared with Particulate
+using original meshes, part mIoU improves by 23.4% and
+joint accuracy by 43.9%, with 2.52× as many correct joints.
+These results indicate improvements in both part decom-
+position and articulation estimation, with better geometric
+agreement at the full-open state. The Sonnet variant also
+outperforms Particulate in part mIoU and joint accuracy.
+Input geometry also affects articulation recovery. For
+Particulate, replacing the original mesh with a watertight
+mesh reduces part mIoU from 0.508 to 0.392, joint accu-
+racy from 0.392 to 0.277, and full-open gIoU from 0.346
+to 0.219. This comparison shows sensitivity to geometric
+preprocessing within the same baseline. ARISE-GS instead
+operates directly on the supplied 3DGS without mesh con-
+version, revising part ownership and joint parameters while
+preserving the original Gaussian primitives.
+Efficiency and Free-form Reasoning. Table 2 separates
+Table 3. Skill evolution and native-3D evidence ablation on the
+subset of ARISE-GS-500 (100 objects, 517 joints).
+∆is the
+change in correct joints from the previous row.
+Version
+Key Changes
+mIoU ↑
+Joints ↑
+∆
+gIoU ↑
+Round 0
+Seed skills
+0.623
+279
+–
+0.473
+Round 1
+Chain splitting
+0.624
+306
++27
+0.478
+Round 2
+Motion refinement
+0.624
+314
++8
+0.478
+Round 3
+Part splitting
+0.625
+315
++1
+0.478
+Round 4
+Joint repair
+0.625
+322
++7
+0.478
+Round 5
+Small-part recovery
+0.636
+344
++22
+0.497
+Round 5 w/o 3D
+No 3D evidence
+0.608
+245
+−99
+0.446
+the benefits of reusable skill execution and learned skill
+selection. Compared with free-form Opus, ARISE-GS in-
+creases part mIoU from 0.446 to 0.636 and joint accuracy
+from 0.357 to 0.591, while reducing LLM calls by 78.9%,
+cost by 52.7%, and runtime by 58.9%. Among skill-based
+variants, the DQN Curator improves part mIoU and joint
+accuracy over Opus-ruled selection, with both averaging
+2.0 LLM calls.
+These results show that reusable opera-
+tions reduce repeated construction overhead, while context-
+dependent selection improves the recovered articulation.
+Qualitative Evaluation. Beyond identifying joints, single-
+state articulation must also recover joint configurations that
+produce coherent motion, as illustrated in Figure 3. The ar-
+moire and folding screen require separating linked movable
+parts, while the keyboard and digital piano contain fine-
+grained repeated parts. The microwave, grill, and stove-
+top kettle further test joint placement and opening direction.
+ARISE-GS recovers distinguishable part boundaries and ar-
+ticulated configurations across these examples; competing
+outputs exhibit merged or missing components, fragmented
+ownership, or inconsistent motion.
+4.3. Ablation Study
+Skill Library Evolution. Table 3 examines whether val-
+idated procedural revisions improve recovery across ob-
+jects. All library versions are evaluated using the same final
+trained Curator, isolating the effect of skill library evolution.
+From Round 0 (seed library) to Round 5, the number of cor-
+rect joints increases by 65, with smaller gains in part mIoU
+and full-open gIoU. Chain splitting and small-part recovery
+contribute the largest joint increases. Intermediate versions
+also improve joints while part mIoU changes little, suggest-
+ing that reusable joint-repair procedures can improve kine-
+matics without repeatedly redefining the segmentation. This
+progression supports the benefit of the accumulated library.
+Replay Validation Analysis. Figure 4 illustrates the role of
+replay validation in skill admission. Lift-off lid improves 25
+cases without regression and is committed, whereas hinge-
+side flip improves eight but causes two regressions and is
+rejected. This demonstrates how replay validation distin-
+guishes locally successful repairs from transferable skills.
+7
+
+
+Table 4. Curator versions (Ck: after round k) and loss ablation
+on the ARISE-GS-500 subset (100 objects, 517 joints). All rows
+replay the same Planner outputs under a fixed Round 5 library;
+only the Curator’s decisions differ. ∆: change in correct joints
+from the previous row (versions) or from C5 (ablations).
+Curator versions
+mIoU ↑
+Joints ↑
+∆
+gIoU ↑
+LoRA-only
+0.616
+88
+–
+0.472
+C1
+0.623
+171
++83
+0.480
+C2
+0.619
+289
++118
+0.483
+C3
+0.636
+343
++54
+0.495
+C4
+0.636
+320
+−23
+0.494
+C5 (full loss)
+0.636
+344
++24
+0.497
+Loss ablation (online DQN on Round 5)
+w/o conservative term
+0.636
+340
+−4
+0.497
+w/o rank term
+0.619
+304
+−40
+0.480
+w/o TD
+0.634
+331
+−13
+0.497
+w/o TD on fork actions
+0.634
+313
+−31
+0.495
+w/o branch continuation transitions
+0.636
+295
+−49
+0.499
+Trajectory TD only
+0.610
+163
+−181
+0.462
+Native-3D Evidence. To isolate the contribution of struc-
+tural evaluation, we remove native-3D evidence from the
+Round 5 system while retaining its evolved skills.
+Cor-
+rect joints decrease from 344 to 245 (−99), part mIoU from
+0.636 to 0.608, and full-open gIoU from 0.497 to 0.446 (Ta-
+ble 3). These results support the complementary roles of
+the two components: accumulated skills provide reusable
+structural operations, while geometric and motion diagnos-
+tics guide their application to the current hypothesis.
+Curator Training and Loss Ablations. With the Round 5
+skill library and recorded Planner outputs, Table 4 isolates
+skill-selection learning from skill accumulation.
+Correct
+joints increase from 88 with LoRA-only selection to 171
+at C1 and 344 at C5. The temporary decline at C4 is con-
+centrated in joint correctness, while part mIoU remains sta-
+ble, indicating that kinematic recovery is more sensitive to
+evolving skill-selection decisions than part decomposition.
+Removing return ranking, TD on fork actions, or branch-
+continuation transitions reduces correct joints by 40, 31, and
+49, respectively. Without TD, the ranking and conservative
+objectives still recover 331 joints, whereas trajectory-only
+TD reaches 163. Removing the conservative term yields
+a minor decrease in correct joints (344 to 340), with un-
+changed mIoU and gIoU. Together, these results show that
+same-state action comparisons and fork continuations pro-
+vide complementary supervision for learning effective skill
+selection with a fixed library.
+State-dependent Skill Selection. Figure 5 shows that DQN
+preserves all four sideboard hinges and recovers both bas-
+ket joints, while Opus-ruled and LoRA-only retain errors or
+skip repairs. Across similar cases, DQN also recovers more
+correct joints (70 vs. 58 and 158 vs. 140). These results
+suggest that learned skill selection can guide both structural
+preservation and targeted recovery.
+Fail
+A/B test
+Regression test
+Commit?
++
+Lift-off lid slide the lid up instead of hinging it
+lid hinged
+9 of 15 fixed
+25 better
+0 worse
+Committed
++
+Hinge-side flip move a door hinge to the opposite edge
+wrong edge
+10 of 19 fixed
+8 better
+2 worse
+Rejected
+Figure 4. Replay validation of candidate skills. Both candidates
+fix their own failure case in the A/B test; only the one passing
+cross-object regression checks is committed.
+Opus-ruled
+LoRA-only
+DQN Curator
+vs. Opus-ruled
+1 Sideboard all four door hinges already right
+keeps mid hinge, 2 of 4
+flips doors, 0 of 4
+keeps, 4 of 4
+70 DQN
+58 Opus
+joints, 23 objects
+2 Basket second handle still missing
+keeps bad axis, 0 of 2
+skips it, 0 of 2
+adds it, 2 of 2
+158 DQN
+140 Opus
+joints, 59 objects
+Figure 5. State-dependent skill selection. DQN preserves correct
+joints and recovers missing parts, unlike Opus-ruled and LoRA-
+only. The rightmost column compares DQN and Opus-ruled over
+23 and 59 objects with similar articulation issues.
+5. Conclusion and Limitation
+We present ARISE-GS, a skill-evolving framework for re-
+covering Parameterized 3DGS from a single static Gaus-
+sian asset while preserving its original primitives. Native-
+3D structural feedback guides part–joint revisions, replay
+validation turns local repairs into reusable skills, and a
+description-conditioned DQN Curator learns their state-
+dependent recovery value. On ARISE-GS-500, ARISE-GS
+achieves 0.627 part mIoU and 0.564 joint accuracy. On a
+100-object subset, it further improves articulation recovery
+over free-form Opus while reducing LLM calls by 78.9%.
+Ablations confirm complementary gains from skill evolu-
+tion and learned selection. However, single-state articula-
+tion remains ambiguous under occlusion, interacting parts,
+and competing joint hypotheses. Closed-state inputs also
+leave part interiors unobserved, which a 3DGS generative
+model could complete. ARISE-GS focuses on rigid-part
+kinematics and uses annotation-based rewards during devel-
+opment; future work could learn verification signals from
+native-3D geometry and execution instead.
+8
+
+
+LLM Usage Statement
+ChatGPT was used to assist with manuscript organization,
+language editing, and discussions of research ideas and
+methodological feasibility.
+Claude was used to support
+code development, implementation, and debugging.
+Within ARISE-GS, Claude Opus served as the LLM
+Planner during articulation recovery and as a skill-
+development agent to collect initial execution trajectories
+and develop and refine executable skills based on structural
+feedback and failure analysis. Claude Sonnet was evalu-
+ated as an alternative LLM variant for articulation recovery.
+Qwen3.5-0.8B was adapted with LoRA for skill selection
+and used as the frozen backbone of the DQN Curator with
+a trained action-value head.
+We did not employ an autonomous end-to-end AI re-
+search workflow (e.g., AutoResearch); research objectives,
+methodology, experimental design, and scientific conclu-
+sions were determined by the authors. All AI-assisted work
+was subject to author oversight, and the authors remain re-
+sponsible for the scientific claims, experimental results, and
+accuracy of the manuscript.
+References
+[1] Anthropic. Introducing Claude Opus 5.5. https://www.
+anthropic.com/claude- opus- 5- 5- system-
+card, 2026. Accessed: 2026-11-16. 2, 13, 17
+[2] Anthropic.
+Introducing Claude Sonnet 5.5.
+https:
+//www.anthropic.com/claude-sonnet-5-5-
+system-card, 2026. Accessed: 2026-11-16. 6
+[3] Timothy Chen, Ola Shorinwa, Joseph Bruno, Aiden Swann,
+Javier Yu, Weijia Zeng, Keiko Nagami, Philip Dames, and
+Mac Schwager. Splat-nav: Safe real-time robot navigation
+in gaussian splatting maps. IEEE Transactions on Robotics,
+41:2765–2784, 2025. 2
+[4] Hang Dai, Hong-Wei Fan, Han Zhang, Duo-Jin Wu, Ji-Yao
+Zhang, and Hao Dong. Freeartgs: Articulated gaussian splat-
+ting under free-moving scenario. In Computer Vision and
+Pattern Recognition, 2026. 2
+[5] Pradyumn Goyal, Dmitry Petrov, Sheldon Andrews, Yizhak
+Ben-Shabat, Hsueh-Ti Derek Liu, and Evangelos Kaloger-
+akis. Geopard: Geometric pretraining for articulation predic-
+tion in 3d shapes. In 2025 IEEE/CVF International Confer-
+ence on Computer Vision (ICCV), pages 9332–9341, 2025.
+2
+[6] Edward J Hu, yelong shen, Phillip Wallis, Zeyuan Allen-
+Zhu, Yuanzhi Li, Shean Wang, Lu Wang, and Weizhu Chen.
+LoRA: Low-rank adaptation of large language models. In In-
+ternational Conference on Learning Representations, 2022.
+5
+[7] Denys Iliash, Hanxiao Jiang, Yiming Zhang, Manolis Savva,
+and Angel X. Chang. S2o: Static to openable enhancement
+for articulated 3d objects. In 2026 IEEE/CVF Winter Con-
+ference on Applications of Computer Vision (WACV), pages
+6785–6795, 2026. 5, 6, 11, 14
+[8] Denys Iliash, Jiayi Liu, Egor Fokin, Qirui Wu, Ali Mahdavi-
+Amiri, Manolis Savva, and Angel X. Chang. Artiverse: A
+diverse and physically grounded dataset for articulated ob-
+jects. In Proceedings of the IEEE/CVF Conference on Com-
+puter Vision and Pattern Recognition (CVPR), 2026. 5, 11
+[9] Zhao Jin, Zhengping Che, Tao Li, Zhen Zhao, Kun Wu,
+Yu-Heng Zhang, Yi-Nuo Zhao, Ze-Hui Liu, Qiang Zhang,
+Xiao-Zhu Ju, Jing Tian, You-Song Xue, and Jian Tang.
+Artvip: Articulated digital assets of visual realism, modular
+interaction, and physical fidelity for robot learning. ArXiv,
+abs/2506.04941, 2025. 5, 11
+[10] Bernhard Kerbl, Georgios Kopanas, Thomas Leimkuehler,
+and George Drettakis.
+3d gaussian splatting for real-time
+radiance field rendering. ACM Trans. Graph., 42(4), 2023.
+12
+[11] Shakiba Kheradmand, Daniel Rebain, Gopal Sharma, Wei-
+wei Sun, Yang-Che Tseng, Hossam Isack, Abhishek Kar,
+Andrea Tagliasacchi, and Kwang Moo Yi. 3d gaussian splat-
+ting as markov chain monte carlo. In Proceedings of the 38th
+International Conference on Neural Information Processing
+Systems, Red Hook, NY, USA, 2024. Curran Associates Inc.
+12
+[12] Long Le, Jason Xie, William Liang, Hung-Ju Wang, Yue
+Yang, Yecheng Jason Ma, Kyle Vedder, Arjun Krishna, Di-
+nesh Jayaraman, and Eric Eaton. Articulate-anything: Auto-
+matic modeling of articulated objects via a vision-language
+foundation model. arXiv preprint arXiv:2410.13882, 2024.
+2
+[13] Haoyu Li, Zheng-Dong Hu, Jun Wang, He-He Fan, and Yi
+Yang. Skill-3d: Evolving scene-aware skills for agentic 3d
+spatial reasoning. ArXiv, abs/2606.07436, 2026. 3
+[14] Ruining Li, Yuxin Yao, Chuanxia Zheng, Christian Rup-
+precht, Joan Lasenby, Shangzhe Wu, and Andrea Vedaldi.
+Particulate: Feed-forward 3d object articulation. In CVPR,
+2026. 2, 6, 7, 12, 14
+[15] Zhe Li, Xiang Bai, Jieyu Zhang, Zhuangzhe Wu, Che Xu,
+Ying Li, Chengkai Hou, and Shanghang Zhang.
+Urdf-
+anything: constructing articulated objects with 3d multi-
+modal language model. In Proceedings of the 39th Inter-
+national Conference on Neural Information Processing Sys-
+tems, Red Hook, NY, USA, 2026. Curran Associates Inc. 6,
+14
+[16] Shengjie Lin, Jiading Fang, Muhammad Zubair Irshad, Vi-
+tor Campagnolo Guizilini, Rares Andrei Ambrus, Greg
+Shakhnarovich, and Matthew R. Walter. Splart: Articula-
+tion estimation and part-level reconstruction with 3d gaus-
+sian splatting. In 2025 IEEE/CVF International Conference
+on Computer Vision (ICCV), pages 8841–8851, 2025. 2
+[17] Yu Liu, Baoxiong Jia, Ruijie Lu, Junfeng Ni, Song-Chun
+Zhu, and Siyuan Huang. Building interactable replicas of
+complex articulated objects via gaussian splatting. In The
+Thirteenth International Conference on Learning Represen-
+tations, 2025. 2
+[18] Jie Ma, Zhipeng Qian, Yufei Ma, Zihan Liang, Jiayi Ji, Qing-
+peng Cai, Ben Chen, Peng Jiang, and Xiaoshuai Sun. Skill-
+v: Verifiable self-evolving skill library for interactive agents,
+2026. 3
+9
+
+
+[19] Volodymyr Mnih, Koray Kavukcuoglu, David Silver, An-
+drei A. Rusu, Joel Veness, Marc G. Bellemare, Alex Graves,
+Martin A. Riedmiller, Andreas Kirkeby Fidjeland, Georg Os-
+trovski, Stig Petersen, Charlie Beattie, Amir Sadik, Ioannis
+Antonoglou, Helen King, Dharshan Kumaran, Daan Wier-
+stra, Shane Legg, and Demis Hassabis. Human-level control
+through deep reinforcement learning. Nature, 518:529–533,
+2015. 3
+[20] OpenAI. GPT-6 Astra: A new generation of intelligence.
+https://deploymentsafety.openai.com/gpt-
+6-astra, 2026. Accessed: 2026-11-16. 2
+[21] Siru Ouyang, Jun Yan, Yanfei Chen, Rujun Han, Zifeng
+Wang, Bhavana Dalvi Mishra, Rui Meng, Chun-Liang
+Li, Yizhu Jiao, Kaiwen Zha, Maohao Shen, Vishy Tiru-
+malashetty, George Lee, Jiawei Han, Tomas Pfister, and
+Chen-Yu Lee.
+Skillos: Learning skill curation for self-
+evolving agents. CoRR, abs/2605.06614, 2026. 3
+[22] Xiao-Wen Qiu, Jin-Cheng Yang, Yian Wang, Zhe-Huan
+Chen, Yu-Fei Wang, Tsun-Hsuan Johnson Wang, Zhou Xian,
+and Chuang Gan. Articulate anymesh: Open-vocabulary 3d
+articulated objects modeling. ArXiv, abs/2502.02590, 2025.
+2, 6, 14
+[23] Kevin Qu, Tao Sun, Massimiliano Viola, Liyuan Zhu,
+Zhizhuo Zhou, Sayan Deb Sarkar, Konrad Schindler, and
+Iro Armeni.
+Famos: Feed-forward 3d articulation mod-
+eling from sparse observations.
+In Proceedings of the
+IEEE/CVF Winter Conference on Applications of Computer
+Vision (WACV), 2027. 6, 14
+[24] Noah Shinn, Federico Cassano, Ashwin Gopinath, Karthik
+Narasimhan, and Shunyu Yao. Reflexion: language agents
+with verbal reinforcement learning. In Proceedings of the
+37th International Conference on Neural Information Pro-
+cessing Systems, Red Hook, NY, USA, 2023. Curran Asso-
+ciates Inc. 2
+[25] Qwen Team. Qwen3.5: Towards native multimodal agents,
+2026. 5
+[26] Guanzhi Wang, Yuqi Xie, Yunfan Jiang, Ajay Mandlekar,
+Chaowei Xiao, Yuke Zhu, Linxi Fan, and Anima Anandku-
+mar. Voyager: An open-ended embodied agent with large
+language models. Transactions on Machine Learning Re-
+search, 2024. 2
+[27] Penghao Wang, Siyuan Xie, Hongyu Yan, Xianghui Yang,
+Jingwei Huang, Chunchao Guo, and Jiayuan Gu. Artllm:
+Generating articulated assets via 3d llm. In Proceedings of
+the IEEE/CVF Conference on Computer Vision and Pattern
+Recognition, pages 34281–34291, 2026. 2, 6, 14
+[28] Xiaogang Wang, Bin Zhou, Yahao Shi, Xiaowu Chen, Qin-
+ping Zhao, and Kai Xu. Shape2motion: Joint analysis of mo-
+tion parts and attributes from 3d shapes. In 2019 IEEE/CVF
+Conference on Computer Vision and Pattern Recognition
+(CVPR), pages 8868–8876, 2019. 2
+[29] Di Wu, Liu Liu, Xueyu Yuan, Qiaojun Yu, Wenxiao Chen,
+Ruilong Yan, Yiming Tang, and Liangtu Song.
+Spags:
+Sparse-view articulated object reconstruction from single
+state via planar gaussian splatting. CoRR, abs/2511.17092,
+2025. 2
+[30] Di Wu, Liu Liu, Anran Huang, Yuyan Liu, Qiaojun Yu,
+Shaofan Liu, Liangtu Song, and Cewu Lu. Reartgs++: Gen-
+eralizable articulation reconstruction with temporal geome-
+try constraint via planar gaussian splatting. In Proceedings
+of the IEEE/CVF Conference on Computer Vision and Pat-
+tern Recognition (CVPR), pages 1177–1186, 2026. 2
+[31] Fan-Bo Xiang, Yuzhe Qin, Kai-Chun Mo, Yi-Kuan Xia,
+Bernie Hao Zhu, Fang-Chen Liu, Minghua Liu, Hanxiao
+Jiang, Yi-Fu Yuan, He Wang, Li Yi, Angel X. Chang,
+Leonidas J. Guibas, and Hao Su. Sapien: A simulated part-
+based interactive environment. 2020 IEEE/CVF Conference
+on Computer Vision and Pattern Recognition (CVPR), pages
+11094–11104, 2020. 5, 11
+[32] Tianjiao Yu, Vedant Shah, Muntasir Wahed, Ying Shen,
+Kiet A. Nguyen, and Ismini Lourentzou.
+Part2GS: Part-
+aware Modeling of Articulated Objects using 3D Gaussian
+Splatting. In Proceedings of the IEEE/CVF Conference on
+Computer Vision and Pattern Recognition (CVPR), pages
+18913–18923, 2026. 2
+[33] Zehao Yu, Torsten Sattler, and Andreas Geiger. Gaussian
+opacity fields: Efficient adaptive surface reconstruction in
+unbounded scenes. ACM Trans. Graph., 43(6), 2024. 2
+[34] Chuanrui Zhang, Minghan Qin, Yuang Wang, Baifeng Xie,
+Hang Li, and Ziwei Wang. Simart: Decomposing monolithic
+meshes into sim-ready articulated assets via mllm. In Pro-
+ceedings of the Special Interest Group on Computer Graph-
+ics and Interactive Techniques Conference Conference Pa-
+pers, New York, NY, USA, 2026. Association for Computing
+Machinery. 2, 6, 14
+10
+
+
+Appendix
+This appendix provides the details that the main text
+refers to. Secs. A and B describe how ARISE-GS-500 is
+built and how Table 1 is scored, including the configura-
+tion of every baseline. Sec. C specifies the measurements
+of the native-3D evaluator, and Sec. D follows one recov-
+ery through the loop of Sec. 3.1. Sec. E documents the skill
+revisions and the replay validation of Sec. 3.2, and Sec. F
+gives the Curator objective of Sec. 3.3 with its optimiza-
+tion. Sec. G adds the cost comparison settings, result break-
+downs, input robustness, failure cases, and additional qual-
+itative comparisons. Tables, figures, and equations num-
+bered with an S belong to this appendix.
+A. ARISE-GS-500 Benchmark
+ARISE-GS-500 balances category coverage and scores only
+joints whose child part is visible in the closed state. This
+section describes how its objects are selected, which joints
+are scored, and how the 3DGS assets are reconstructed.
+A.1. Sources and Selection
+Candidate
+pool.
+Candidates
+come
+from
+PartNet-
+Mobility [31], ArtVIP [9], ACD [7], and Artiverse [8]. We
+first convert all objects to one convention. Every object is
+placed in the same coordinate frame. Links connected by
+fixed joints are merged into a single rigid part, so every
+part other than the base moves relative to its parent. The
+closed pose is the one given by the source annotation. An
+object enters the pool after a review of its mesh and anno-
+tation and after its closed-state 3DGS is built (Sec. A.3).
+Objects are removed for reasons that cannot be repaired,
+such as no movable part visible in the closed state, a con-
+firmed duplicate of another source model, or an annotation
+error confirmed in review. Small parts, thin parts, glass,
+heavy occlusion, and high joint counts are not grounds for
+removal. Duplicates are resolved by source model across
+the four datasets, so one source model contributes at most
+one object. The pool holds 7,236 eligible objects, 5,310
+with several joints and 1,926 with a single joint.
+Categories. Source category labels that name the same kind
+of object are merged (for example, kettle and stovetop ket-
+tle, or fan and electric fan). The 121 source labels of the
+selected objects form 108 categories.
+Stratified selection. The 500 objects are drawn with a fixed
+seed in three tiers:
+• General (400 objects): multi-joint objects from the 82
+categories with more than five multi-joint candidates, four
+or five objects per category.
+• Rare (50 objects): multi-joint objects from the 25 cate-
+gories with at most five multi-joint candidates, up to three
+objects per category.
+Table S1.
+Composition of ARISE-GS-500 by source dataset.
+Scored parts are the movable parts evaluated in Table 1.
+Source
+Objects
+Categories
+Scored parts
+Artiverse
+269
+68
+1,263
+PartNet-Mobility
+132
+43
+795
+ArtVIP
+73
+29
+234
+ACD
+26
+10
+109
+Total
+500
+108
+2,401
+• Single-joint (50 objects): one single-joint object from
+each of 50 categories.
+Within a tier, each round gives one seat to every category
+that still has candidates, so categories receive equal shares
+until they run out. Within a category, candidates are or-
+dered by a seeded shuffle. No category holds more than
+six objects. The selection is independent of the results of
+any method. Table S1 lists the composition by source. We
+will release the full list of ARISE-GS-500 objects, with the
+source, category, and tier of each.
+A.2. Closed-State Observability Filtering
+Rule. A joint is excluded from scoring when its child part
+cannot be seen in the closed state. Visibility is measured
+on the source mesh in the closed pose. Each rigid body
+is covered with 800 surface samples and viewed from 96
+directions distributed over the full sphere. Every triangle
+occludes, including glass. A sample counts as seen from a
+direction when its ray is unoccluded and the direction lies
+within 60◦of the surface normal. The visible fraction of a
+part is the largest share of its samples seen from any single
+direction, and the joint is masked when this fraction is be-
+low 1%. The rule has no size criterion, so small but visible
+parts stay in the benchmark.
+Effect on scoring. Points assigned to a masked ground-
+truth part are ignored when computing IoU in each method’s
+output representation (Sec. B.2), and its joint is excluded
+from joint metrics. A predicted part with at least half of its
+scoring points on masked surfaces is dropped before match-
+ing. A scored child of a masked part is attached to its nearest
+scored ancestor. The visibility rule masks 340 joints on 33
+objects. Fully covered keys account for 272 of them, fol-
+lowed by interior racks, shelves, and bins.
+A.3. 3DGS Reconstruction
+Reconstruction. Each object is rendered in its closed pose
+with SAPIEN [31] from 120 training views distributed uni-
+formly over a sphere, at 800 × 800 pixels with a 45◦ver-
+tical field of view, on a white background and at a camera
+distance proportional to the object size. Transparent ma-
+11
+
+
+terials are rendered with their alpha. We train 3DGS [10]
+with MCMC densification [11] for 15,000 iterations, start-
+ing from 40,000 initial points, with spherical harmonics of
+degree three and a budget of 65,536 Gaussians. Every as-
+set contains exactly 65,536 Gaussians. The same pipeline
+builds the benchmark and the development assets. On 24
+further views sampled on the sphere, the 500 benchmark as-
+sets reach a mean PSNR of 38.1 dB, a mean SSIM of 0.991,
+and a mean mask IoU of 0.988.
+Ground-truth labels. For evaluation, each Gaussian re-
+ceives the part label of the nearest ground-truth surface sam-
+ple of the posed mesh. The observability filter of Sec. A.2
+removes the parts that cannot be seen.
+These labels are
+never given to a method. Each object thus comes with a
+closed-state mesh and a closed-state 3DGS asset as infer-
+ence inputs, and with ground-truth part labels, a kinematic
+tree, and an open-state mesh for evaluation.
+ARISE-GS
+takes the 3DGS asset, and the mesh-based baselines take
+the closed-state mesh (Sec. B.3).
+A.4. Development and Evaluation Splits
+Development set.
+The development set consists of five
+rounds of 400 new objects each, drawn from the same four
+sources as ARISE-GS-500. It contains no evaluation object
+and no object that shares a source model with one. Skills are
+revised only from the recovery traces of these objects. Both
+the skill library and the Curator are fixed before evaluation.
+Ablation subset. The 100 objects used in Tables 2–4 are
+drawn once from ARISE-GS-500 with a fixed seed, before
+any benchmark result was seen. The sample keeps the pro-
+portions of source datasets and selection tiers (Sec. A.1). It
+covers 72 of the 108 categories, with 91 multi-joint objects
+and 517 scored joints. The list of this subset will be released
+with it.
+B. Evaluation Protocol and Baselines
+This section defines the metrics of Table 1 and states how
+each baseline is run and scored.
+B.1. Metric Definitions
+All metrics of Table 1 are computed per object on the scored
+parts (Sec. A.2). For each method, the prediction and the
+ground truth are compared on the same points of its out-
+put representation (Sec. B.2); each point carries a ground-
+truth and a predicted part label. Predicted movable parts are
+matched one-to-one to ground-truth movable parts by the
+Hungarian algorithm on their pairwise IoU.
+Part mIoU. With Ngt ground-truth and Npred predicted
+movable parts and the set M of matched pairs, the score
+of one object is
+mIoU =
+IoUbase + P
+(g,p)∈M IoU(g, p)
+1 + max(Ngt, Npred)
+.
+(S1)
+Table S2. Conditions for a correct degree of freedom, by ground-
+truth joint type.
+GT joint
+Same type Axis < 10◦Direction Pivot < 5%
+Revolute
+✓
+✓
+✓
+✓
+Prismatic
+✓
+✓
+✓
+–
+Continuous
+✓
+✓
+–
+✓
+The base is always included, and a missed or unmatched
+part contributes zero, so both under- and over-segmentation
+lower the score. Table 1 reports the mean over objects.
+Correct joints. The joint of a ground-truth part is compared
+with the joint of its matched predicted part. Both are read as
+lists of degrees of freedom (DoFs), which are paired by the
+Hungarian algorithm on motion kind, joint type, and axis
+angle. Table S2 lists the conditions for one DoF.
+• Axis. The angle between the two axes, taken as undi-
+rected lines, is below 10◦.
+• Opening direction.
+Positive predicted displacement
+moves the part in the ground-truth opening direction.
+• Pivot. We take the point of the ground-truth axis near-
+est to the part centroid and measure its distance to the
+predicted axis. The distance must be below 5% of the
+object’s bounding-box diagonal.
+A revolute joint whose range spans a full turn is read as
+continuous in both ground truth and predictions. Motion
+limits enter the open-state evaluation below. A part counts
+as one correct joint when all of its ground-truth DoFs are
+correct and the predicted DoFs agree in number and kind.
+An unmatched ground-truth part counts as incorrect.
+Joint accuracy. The number of correct joints of an object
+divided by its number of scored ground-truth parts, aver-
+aged over objects. Missed parts stay in the denominator.
+The Correct joints column of Table 1 is the same quantity
+as a count, summed over all objects.
+Parent OK. The number of matched ground-truth parts
+whose predicted parent is matched to their ground-truth par-
+ent, or whose parents are both the base.
+Open gIoU. We run the official evaluation code of Partic-
+ulate [14]. Predicted and ground-truth parts are matched
+by centroid distance. Each side is then moved to the upper
+limits of its own joints along its own kinematic tree, and the
+generalized IoU of the axis-aligned bounding boxes is com-
+puted per part. An unmatched part receives −1. A predicted
+DoF without limits stays at rest. The score is averaged over
+parts and then over objects. Open states are produced only
+for this evaluation; no method observes them.
+B.2. Scoring Across Output Representations
+Every method is scored in the representation it outputs, as
+in the main text: ARISE-GS on the Gaussians of the input
+asset, with the ground-truth labels of Sec. A.3, and the base-
+lines on their own mesh, box, or point outputs, with ground-
+12
+
+
+truth mesh labels. The observability filter, part matching,
+joint criteria, and open-state evaluation are identical for all
+methods, and joints are compared in the object frame.
+B.3. Baseline Setup
+We compare with methods that release inference code and
+trained weights and take one static state as input. Gaussian-
+based methods that observe several articulation states or
+motion address a different setting, and no single-state
+Gaussian-based method had released code at the time of
+submission. All baselines are run with their official infer-
+ence code and released checkpoints. Table S3 lists how each
+output is scored and which objects failed.
+Input meshes. The original mesh is the ground-truth mesh
+posed in the closed state, without merging or remeshing.
+The watertight mesh is a single closed surface extracted
+from the unsigned distance field of the original mesh (1923
+grid, marching cubes, simplified to 60,000 faces), which re-
+moves the separation of links into connected components.
+Every method receives the mesh in its own normalization
+and orientation convention. FAMOS receives four depth
+views rendered from the original mesh with its own renderer
+(90◦apart in azimuth, 35◦elevation, 2,048 points each).
+Information given to baselines.
+No baseline receives
+ground-truth part labels, part counts, or joints.
+URDF-
+Anything and Articulate AnyMesh require the object cat-
+egory as text and receive the benchmark category name,
+which ARISE-GS does not use. Articulate AnyMesh calls
+Claude Opus [1], the Planner model of ARISE-GS.
+Failed outputs.
+An object for which a method returns
+no usable output is scored as an empty prediction with all
+points on the base; it remains in every average and count.
+Sonnet variant. ARISE-GS (Sonnet) in Table 1 changes
+only the Planner model; the skill library and the trained Cu-
+rator are unchanged from the default ARISE-GS.
+C. Native-3D Structural Evaluator
+The evaluator turns a part–joint hypothesis into geometric
+checks on the input asset. It reads only the Gaussian cen-
+ters, opacities, colors, and part assignments: contact mea-
+surements locate where each part is supported, and motion
+probes test whether the part can move about its proposed
+joint. Each measurement is compared with a fixed threshold
+given below, and the same thresholds apply to every object.
+C.1. Static Geometric Evidence
+Voxel table. Gaussians with opacity above 0.2 are treated
+as visible. Their centers are binned into a sparse voxel table
+whose voxel edge is 1.2% of the object’s bounding-box di-
+agonal (about four times the mean nearest-neighbor spacing
+of visible Gaussian centers across our 3DGS assets). Each
+occupied voxel stores the part that owns its Gaussians, or a
+shared mark when several parts meet in it. The table is built
+once per hypothesis, and occupancy and proximity queries
+are look-ups of voxel keys.
+Contact. A Gaussian of a part is in contact when one of
+the 27 voxels around it holds another part. From the contact
+set we record its share of the part, its center, its side of the
+part, and its shape from the eigenvalues of its covariance
+(compact, line, face, or spread). For a part with almost no
+contact the search widens to two voxels, which finds thin
+supports such as a stem. For a revolute joint we also record
+the distance from the contact center to the hinge line, in
+part sizes, and the angle between the hinge axis and a line-
+shaped contact. These readings tie the joint axis and pivot
+to where the part actually meets the body.
+Free directions. The part is shifted by three voxels along
+each of the six axis directions. A direction is free when at
+most 5% of the part newly enters voxels of other parts. A
+blocked shift identifies nearby geometry in that direction.
+The free directions indicate feasible prismatic axes.
+Boundaries and connected pieces. At a proposed bound-
+ary between two parts, the evaluator relates the gap and
+the color change across the boundary to the local Gaussian
+spacing and appearance. It also counts the connected voxel
+components of each part, because a part split into two sepa-
+rate pieces can be two movable parts.
+C.2. Counterfactual Motion Probes
+Each probe simulates moving the part’s Gaussians under
+the hypothesized joint, using their transformed centers for
+the geometric checks while leaving the original asset un-
+changed. Let Pk be the centers of part k, h the voxel edge,
+v(x) the voxel of a point, Ok the set of voxels that hold
+other parts, and Tδ the rigid motion of the joint of part k at
+displacement δ.
+Overlap under motion. A revolute part is rotated by 15◦,
+45◦, and 90◦(capped at its predicted range) in the written
+direction and by 15◦and 45◦in the opposite direction. A
+prismatic part is translated by 25%, 50%, and 100% of its
+predicted travel, and by 25% and 50% in the opposite direc-
+tion. At each displacement we measure the share of the part
+that enters voxels of other parts. Gaussians that already sit
+in such voxels at rest are excluded, so the measure counts
+only newly introduced overlap:
+ωk(δ) =
+{x ∈Pk : v(Tδx) ∈Ok, v(x) /∈Ok}
+
+|Pk|
+. (S2)
+Opening direction. The evaluator measures overlap in both
+directions. The joint-fitting operations reverse the proposed
+direction only when the opposite yields fewer than 70% as
+many overlapping Gaussians and a reduction exceeding 2%
+of the part’s Gaussians. For flat panels and sliding parts, the
+evaluator also measures overlap against the rest of the ob-
+ject with its enclosed interior filled: a voxel counts as solid
+when occupied voxels lie on both sides of it along all three
+13
+
+
+Table S3. Output conversion and failed cases of the baselines in Table 1.
+Method
+Output conversion
+Failed cases
+Particulate [14]
+Per-face part labels and joints
+–
+SIMART [34]
+Per-face labels; fixed parts merged into the nearest movable ancestor
+–
+ArtLLM [27]
+Part boxes and joints; each point takes the smallest enclosing box
+–
+FAMOS [23]
+Per-point labels; all parts attached to the base (no kinematic tree)
+–
+S2O [7]
+Per-face part labels and joints
+2 objects: undefined axes, joints scored missing
+URDF-Anything [15]
+Per-point part masks; joints parsed from the generated text
+30 objects: unparsable answer, empty prediction
+Articulate
+AnyMesh [22]
+Per-face part labels and joints
+3 objects: empty base, empty prediction
+axes. For flat panels, this filled-body check also compares
+90◦swings in both directions. The joint-fitting operations
+reverse a direction that puts at least 40% of the part in the
+body and at least 30 percentage points more than the oppo-
+site one.
+Hinge-adjacent anchoring. A hinged part must stay at-
+tached where it meets the body. The part is rotated by 15◦
+and the displacement of its contact Gaussians is measured
+in voxels. With Ck ⊆Pk the contact Gaussians of the part,
+we record the anchor displacement
+αk = perc5
+
+∥T15◦x −x∥/h : x ∈Ck
+	
+(S3)
+and the share of the contact that moves less than one voxel.
+A hinge on the contact keeps part of it in place; a hinge
+elsewhere tears the whole contact away. For a prismatic part
+we record the share of its contact that is still in contact after
+a quarter of the travel. The joint-fitting operations place the
+pivot of a hinge on the hinge-side strip of the part (the 5%
+band nearest the hinged edge), which keeps the pivot on the
+part for sloped lids and curved doors.
+Rotational symmetry. For a candidate continuous joint,
+we measure how closely the rotated part falls onto the orig-
+inal one. The part is rotated by 30◦and 90◦about its axis,
+and we take the median distance from the rotated Gaussians
+to the nearest Gaussian of the unrotated part, with Rφ the
+rotation by φ about the joint axis:
+σk(φ) = median
+x∈Pk
+min
+x′∈Pk ∥Rφx −x′∥/h.
+(S4)
+A small residual means the part is symmetric about the pro-
+posed axis, so the rotation is consistent with its geometry.
+C.3. Diagnostics Interpretation
+The Receipt records these measurements for each part and
+the checks they fail. The measurements complement each
+other: a hinge that introduces little overlap in either direc-
+tion but tears the part off the body when it rotates is rejected
+by the anchor displacement. A failed part, joint, or motion
+check makes the corresponding repair skill eligible.
+Door and knob of a microwave. Figure S1 applies these
+readings to the microwave of Fig. 3. Swung 90◦in its writ-
+ten direction, the door keeps 16% of its Gaussians inside
+(a) Written direction
+16% inside
+(b) Opposite direction
+77% inside
+0°          90°
+(c) Knob spun 90°
+residual 0.32 voxel
+Figure S1. Evaluator readings on the microwave of Fig. 3. (a,
+b) The door swung 90◦in its written and opposite directions;
+red marks Gaussians inside the filled body. The written direction
+leaves 16% of the door inside against 77%, so it is kept. (c) A
+knob spun 90◦about its recovered axis maps onto itself.
+the filled body; swung the opposite way, 77% of it lies in-
+side, so the written direction is kept. Its hinge-side contact
+moves 0.12 voxels when the door rotates by 15◦. Spinning
+a knob by 30◦and 90◦leaves median residuals of 0.23 and
+0.32 voxels, both below one voxel.
+Ablation without 3D evidence. The Round 5 w/o 3D row
+of Table 3 switches off the measurements of this section in
+the Round 5 system. Applicability conditions and verifica-
+tion checks that read them are disabled, opening directions
+are not checked by overlap, and hinge pivots are placed
+from the bounding box of the part.
+D. Plan–Curator–Executor–Receipt Loop
+This section follows the loop of Sec. 3.1 from a Planner
+proposal to a retained edit and then traces one recovery.
+D.1. From a Proposal to an Executable Edit
+Planner proposal. The Planner uses renders and projec-
+tions of Gaussian centers to propose a parent, mask, and
+joint template with its limit for each moving part.
+The
+masks assign the original Gaussians to parts, defining the
+ownership map p of Eq. (1); unclaimed Gaussians remain
+on the base. Each mask is a region in the object’s 3D frame,
+and a Gaussian joins the part when its center lies inside it,
+so no 2D segmentation model is involved. The Executor
+fits the axis and pivot of each joint to the part’s Gaussians
+and checks the opening direction with the motion probes
+of Sec. C.2. When needed, the Planner reviews the result-
+14
+
+
+(a) Input 3DGS
+(b) One handle
+(c) Final
+Figure S2. Worked example. (a) Closed-state input. (b) First re-
+placement handle, shown in color. (c) Final Parameterized 3DGS
+with both handles opened about their recovered axes (dashed); af-
+ter the second handle is added, the Curator selects the no-op, keep-
+ing the revised axes.
+ing parts and motions and may revise its proposal or outline
+a missed part for the Executor to lift to the original Gaus-
+sians. An outline drawn in a render is lifted to the visible
+Gaussians that project inside it. The resulting part–joint hy-
+pothesis and evaluator diagnostics give the Curator a choice
+among applicable skills and the no-op.
+Skill selection. At each decision, the Curator scores the ap-
+plicable skills and the no-op for the current hypothesis, us-
+ing each candidate’s description, evaluator diagnostics, and
+the preceding Receipt. Its learned action value estimates the
+outcome of continuing recovery after that choice, combin-
+ing final structural quality with LLM-call cost. The Curator
+selects the highest-valued action for the Executor.
+Execution and feedback.
+When the Curator selects an
+edit, the Executor updates p, the kinematic tree T , or both;
+Eq. (2) still poses the same input Gaussians. The spherical-
+harmonic coefficients of a moved Gaussian are rotated with
+its part, so view-dependent color follows the surface. The
+edit is retained only if it executes successfully and its skill
+verification conditions hold on the evaluator diagnostics of
+the edited hypothesis; otherwise the Executor restores the
+preceding hypothesis. The Receipt records the attempted
+edit, resulting diagnostics, retention decision, and unre-
+solved issues for the next decision. These diagnostics make
+repair skills eligible at the next decision. The no-op leaves
+the hypothesis unchanged for that decision; recovery termi-
+nates only when no decisions remain pending.
+D.2. Worked Example
+Figure S2 follows recovery of the wire basket in Fig. 5. The
+Planner revises its initial y-axis hinge proposal to x-axis
+hinges; panel (b) shows the first replacement handle. With
+the second handle still missing, the Curator selects the ac-
+tion that adds it over the no-op. The Executor applies the
+edit, and the resulting diagnostics and Receipt inform the
+next decision. With both handles present, the Curator se-
+lects the no-op at the remaining joint-repair decisions, pre-
+serving the revised axes. After all decisions are processed,
+the final hypothesis recovers both handle joints with two
+LLM calls.
+Table S4. Specification of split pieces (version 0.1.0).
+Component
+Content
+Applicability
+The evaluator finds that a pressed part consists of
+two separate connected pieces of similar size
+Inputs
+The name of the part
+Operations
+Find the part’s two connected pieces; cut the
+part into them; give each piece the original part’s
+press joint through its own center; the larger piece
+keeps the name, the other becomes a new part
+Verification
+Checks on the size of the part, the relative sizes
+of the two pieces, and their side-by-side place-
+ment across the press direction. Otherwise the
+part stays unchanged and the Receipt states why
+E. Skill Library and Evolution
+This section lists the revisions behind the library versions of
+Table 3 and the replay decisions of Sec. 3.2.
+Changes per round. A skill version specifies applicabil-
+ity, inputs, executable operations, and verification condi-
+tions (Sec. 3.2). The library versions of Table 3 are eval-
+uated with the same final trained Curator. They differ in
+these components, and their conditions and checks draw on
+the measurements of the native-3D evaluator (Sec. C). The
+principal revisions are:
+• Round 1, chain splitting. split chain splits a part
+that consists of two links in series.
+• Round 2, motion refinement. The joint-fitting opera-
+tions are refined using filled-interior overlap checks for
+opening direction and hinge-side geometry for pivot lo-
+calization.
+A repair skill is also added for continuous
+parts carried by a thin stem.
+• Round 3, part splitting. The split pieces skill and
+its connected-piece check are added to separate adjacent
+press controls merged into one part.
+• Round 4, joint repair. Six joint-repair skills are added
+that correct the opening direction, axis, or type of a joint,
+including the lift-off lid of Table S5.
+• Round 5, small-part recovery. The library procedures
+for lifting small outlines and for separating rows of keys
+are revised to cover small controls such as panel buttons.
+E.1. Example Skill Specification
+A skill version specifies applicability, inputs, executable op-
+erations, and verification conditions. Table S4 shows these
+four components for split pieces, the skill introduced
+in the main text for two adjacent push buttons that were
+merged into one part.
+E.2. Additional Replay-Validation Cases
+Table S5 lists five candidate skills in the format of Fig. 4.
+Committed. Part splitting (Sec. E.1) satisfies ABPass and
+improves three objects without regression in paired replay,
+15
+
+
+Table S5. Replay validation of five candidate skills. ABPass and
+RegPass are the two conditions of Sec. 3.2: ABPass requires the
+candidate to resolve the triggering failure and improve final artic-
+ulation both from the saved failure state and in a fresh recovery
+from the initial closed state; RegPass requires no measurable re-
+gression in paired replay on development objects. Improved and
+Regressed count the development objects that get better or worse
+in that replay. A candidate is committed only when both condi-
+tions hold. A dash marks rejection at ABPass.
+Candidate
+ABPass Improved Regressed RegPass Decision
+Lift-off lid
+✓
+25
+0
+✓
+Committed
+Part splitting
+✓
+3
+0
+✓
+Committed
+Hinge-side flip
+✓
+8
+2
+×
+Rejected
+Mount-direction fix
+×
+–
+–
+–
+Rejected
+Mirrored-direction fix
+×
+–
+–
+–
+Rejected
+so it is committed, and so is the lift-off lid.
+Rejected.
+The hinge-side flip satisfies ABPass but re-
+gresses two objects in paired replay, as shown in the main
+text, so RegPass fails. The two direction fixes do not satisfy
+ABPass and are therefore rejected.
+F. Curator Training Details
+This section gives the inputs of the Curator, its two train-
+ing stages, and the exact definitions of the terms of Eq. (9)
+behind the comparisons in Table 4.
+F.1. State and Action Encoding
+The state text summarizes the Planner’s objective, the cur-
+rent part hierarchy and joints with their diagnostics, earlier
+choices, and the preceding Receipt. Each candidate skill is
+described by its name and target; joint-repair descriptions
+also specify the current and proposed joint.
+Native-3D evidence. A candidate that edits one part carries
+a numeric vector ea ∈R138 with the evaluator’s readings
+of that part under its current joint and under the proposed
+one, such as contact and overlap under motion (Sec. C).
+For joint-repair skills, these measurements are computed
+from temporary joint hypotheses before Curator selection,
+without modifying the current structure. The measurements
+are standardized using training-set statistics and clipped
+(Table S6). Candidates without such measurements use a
+zero vector, with a separate indicator marking their absence.
+The frozen LoRA-adapted backbone encodes the state
+and each candidate description separately. A shared multi-
+layer perceptron combines these embeddings with the evi-
+dence vector and its presence indicator to predict an action
+value. Its two ReLU hidden layers have 512 and 256 units.
+F.2. LoRA Adaptation Stage
+Before the head is trained, the text-only Qwen3.5-0.8B
+backbone is adapted to skill selection with LoRA (rank 16,
+α = 32). The input is the decision state followed by the
+eligible skills as lettered options. Supervision comes from
+same-state forks: the adapter learns to maximize the proba-
+bility of the options with the best structural change after that
+step (correct joints first, then part mIoU); when all options
+tie, the label is a choice by Opus,
+LLoRA = −log
+X
+a∈A⋆(s)
+Pϕ(a | s),
+(S5)
+where A⋆(s) is the set of best options at state s and Pϕ is the
+distribution over the option letters. Training uses a learn-
+ing rate of 10−4 for four epochs. To keep the model from
+preferring any option position, option scores are averaged
+over the cyclic orderings of the options. The LoRA-adapted
+backbone is then frozen and supplies the state and candidate
+embeddings to the DQN action-value head (Sec. F.1). The
+LoRA-only ablation of Table 4 instead selects the highest-
+scoring option using that backbone alone.
+F.3. Same-State Fork Construction
+Origins. Every Curator decision of a recorded recovery is
+a potential origin o, with its state so and eligible set A(so).
+Restoring the state. The saved decision state is restored,
+so all branches of an origin start from the same Gaussian
+asset, structural hypothesis, and pre-action context.
+Fork actions. Eligible actions other than the recorded one
+are executed from the restored state. Each action uses its
+own required parameters, and any LLM calls incurred dur-
+ing execution are included in its return.
+Continuation and return.
+After its fork action, every
+branch continues with the same Curator that recorded the
+origin until recovery terminates, so each fork action has an
+observed return. For a branch a with L transitions, terminal
+hypothesis HT , and nk LLM calls at transition k, substitut-
+ing the reward of Eq. (6) into the return of Eq. (8) gives
+Ga
+o = γL−1U(HT ) −0.01
+L−1
+X
+k=0
+γknk.
+(S6)
+The first term is the discounted utility of the final hypothesis
+(Eq. (5)), and the second is the discounted penalty for the
+LLM calls spent on the way.
+F.4. Loss Terms
+Origin weights wi|o.
+At origin o, B(o) contains the
+recorded action, fork actions, and fork continuations. Let
+Ao be the origin actions, Fo the forks with continuations,
+and Lb the continuation length of branch b.
+wi|o =
+
+
+
+
+
+
+
+1
+|Ao|
+i is an action at so,
+1
+|Fo| Lb
+i is a later transition of b.
+(S7)
+16
+
+
+Table S6. Curator training hyperparameters. The first four rows
+restate values from the main text.
+Hyperparameter
+Value
+Discount γ
+0.99
+LLM-call penalty per call
+0.01
+Unmatched-part weight in U(H)
+0.1
+Fork preference margin
+0.01
+λcons
+0.1
+λrank
+1.0
+Standardized-evidence clipping
+[−8, 8]
+Optimizer
+AdamW
+Learning rate / weight decay
+10−4 / 10−4
+Batch size
+64 origins
+Training steps
+4,000
+Target-head update
+copy every 200 steps
+Gradient clipping (norm)
+5.0
+LoRA rank / α
+16 / 32
+The origin actions compare alternatives at the same state,
+while the branch-continuation transitions propagate rewards
+through later recovery steps. Each group contributes TD
+losses with unit total weight:
+origin actions are aver-
+aged, and continuation transitions are averaged within each
+branch and then across branches, so longer branches do not
+dominate. Eo averages over the origins in a batch.
+Conservative term Lcons. Let C(o) ⊆B(o) be the transi-
+tions in states where only the behavior action ai was mea-
+sured, excluding protocol-imposed stops.
+It discourages
+overestimating unexecuted actions relative to ai:
+Lcons = Eo
+" X
+i∈C(o)
+wi|o
+
+log
+X
+a∈A(si)
+eQθ(si,a)−Qθ(si, ai)
+#
+.
+(S8)
+Ranking term Lrank. Let Po = {(a, b) : Ga
+o−Gb
+o ≥0.01}
+be the ordered pairs of actions at so whose observed returns
+differ by at least the preference margin. The term asks the
+head to order them correctly:
+Lrank = Eo
+"
+1
+|Po|
+X
+(a,b)∈Po
+softplus
+ Qθ(so, b)−Qθ(so, a)
+
+#
+.
+(S9)
+Origins without such a pair contribute zero.
+F.5. Hyperparameters
+Table S6 lists the hyperparameters used to train the Curator.
+G. Additional Results
+This section describes the systems of Table 2, splits the
+main results by object properties, tests input 3DGS ro-
+bustness, and shows failure cases and additional qualitative
+comparisons.
+G.1. Cost and Efficiency
+The three systems compared in Table 2 use the same LLM,
+Claude Opus [1], receive the same closed-state 3DGS, and
+are scored with the protocol of Sec. B. They differ in how
+the LLM is used.
+Free-form Opus. The model receives only the 3DGS file
+and a task description: segment every Gaussian into the
+base or one movable part and give each movable part a joint
+with type, axis, pivot, and limits. It has no skill library
+and no project tools. It works in a sandbox with a shell
+and Python, including a 3DGS rasterizer, where it writes
+and runs its own analysis code and may inspect the images
+it renders. It receives no mesh, image, label, or category
+name, and it outputs the same representation as ARISE-GS.
+A run ends when the model declares its output final. Fig-
+ure S3 reproduces the task prompt.
+Opus-ruled skill. This system uses the Round 5 library, the
+Planner, and the Executor of ARISE-GS. It differs only in
+the selection step: skills are applied in a fixed order written
+by Opus, without the Curator.
+ARISE-GS. The full system uses the same library and lets
+the DQN Curator select the skills. The Curator is a local
+model and adds no LLM call.
+Measurements. LLM calls are the calls to Opus per ob-
+ject, cost is the price of their input and output tokens, and
+time is the wall-clock time per object including the latency
+of the LLM. Free-form recovery averages 9.5 calls per ob-
+ject, whereas both skill-based systems average 2.0.
+At
+this matched call count, replacing the fixed order with the
+learned Curator raises part mIoU from 0.592 to 0.636 and
+the object-averaged joint accuracy from 0.520 to 0.591.
+G.2. Breakdown of the Main Results
+We split the ARISE-GS row of Table 1 by properties of the
+objects. Every split sums to the totals of Table 1 (1,527
+correct joints on 2,401 scored parts).
+By object complexity.
+Table S7 partitions the 500 ob-
+jects by joint count and, separately, by kinematic structure.
+ARISE-GS leads Particulate in part mIoU, joint accuracy,
+and correct joints in every group.
+By joint type. ARISE-GS recovers more correct joints than
+Particulate for every ground-truth joint type, including parts
+with several degrees of freedom (Table S8).
+G.3. Input 3DGS Robustness
+Table 1 shows that input geometry affects mesh-based re-
+covery.
+We therefore test whether ARISE-GS keeps its
+lead when its own 3DGS input is reconstructed less well.
+We run the fixed Round 5 system on the 100-object sub-
+set with two weaker reconstructions of the same objects,
+one trained from 12 views instead of 120 and one limited
+to 16,384 Gaussians instead of 65,536 (Sec. A.3). Both are
+trained for 7,000 iterations instead of 15,000, starting from
+17
+
+
+You are given one static 3D Gaussian Splatting (3DGS) object captured in its closed (rest) state. Infer its
+articulated structure: which parts can move, and how.
+## Input
+- ‘/work/input/gs.ply‘ -- a standard 3DGS PLY: per Gaussian ‘x y z‘, ‘nx ny nz‘, ‘f_dc_0..2‘, ‘f_rest_*‘ (SH),
+‘opacity‘ (pre-sigmoid), ‘scale_0..2‘ (log), ‘rot_0..3‘ (quaternion wxyz). Coordinates are in the asset’s own
+units; ‘+z‘ is up.
+- Nothing else. There is no mesh, no image, no label, no category name. Work only from this file.
+## What to produce
+Segment every Gaussian into either the fixed base or one movable part, and give each movable part a joint.
+Write two files into ‘/work/output/‘:
+1. ‘part_labels.npy‘ -- integer array of shape ‘(N,)‘, in the same order as the Gaussians in ‘gs.ply‘ (N = number
+of Gaussians). ‘0‘ = fixed base, ‘k >= 1‘ = movable part ‘k‘.
+2. ‘articulation.json‘:
+{"n_gaussians": N, "frame": {"up": "+z", "unit": "asset"}, "parts": [{"label": 1, "name": "short_name", "parent":
+"base", "joint": {"type": "revolute | prismatic | continuous", "axis": [ax, ay, az], "origin": [ox, oy, oz],
+"limits_predicted": [0.0, upper]}}]}
+- One entry in ‘parts‘ per movable label. ‘parent‘ is ‘"base"‘ or the ‘name‘ of another part (for a part mounted
+on a moving part).
+- ‘axis‘ is a unit vector in the input frame. Its sign must be such that a **positive** joint value **opens** the
+part (moves it away from the closed state).
+- ‘origin‘ is a point on the rotation axis (revolute / continuous); for prismatic it may be any point on the part.
+- ‘limits_predicted‘ is in radians (revolute) or asset units (prismatic); omit it for continuous joints.
+- If you find no movable part, write all-zero labels and ‘"parts": []‘.
+## Environment and tools
+There are no project tools. You may write and run any code you like (Bash, Python) inside ‘/work/‘.
+- Python with GPU: ‘python‘ -- torch (CUDA), numpy, scipy, scikit-learn, scikit-image, open3d, opencv, Pillow,
+imageio, matplotlib, plyfile, ‘diff_gaussian_rasterization‘ (a working 3DGS rasterizer). ‘gsplat‘ is installed.
+- You can view images you save (PNG/JPG) with the Read tool.
+- No internet access for code or models: do not download packages, weights or repositories.
+## Finish
+When both output files exist and you are satisfied, check that ‘part_labels.npy‘ has exactly N entries and that
+every non-zero label has a ‘parts‘ entry, then stop. End with a 3-5 line summary: the parts you found, their
+joint types, and how confident you are.
+Figure S3. Task prompt of Free-form Opus in Table 2.
+Table S7.
+Results by joint count and kinematic structure.
+ARISE-GS leads Particulate in every group.
+J counts correct
+joints, totaling 1,527 and 606 as in Table 1.
+ARISE-GS
+Particulate
+Group
+Obj. mIoU
+Acc.
+J
+mIoU
+Acc.
+J
+Joints per object
+1
+50
+0.725
+0.600
+30
+0.638
+0.500
+25
+2–3
+265
+0.660
+0.508
+312
+0.591
+0.444
+271
+4–6
+98
+0.600
+0.628
+252
+0.453
+0.357
+147
+7–9
+29
+0.560
+0.667
+154
+0.335
+0.281
+62
+≥10
+58
+0.467
+0.632
+779
+0.199
+0.173
+101
+Kinematic structure
+Single joint
+50
+0.725
+0.600
+30
+0.638
+0.500
+25
+All joints on base
+305
+0.636
+0.635 1,163
+0.489
+0.424
+396
+Nested joints
+145
+0.573
+0.403
+334
+0.504
+0.286
+185
+Table S8. Correct joints by ground-truth joint type. ARISE-GS
+leads Particulate on every type.
+Revolute Prismatic Continuous Multi-DoF
+All
+Scored parts
+673
+1,199
+492
+37
+2,401
+ARISE-GS
+332
+838
+346
+11
+1,527
+Particulate
+210
+188
+208
+0
+606
+the standard 40,000 initial points with 12 views and from
+16,384 points with the smaller budget. Per-object PSNR
+ranges from 22.56 to 47.40 dB for the standard assets, 21.57
+to 41.47 dB with 12 views, and 20.67 to 46.15 dB with
+16,384 Gaussians. Predicted labels are transferred to the
+standard asset by nearest visible Gaussian (opacity above
+0.2, Sec. C.1) and joints are kept unchanged, so all rows
+share the scoring points and labels, and regions a weaker
+reconstruction misses still count.
+Table S9. ARISE-GS under weaker input reconstructions on the
+100-object subset (517 scored joints). With 12 training views or
+16,384 Gaussians, it still exceeds every baseline. The Standard
+row repeats the ARISE-GS results of Tables 2 and 3, and the base-
+line rows are the runs of Table 1 evaluated on this subset. PSNR is
+the subset mean in dB.
+Method / Input
+PSNR ↑mIoU ↑Joint Acc. ↑Joints ↑gIoU ↑
+ARISE-GS (3DGS input)
+Standard
+38.05
+0.636
+0.591
+344
+0.497
+12 views
+33.64
+0.581
+0.528
+315
+0.432
+16,384 Gaussians
+36.79
+0.606
+0.594
+338
+0.447
+Baselines (original mesh unless noted)
+Particulate
+–
+0.464
+0.357
+126
+0.291
+Particulate, watertight mesh
+–
+0.346
+0.261
+89
+0.157
+SIMART
+–
+0.257
+0.076
+23
+0.044
+ArtLLM
+–
+0.220
+0.086
+26
+0.050
+FAMOS, 4 views
+–
+0.228
+0.010
+3
+0.076
+S2O
+–
+0.231
+0.032
+15
+0.109
+URDF-Anything
+–
+0.167
+0.042
+10
+−0.048
+Articulate AnyMesh
+–
+0.355
+0.166
+46
+0.251
+ARISE-GS stays ahead of every baseline on both weaker
+inputs (Table S9). With a quarter of the Gaussians and the
+voxel size and evaluator thresholds of Sec. C unchanged,
+18
+
+
+Figure S4. Failure cases of ARISE-GS. Top: competing joint hy-
+potheses. Bottom: interacting and occluded parts.
+it recovers 338 correct joints against 344 with the standard
+assets and keeps its joint accuracy (0.594 against 0.591),
+while part mIoU and full-open gIoU decrease to 0.606 and
+0.447. With one tenth of the views, the mean PSNR falls by
+4.4 dB and correct joints decrease from 344 to 315. Recon-
+struction quality therefore affects recovery, but ARISE-GS
+keeps a clear lead: in both settings it exceeds every base-
+line in part mIoU, joint accuracy, correct joints, and full-
+open gIoU, although the baselines take ground-truth meshes
+or rendered views. The strongest of them, Particulate on
+original meshes, recovers 126 correct joints on this subset,
+against 315 for ARISE-GS with 12 training views.
+G.4. Failure Cases
+Figure S4 shows eight objects on which ARISE-GS recov-
+ers few correct joints, under the single-state ambiguities of
+Sec. 5. Competing joint hypotheses: a closed front admits
+several motions, so sliding parts can become hinged (closet,
+nightstand), and a hinge can open in reverse or turn about a
+wrong pivot (casement, grill tongs). Interacting parts: the
+short links of the 13-joint monitor arm merge with longer
+ones, leaving several axes wrong. Occlusion: doors and
+drawers with no visible seam are merged or missed (locker,
+storage bench, chest of drawers).
+G.5. Additional Qualitative Results
+Figure S5 shows seventeen additional objects from ARISE-
+GS-500, comparing ARISE-GS with five baselines. They
+include repeated small parts (the casters of the medical cart
+and the swivel chair), a chain of joints (the wall-mounted
+monitor arm), and household motions: the lid of the pedal
+bin, the drawers of the storage box, and the basket handles.
+19
+
+
+Figure S5. Articulation recovery on seventeen benchmark objects, one per row. The first two columns show the closed input and the
+ground-truth open configuration. The remaining columns show ARISE-GS (Ours), Particulate, SIMART, ArtLLM, S2O and Articulate
+AnyMesh (AnyMesh). Colors distinguish movable parts within each output. On the basket handles and bin lids, ARISE-GS recovers the
+ground-truth axes and opening directions.
+20

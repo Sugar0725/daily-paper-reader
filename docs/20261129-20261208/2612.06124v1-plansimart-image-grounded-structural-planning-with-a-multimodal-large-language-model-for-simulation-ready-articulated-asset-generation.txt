@@ -1,0 +1,2313 @@
+PlanSimArt: Image-Grounded Structural Planning with a Multimodal Large
+Language Model for Simulation-Ready Articulated Asset Generation
+Xiaoye Wang♣,♠* Yang Miao♢
+Runyi Yang♠
+Letian Shi♠
+Deheng Zhang♠
+Lei Sun♠,†
+Luc Van Gool♠
+Danda Pani Paudel♠
+♣National University of Singapore
+♠INSAIT, Sofia University “St. Kliment Ohridski”
+♢The University of Hong Kong
+†Corresponding author
+3D Gen
+(a) 3D-Gen Oriented Methods
+(b) VLM-based Methods
+(c) Ours: VLM-based + 3D-Gen
+3D Physics Gen
+Finetune
+Scale Error ⬇: 45.64
+A0ordance ⬆: 9.54
+Material ⬆: 6.02
+Description ⬆ : ❌
+VLM
+3D VLM
+Finetune
+Scale Error ⬇: 21.3
+A0ordance ⬆: 14.80
+Material ⬆: 18.01
+Description ⬆ : 38.27
+Good Shape
+Bad Physics
+Bad Shape
+3D VLM
+Scale Error ⬇: 20.0
+A0ordance ⬆: 14.67
+Material ⬆: 18.24
+Description ⬆ : 39.27
+Good Physics
+Good Physics
+3D Gen
+Structural Plan
+Good Shape
+Single Query: Fast
+Single Query: Fast
+Recursive Query: Slow
+Figure 1. (a) 3D-generation-oriented methods preserve shape fidelity but struggle with physical-attribute prediction. (b) VLM-based
+methods predict good physical attributes but can sacrifice geometric fidelity and require recursive queries. (c) Our method first predicts
+an explicit structural plan with physical attributes using a VLM. The plan and its VLM context then condition parallel, image-grounded
+geometry decoding, preserving both physical-attribute prediction and geometric fidelity without recursive queries.
+Abstract
+Simulation-ready articulated assets require more than visi-
+ble surfaces: part decomposition, kinematic structure, and
+physical properties must all be inferred from a single partial
+view. We observe that an object’s structure can be specified
+far more coarsely than its geometry, and propose PlanSi-
+mArt, which first plans an articulated object and then de-
+codes its geometry under that plan. A multimodal large
+language model produces an explicit structural plan, com-
+prising part semantics, 3D part layouts, image-space part
+grounding, joint parameters, and physical attributes. A
+query-based decoder aggregates contextual representations
+from the full multimodal conversation with dense image fea-
+tures, enabling parallel prediction of whole-object geometry
+codes. Since an accurate plan can become a shortcut that
+allows the geometry decoder to bypass visual evidence, we
+introduce structural-context corruption during training and
+supervise decoded shapes with input silhouettes, keeping ge-
+*Work done while Xiaoye was a Graduate Research Fellow at INSAIT.
+ometry grounded in visual evidence. The planned layout and
+decoded shape then condition part synthesis and kinematic
+assembly, yielding assets directly exportable to URDF and
+MJCF. On 1,310 objects from PhysXNet and PhysX-Mobility,
+PlanSimArt achieves the best geometric fidelity and 3D part-
+layout accuracy among existing methods while remaining
+competitive in physical-attribute prediction, with roughly 5×
+less training compute and a 20× faster structured-prediction
+stage than the strongest prior approach. Its image-space
+grounding further enables a fully automatic pipeline with
+negligible loss in quality, and the generated assets support
+robotic manipulation in reconstructed scenes.
+1. Introduction
+Recent progress in single-image 3D generation has made it
+possible to recover detailed geometry and appearance from
+ordinary photographs [9, 28]. However, turning these assets
+into objects that are ready for simulation requires more than
+geometric reconstruction. An articulated asset must spec-
+ify its constituent parts, spatial arrangement, the joints that
+govern their motion, and the physical attributes associated
+with each component. Recent methods extend 3D genera-
+1
+arXiv:2612.06124v1  [cs.CV]  3 Dec 2026
+
+
+tion toward part decomposition, articulation, and physical-
+attribute prediction [2, 3, 11, 32]. As illustrated in Fig. 1(a,b),
+existing approaches follow two complementary directions.
+3D-generation-oriented methods build on learned geometric
+representations, while VLM-based methods predict struc-
+tured semantic and physical information. These approaches
+offer complementary strengths: the geometric priors of 3D
+generators and the structured semantic and physical predic-
+tion of VLMs. However, integrating these capabilities into a
+unified framework remains a key challenge.
+Our motivation stems from the observation that an ob-
+ject’s structure can be described more coarsely than its geom-
+etry. A cabinet, for example, can be described by its frame,
+doors, and hinge relationships before specifying the precise
+surfaces of its components. Human vision provides a related
+motivation: global organization can take precedence over
+local features [20], while structural theories of object recog-
+nition describe shapes through components and their spatial
+relations [1, 18]. For articulated generation, this suggests
+separating what an object consists of and how its parts are
+organized from the detailed geometry of those parts. The
+former provides a structural plan, while the latter should
+remain grounded in the input image.
+We introduce PlanSimArt, which combines VLM-based
+structural and physical prediction with image-conditioned
+3D generation, as illustrated in Fig. 1(c). Given a single im-
+age, a multimodal language model predicts an explicit struc-
+tural plan containing part semantics, 3D bounding boxes,
+2D visible part grounding, kinematic parameters, and physi-
+cal attributes. These predictions provide coarse spatial and
+functional guidance for a query-based geometry decoder,
+which integrates contextual representations from the full
+multimodal conversation with dense image features to pre-
+dict whole-object geometry codes in parallel. The resulting
+occupancy and part layouts then guide a pretrained part
+generator [32] to synthesize detailed part geometry and ap-
+pearance, followed by kinematic assembly.
+Structural guidance can nevertheless become a shortcut,
+allowing the geometry decoder to rely on the predicted con-
+text while ignoring visual evidence. Our initial analyses
+reveal this behavior. To maintain image grounding, we com-
+bine dense visual conditioning with training-time regulariza-
+tion. A frozen DINOv3 encoder [22] extracts image features,
+which are aggregated with the VLM’s contextual representa-
+tions by a Q-Former-style decoder [12]. We further corrupt
+the structured context during training while preserving the
+input image and target geometry, reducing reliance on po-
+tentially inaccurate textual layouts. Silhouette supervision
+provides an additional geometric constraint by penalizing
+disagreement between the projection of decoded occupancy
+and the input foreground mask. Together, these mechanisms
+encourage the decoder to use structural predictions as coarse
+guidance while recovering instance-specific geometry from
+visual evidence. Controlled comparisons on PhysXNet [2]
+and PhysX-Mobility [3] demonstrate improved geometric
+fidelity while maintaining competitive physical-attribute pre-
+diction. Our contributions are summarized as follows:
+• We introduce PlanSimArt, a single-image framework that
+explicitly predicts structured semantic, spatial, kinematic,
+and physical information for simulation-ready articulated
+asset generation.
+• We develop a full-context-conditioned parallel geometry
+decoder that combines multimodal language representa-
+tions with image-aligned visual features, enabling efficient
+geometry generation under explicit structural guidance.
+• We introduce structural-context corruption and silhouette
+supervision to encourage image-grounded geometry gen-
+eration, reducing reliance on potentially inaccurate textual
+layouts.
+• Extensive experiments demonstrate that PlanSimArt
+achieves the best geometric fidelity and 3D part-layout
+accuracy among existing methods, while remaining com-
+petitive in physical-attribute prediction. Our approach also
+requires substantially less training compute, enables faster
+structured prediction, and exhibits favorable scaling with
+increased training compute and data.
+2. Related Work
+2.1. 3D Object Generation
+Native 3D generative models synthesize geometry and ap-
+pearance through latent diffusion, flow matching, or autore-
+gressive prediction. Latent diffusion and flow models in-
+clude 3DShape2VecSet [35], Michelangelo [37], CLAY [36],
+TRELLIS [28, 29], TripoSG [14], and Hunyuan3D 2.0 [38],
+while MeshGPT [21] and ShapeLLM-Omni [34] generate
+3D content autoregressively. These methods focus on holistic
+geometry and appearance, without jointly modeling the func-
+tional parts, kinematic structures, and physical attributes re-
+quired for articulated assets. Building on ShapeLLM-Omni,
+PlanSimArt further predicts part layouts, kinematics, and
+physical attributes, using the resulting context to guide par-
+allel coarse geometry decoding.
+2.2. Part-Aware and Articulated 3D Modeling
+Part-aware modeling enables generation beyond monolithic
+geometry. PartNet [19] provides hierarchical part anno-
+tations, and SAPIEN [27] introduces articulated PartNet-
+Mobility assets and simulation support. PartCrafter [15]
+jointly generates part meshes for a specified part count using
+compositional latents, while PartPacker [23] represents parts
+through dual volume packing. OmniPart [32] combines part-
+box planning with joint geometry and appearance synthesis.
+For articulated modeling, Articulate-Anything [11] predicts
+articulation through VLM-generated programs and visual
+feedback. Sketch2Arti [33] infers movable parts and motion
+parameters from sketch-annotated CAD models. LAM [6]
+and Articraft [40] explore agentic program synthesis for
+2
+
+
+Capability
+ShapeLLM-Omni
+OmniPart
+URDFormer
+Articulate-Anything
+URDF-Anything+
+PAct
+PhysX-3D
+PhysX-Anything
+PlanSimArt (ours)
+Photorealistic
+✓
+✓
+×
+×
+×
+✓
+✓
+✓
+✓
+Shape generation
+✓
+✓
+×
+×
+✓
+✓
+✓
+✓
+✓
+Part modeling
+×
+✓
+✓
+✓
+✓
+✓
+×
+✓
+✓
+Articulation
+×
+×
+✓
+✓
+✓
+✓
+×
+✓
+✓
+Physical attributes
+×
+×
+×
+×
+×
+×
+✓
+✓
+✓
+Spatial layout
+×
+✓
+×
+×
+×
+×
+×
+×
+✓
+Part grounding
+×
+×
+×
+×
+×
+×
+×
+×
+✓
+Table 1. Capability comparison with representative methods. Checks ✓and crosses × indicate supported and unsupported capabilities in
+the compared core pipelines, respectively.
+procedural generation of articulated assets. PAct [17] gen-
+erates parts from images and masks and estimates joints
+from denoising features, while PWM-ArtGen [39] jointly
+models part-level visual dynamics and kinematic parameters.
+Beyond part decomposition and articulation, PlanSimArt
+predicts material attributes and explicit spatial layouts to
+guide downstream synthesis. We retain frozen OmniPart for
+detailed meshes, placing our contribution in image-grounded
+semantic, spatial, and physical prediction rather than a new
+part-mesh backbone.
+2.3. Physical 3D Generation
+Physical 3D generation addresses both geometric compat-
+ibility and physical parameterization. PhysComp [7] opti-
+mizes geometry under prescribed materials and equilibrium
+constraints, while PhyCAGE [30] reduces interpenetration
+through simulation-guided optimization. DSO [13] aligns
+generators with stability feedback; LLM-to-Phy3D [25] op-
+timizes prompts using visual and fluid-dynamics evaluations.
+PhysX-3D [2] introduces PhysXNet and coupled geometry–
+physics latent generation, whereas PhysX-Anything [3] au-
+toregressively predicts physical descriptions and part-wise
+voxels before geometric refinement. Our distinction is not
+joint geometry–physics modeling alone, which these meth-
+ods already address. Instead, PlanSimArt separates struc-
+tured prediction from coarse geometry decoding, predict-
+ing whole-object codes in parallel rather than through it-
+erative flow sampling or autoregressive geometry genera-
+tion. Structural-context corruption further encourages visual
+grounding. Table 1 summarizes the task-level capabilities of
+representative methods.
+3. Method
+As shown in Fig. 2, PlanSimArt queries a VLM twice: first
+to predict an explicit structural plan comprising part seman-
+tics, spatial layouts, visible-part grounding, articulation, and
+physical attributes, and then to obtain contextual represen-
+tations for geometry decoding (Sec. 3.1). A query-based
+decoder integrates these VLM representations with image
+features to predict whole-object geometry codes in parallel
+(Sec. 3.2). Structural-context corruption and silhouette super-
+vision encourage visual grounding during training (Sec. 3.3).
+The decoded occupancy, predicted 3D boxes, input image,
+and visible-part masks condition a frozen OmniPart gen-
+erator [32] to synthesize textured part meshes, which are
+assembled according to the predicted kinematic structure to
+form the final articulated asset (Sec. 3.4).
+3.1. Structured Object Representation
+Given an image I, we predict a structured object description
+S =
+ d, {(si, bi, vi, ai)}P
+i=1, G
+
+,
+(1)
+where d denotes object dimensions, and each of the P parts
+has a semantic label si, a 3D bounding box bi, a visible 2D
+bounding box vi, and physical attributes ai. These attributes
+include material, density, Young’s modulus, Poisson’s ratio,
+and affordance priority. The kinematic graph G specifies part
+grouping and hierarchy, motion types, joint axes or pivots,
+and motion limits. The 3D boxes provide a coarse part layout
+in a shared canonical frame, while d specifies absolute scale.
+Following PhysX-Anything [3], we serialize S as struc-
+tured text. A VLM initialized from ShapeLLM-Omni [34]
+first predicts S autoregressively. We then issue a second
+geometry-generation query conditioned on the input image
+and the predicted structured description. For geometry de-
+coding, we extract the final-layer hidden states of the re-
+sulting full multimodal conversation, providing contextual
+representations that encode the preceding visual and struc-
+tured context.
+3.2. Parallel Geometry Decoding
+Multimodal conditioning.
+We extract the final-layer hid-
+den states of the full multimodal conversation sequence and
+project them into the conditioning space of a Q-Former-style
+decoder. Learned contextual conditioning queries cross-
+attend to these projected representations to aggregate seman-
+tic and structural context into a fixed-length representation.
+In parallel, a separate set of image queries aggregates patch-
+level features from the DINOv3 encoder. A fusion layer
+integrates the VLM-derived conditioning tokens with the
+aggregated visual features, combining high-level object un-
+derstanding with image-aligned visual evidence.
+3
+
+
+3D MLLM
+Please analyze the given 
+image of an object and 
+output its structured 
+description in the following 
+format (voxel 
+grid=64):<Overall format 
+details>
+(I) Round 1: Assets Information
+(a) Physical Info per Part
+"name": "Cabinet  Door",
+"material": "Plywood",
+"density": "0.7 g/cm^3",
+"Young's Modulus (GPa)": 10.0,
+"Poisson's Ratio": 0.3,
+"priority_rank": 5,
+"Basic_description":<Descriptio
+n> "Functional_description”: 
+<Description>
+"Movement_description”: 
+<Description>
+"name": "Drawer",
+"material": "Plywood",
+"density": "0.7 g/cm^3",
+"Young's Modulus (GPa)": 10.0,
+"Poisson's Ratio": 0.3,
+"priority_rank": 5,
+"Basic_description":<Descriptio
+n> "Functional_description”: 
+<Description>
+"Movement_description”: 
+<Description>
+"name": ”Shelf",
+"material": "Plywood",
+"density": "0.7 g/cm^3",
+"Young's Modulus (GPa)": 10.0,
+"Poisson's Ratio": 0.3,
+"priority_rank": 5,
+"Basic_description":<Descriptio
+n> "Functional_description”: 
+<Description>
+"Movement_description”: 
+<Description>
+"name": "Cabinet Frame",
+"material": "Plywood",
+"density": "0.7 g/cm^3",
+"Young's Modulus (GPa)": 10.0,
+"Poisson's Ratio": 0.3,
+"priority_rank": 5,
+"Basic_description":<Descriptio
+n> "Functional_description”: 
+<Description>
+"Movement_description”: 
+<Description>
+(b) Visible Part
+Grounding
+(c) Spatial Layout
+(II) Round 2: Geometry Context
+3D MLLM
+Based on the input image
+and structured description 
+above, further process the 
+image and description for 
+geometry generation.
+(d) VLM Contextual 
+Representations
+(III) Image-aware Geometry Decoding
+Projector
+Context
+Q-Former
+Query (N=128)
+DINOv3
+Visual
+Q-Former
+Attention
+Mesh 
+Decoder
+(IV) Articulation Assemble
+(e) Occupancy
+Query (N=1024)
++3D PE
+Image 3D BBox
+OmniPart
+2D Seg
+Frozen
+Feature
+Learnable Q
+Concat
+Figure 2. Overview of PlanSimArt. We query the 3D MLLM twice. (I) Round 1 predicts a structured object description, including part
+semantics, physical attributes, visible-part bounding boxes, and spatial layouts. (II) Round 2 processes the full multimodal context to obtain
+geometry-related VLM contextual representations. (III) Query-based decoders aggregate VLM contextual representations and DINOv3
+image features for parallel geometry decoding. (IV) The predicted occupancy, 3D part boxes, input image, and part masks condition a frozen
+OmniPart generator to synthesize articulated assets.
+Parallel code prediction.
+A geometry transformer de-
+codes N learned geometry queries by cross-attending to the
+fused conditioning tokens. Each query combines a learned
+embedding with positional embeddings of its three spatial
+indices, following the pretrained tokenizer’s layout. The
+queries predict all geometry codes in parallel. Each output
+is projected to uj ∈RC and matched against the frozen
+VQ-VAE codebook E = {ek}K
+k=1:
+pj(k) = softmaxk
+
+⟨uj, ek⟩
+τ∥uj∥2∥ek∥2
+
+, ˆzj = arg max
+k
+pj(k),
+(2)
+where C is the embedding dimension and τ is a temperature.
+The frozen VQ-VAE decoder D maps the selected code em-
+beddings to whole-object occupancy logits, whose positive
+entries define the predicted occupied support ˆV .
+Geometry supervision. Given reference code indices z⋆
+j , we
+supervise both code classification and embedding regression:
+Lcode = −1
+N
+N
+X
+j=1
+log pj(z⋆
+j ), Lemb =
+1
+NC
+N
+X
+j=1
+∥uj−ez⋆
+j ∥2
+2.
+(3)
+These losses update the geometry decoder and the VLM
+through the extracted contextual representations, while the
+VQ-VAE codebook and occupancy decoder remain frozen.
+3.3. Visual Grounding During Training
+We combine structural-context corruption with silhouette su-
+pervision to reduce reliance on textual layouts and encourage
+geometry prediction from visual evidence.
+Structural-context corruption.
+Part boxes provide a
+coarse spatial plan, but can allow geometry prediction to
+bypass visual evidence. We corrupt the structured descrip-
+tion S through two complementary operations. Specifically,
+Bounding-box corruption perturbs 3D box coordinates, drops
+individual box entries, and occasionally applies global scal-
+ing and translation to the layout. Field masking indepen-
+dently masks object names, categories, dimensions, part
+descriptions, visible-image boxes, and grouping information.
+Both operations preserve field headers and the surrounding
+serialization. The corrupted description ˜S conditions the
+second VLM query, from which the final-layer contextual
+representations are extracted for geometry decoding. The
+image and geometry target remain unchanged, encouraging
+geometry prediction from visual evidence when textual guid-
+ance is unreliable. We mix clean and corrupted contexts
+during training and exclude corrupted values and masked
+spans from LLM, retaining supervision on unmodified re-
+sponse tokens. Corruption is disabled at inference.
+Silhouette supervision. We supervise decoded occupancy
+against the input foreground mask. A straight-through es-
+timator preserves hard code selection while passing gra-
+dients through the predicted embeddings: zST
+j
+= ˜uj +
+4
+
+
+Geometry
+Physical & Articulation Attributes
+Method
+F-score↑
+CD↓
+PSNR↑
+Abs. Scale↓
+Material↑
+Affordance↑Kinematics (VLM)↑Description↑
+URDFormer
+14.66
+347.99
+7.57
+–
+–
+–
+0.19
+–
+URDF-Anything+
+25.51
+290.84
+–
+–
+–
+–
+0.41
+–
+Articulate-Anything
+32.35
+236.38
+12.20
+–
+–
+–
+0.44
+–
+PAct (SAM3 masks)
+77.85
+74.69
+15.01
+–
+–
+–
+0.64
+–
+PAct
+80.65
+68.49
+15.24
+–
+–
+–
+0.72
+–
+PhysX-Anything
+72.67
+82.08
+15.10
+9.91
+12.47
+13.73
+0.70
+17.26
+PlanSimArt (SAM3 masks)
+82.83
+55.72
+14.99
+8.74
+12.66
+13.80
+0.66
+16.53
+PlanSimArt
+82.84
+55.78
+14.99
+8.74
+12.65
+13.80
+0.72
+16.53
+Table 2. Quantitative comparison with existing methods on the full 1,310-object benchmark.
+sg
+ eˆzj −˜uj
+
+, where sg stops gradients and ˜uj rescales
+uj toward the selected code’s norm with a bounded gain.
+We obtain occupancy probabilities o = σ(D(zST)) and
+project them along the known training camera rays as
+ˆmp = maxt∈Tp o(rp(t)), where Tp contains samples along
+ray rp and o(rp(t)) is trilinearly interpolated. The projec-
+tion is supervised by the ground-truth silhouette m⋆with
+weighted binary cross-entropy and Dice losses:
+Lsil = LWBCE( ˆm, m⋆) + LDice( ˆm, m⋆).
+(4)
+For this supervision, we recompute the geometry decoder
+with detached VLM states, so silhouette gradients update
+only the geometry decoder.
+Training objective. The overall objective is
+L = LLM + Lcode + λembLemb + λsilLsil,
+(5)
+where LLM is cross-entropy over response tokens, and λemb
+and λsil weight the auxiliary losses.
+3.4. Part Synthesis and Articulated Assembly
+Part synthesis.
+A frozen OmniPart generator [32] takes
+the input image I, predicted occupancy ˆV , part boxes {bi},
+and visible-part masks M to jointly synthesize textured part
+meshes in a shared object frame. The boxes define part slots
+by selecting occupied coordinates within each region, while
+the masks provide decomposition cues without requiring
+one-to-one correspondence with the boxes. Our automatic
+pipeline obtains these masks by prompting SAM3 [4] with
+the predicted image-space boxes {vi}. The main evaluation
+uses ground-truth masks for controlled comparisons.
+Articulated assembly. We assemble the generated parts
+according to the predicted kinematic graph G. A determin-
+istic exporter writes URDF and MJCF descriptions with
+the meshes and predicted joint parameters. For MJCF, the
+predicted dimensions d determine global scale, and part
+densities are assigned to the corresponding meshes. The
+remaining semantic and physical attributes are retained in
+the structured description S.
+4. Experiments
+4.1. Experimental Setup
+Datasets and splits.
+We follow the PhysX-Anything data
+construction and train on the filtered PhysXNet and Mobility
+training sets. After object-level filtering, the training set
+contains 31,412 objects and 25 rendered views per object,
+yielding 785,300 image–object pairs. We remove objects
+containing more than 50 parts or an excessively long struc-
+tured response, and use a unified 64-grid convention for
+coarse geometry, part boxes, and articulation parameters.
+The main benchmark contains 955 PhysXNet objects and
+355 Mobility objects, totaling 1,310 objects. A fixed strati-
+fied subset of 435 objects, containing 317 PhysXNet and 118
+Mobility objects, is used for scaling studies and ablations.
+Implementation details.
+We initialize the VLM from
+ShapeLLM-7B-omni [34] and fine-tune the language back-
+bone and multi-modal projector with full-parameter updates.
+The VLM learning rate is 10−5, while the geometry decoder
+uses 3 × 10−5. Training uses four H200 GPUs with an
+effective batch size of 32, 500 warm-up steps, and cosine
+decay to 0.1 of the peak learning rate. We train the model
+for five epochs, with DINOv3 image encoder, and official
+OmniPart checkpoint frozen. All result-bearing evaluations
+use textured final meshes.
+Baselines and inference inputs. We compare with PhysX-
+Anything [3], PAct [17], Articulate-Anything [11], URDF-
+Anything+ [26], and URDFormer [5]. We reproduce PhysX-
+Anything using our training split before evaluation while for
+the rest methods we retain their released pretrained models
+and official inference pipelines. For comparison, we fol-
+low the evaluation setting and provide ground-truth 2D part
+masks to the downstream part-generation stage, consistent
+with OmniPart, PAct and PhysX-Anything. We additionally
+evaluate a fully automatic variant of PlanSimArt, where the
+visible part masks required by OmniPart are obtained from
+our predicted 2D part boxes using SAM3.
+4.2. Evaluation Metrics
+Geometry and physical attributes.
+Following prior work,
+we evaluate geometry using F-score, Chamfer distance (CD),
+5
+
+
+Input 
+image
+Articulate-Anything
+Geometry
+Kinematics
+PAct
+Geometry
+Kinematics
+PhysX-Anything
+Geometry
+Kinematics
+Ours
+Geometry
+Kinematics
+No movable joint predicted
+No movable joint predicted
+Figure 3. Qualitative Results of Asset Generation and Articulation Generation.
+Metric
+TRELLIS +
+PartField
+OmniPart
+BBoxGen PlanSimArt
+BBox IoU↑
+21.538
+24.446
+34.161
+F@0.25 ↑
+36.878
+37.192
+53.907
+F@0.50 ↑
+16.609
+19.976
+34.268
+1:1 F@0.25 ↑
+30.938
+33.172
+52.016
+1:1 F@0.50 ↑
+14.883
+18.517
+33.700
+Table 3. 3D part-layout prediction on the full 1,310-object test set.
+and novel-view RGB PSNR. Physical properties are evalu-
+ated with absolute-scale error and PSNR on rendered ma-
+terial, affordance, and description maps. We additionally
+report the VLM-based kinematic score from the PhysX-
+Anything protocol to measure articulated motion quality.
+Part-level spatial prediction. We evaluate 3D part layout
+using BBox IoU together with set-level F@τ and Hungarian-
+matched 1:1 F@τ. For 2D grounding, predicted visible-part
+boxes are used to prompt SAM3, and the resulting masks are
+evaluated with mask IoU and mask F-score. Metric details
+and failure handling are in the supplementary material.
+4.3. Main Results
+Comparison with prior methods.
+Table 2 reports the pri-
+mary comparison on the 1,310-object benchmark. The table
+follows the PhysX-Anything metric family so that geometry,
+physical attributes, and articulation are evaluated under a
+common protocol. Detailed results on PhysXNet and Mobil-
+ity are provided in the supplementary material.
+As shown in Tab. 2, PlanSimArt achieves the strongest
+geometry reconstruction performance among the compared
+articulated and physics-aware simulation-ready asset gener-
+ation methods, while remaining competitive in appearance,
+physical-attribute and kinematic prediction. This indicates
+that our formulation effectively improves geometric fidelity
+while preserving the strong physical reasoning capability of
+VLM. Qualitative comparisons are shown in Figs. 3 and 4.
+Since the part-synthesis stage requires visible-part seg-
+mentation as conditioning, we additionally evaluate a fully
+automatic setting in which ground-truth masks are replaced
+by masks obtained from our Round 1 2D visible-part ground-
+ing and SAM3.
+We similarly evaluate PAct with auto-
+matically generated masks. As shown in Tab. 2, PlanSi-
+mArt is highly robust to this replacement: geometry and
+physical-attribute performance remain nearly unchanged,
+while most of the kinematic performance is retained. In
+contrast, PAct exhibits a more pronounced degradation in
+geometry. This demonstrates both the robustness of our
+part-synthesis pipeline to imperfect mask conditioning and
+the effectiveness of our 2D visible-part grounding for fully
+automatic asset generation.
+3D part layout prediction.
+A key role of VLM stage is to
+recover the spatial layout of articulated parts before detailed
+part geometry is synthesized. We evaluate the predicted
+3D part bounding boxes on the full 1,310-object test set.
+We compare our Round 1 prediction with the bounding-
+box generation pipeline used by OmniPart and a TREL-
+LIS+PartField [16] baseline. Since the predicted and ground-
+truth parts form unordered sets, we report both permissive
+set-level matching metrics and stricter one-to-one matching
+metrics.
+As shown in Tab. 3, PlanSimArt consistently achieves the
+best performance across all 3D part-layout metrics. The im-
+provement persists under strict one-to-one matching, demon-
+strating that our model recovers both the spatial extent of
+object parts and their decomposition and relative arrange-
+ment. This structured spatial prediction provides informative
+conditioning for downstream part synthesis.
+2D part grounding.
+We further evaluate whether the
+visible-part boxes predicted by Round 1 provide reliable
+image-space grounding for downstream part segmentation.
+We compare automatic SAM3 segmentation without spatial
+6
+
+
+(a) PhysX-Anything
+(b) Ours
+Dimension: 30 × 10 × 10
+Question: Find the plastic switch button.
+1
+0.5
+0
+Affordance
+Normalized priority rank
+1
+0.5
+0
+Description
+Selected: Light bulb
+9
+4.5
+0
+Material
+Density (g/cm³)
+Dimension: 8 × 8 × 3
+Question: Find the plastic switch button.
+1
+0.5
+0
+Affordance
+Normalized priority rank
+1
+0.5
+0
+Description
+Selected: Switch
+9
+4.5
+0
+Material
+Density (g/cm³)
+Dimension: 100 x 30 x 120
+Question: Find the cabinet door.
+1
+0.5
+0
+Affordance
+1
+0.5
+0
+Description
+9
+4.5
+0
+Material
+Dimension: 80 × 40 × 180
+Question: Find the cabinet door.
+1
+0.5
+0
+Affordance
+1
+0.5
+0
+Description
+9
+4.5
+0
+Material
+|  Reference dimension: 80 × 40 × 180
+| Reference dimension: 8 × 8 × 3
+Figure 4. Qualitative results of physical attributes. Given a single real-world image as input, PlanSimArt produces high-quality physical
+attributes across diverse object categories.
+48
+96
+144 192
+288
+480
+40
+60
+80
+F@0.05 ×100
+(a)  F-score @ 0.05 ↑
+48
+96
+144 192
+288
+480
+50
+100
+150
+200
+CD ×1000
+(b)  Chamfer distance ↓
+48
+96
+144 192
+288
+480
+10.5
+12.0
+13.5
+15.0
+PSNR (dB)
+(c)  RGB appearance ↑
+48
+96
+144 192
+288
+480
+9.0
+10.5
+12.0
+Scale error
+(d)  Physical scale ↓
+48
+96
+144 192
+288
+480
+8
+10
+12
+14
+PSNR (dB)
+(e)  Affordance ↑
+48
+96
+144 192
+288
+480
+8
+10
+12
+PSNR (dB)
+(f)  Material ↑
+48
+96
+144 192
+288
+480
+10
+12
+14
+16
+PSNR (dB)
+(g)  Description ↑
+48
+96
+144 192
+288
+480
+0.2
+0.4
+0.6
+0.8
+VLM rank score
+(h)  Kinematics ↑
+Ours
+PhysX-Anything
+Figure 5. Training-compute scaling against PhysX-Anything. PlanSimArt consistently learns stronger geometric representations with
+increasing compute, while also exhibiting favorable scaling in appearance, physical attributes, and kinematics.
+prompts, an oracle setting using ground-truth part boxes,
+and our fully automatic setting using visible-part boxes pre-
+dicted by Round 1. As shown in Tab. 4, our predicted boxes
+substantially improve part segmentation over prompt-free
+SAM3, recovering roughly 60% of the performance gap be-
+tween direct segmentation and the oracle GT-box setting.
+This demonstrates that Round 1 provides accurate image-
+space localization of visible parts, enabling reliable mask
+generation for fully automatic downstream part synthesis.
+Setting
+Mask IoU↑
+Mask F-score↑
+SAM3 (prompt-free)
+41.0
+42.8
+Ours boxes + SAM3
+65.6
+72.0
+GT boxes + SAM3
+82.7
+91.1
+Table 4. Evaluation of 2D part grounding. Round 1 boxes are used
+as SAM3 prompts. Gray: oracle upper bound with GT boxes.
+4.4. Efficiency and Scaling
+Inference Efficiency. We compare inference latency with
+PhysX-Anything under the same hardware and output set-
+ting. Our VLM inference, including both rounds of interac-
+tion, takes only 7.08 s, compared with 135.97 s for PhysX-
+Anything, yielding nearly 20× speedup. Despite a slower
+downstream OmniPart synthesis stage, our overall pipeline
+completes in 176.11 s, compared with 211.86 s, achieving
+a 1.2× end-to-end speedup. This demonstrates that our ap-
+proach substantially accelerates structured multimodal pre-
+diction while maintaining lower overall inference latency.
+Scalability of Compute.
+We evaluate intermediate check-
+points at increasing training budgets of up to 480 H200-hours
+under a fixed evaluation protocol. As shown in Fig. 5, Plan-
+SimArt consistently improves with additional compute, with
+particularly strong gains in geometric reconstruction and con-
+tinued improvements in appearance, physical attributes, and
+kinematics. Under matched compute budgets, PlanSimArt
+achieves substantially better geometry reconstruction and
+generally competitive or better physical-attribute prediction
+than PhysX-Anything. Our full model is trained with ap-
+proximately 600 H200-hours, compared with roughly 2,800
+H200-hours for the reproduced PhysX-Anything checkpoint
+in Tab. 2. These results indicate that the advantage of our
+formulation is not tied to a particular checkpoint: it learns
+substantially more efficiently and continues to benefit from
+additional training compute.
+Scalability of Data.
+We further evaluate the effect of
+training-set size using nested subsets containing 30%, 60%,
+7
+
+
+Laptop closing
+#000
+#106
+#115
+Cabinet door closing
+#000
+#066
+#072
+Drawer closing
+#000
+#010
+#450
+Laptop opening
+#000
+#199
+#450
+Glasses unfolding
+#000
+#273
+#331
+Stapler closing
+#000
+#043
+#048
+Figure 6. Robot manipulation demonstrations using articulated assets generated by PlanSimArt in reconstructed environments. The examples
+cover both rotational and translational articulation, illustrating that the generated geometry and kinematic structures support downstream
+object interaction.
+Geometry
+Physical & Articulation Attributes
+Variant
+F-score↑
+CD↓
+PSNR↑Abs. Scale↓Material↑Affordance↑Kinematics (VLM)↑Description↑
+w/o Q-Former
+64.36
+79.72
+12.58
+9.28
+10.14
+11.23
+0.65
+13.10
+w/o corruption
+68.23
+84.06
+12.23
+9.03
+10.39
+11.71
+0.47
+14.58
+w/o silhouette loss
+73.35
+68.71
+12.91
+9.02
+11.29
+12.45
+0.62
+14.78
+w/o VLM conditioning
+72.40
+69.25
+12.20
+–
+–
+–
+–
+–
+Ours
+82.95
+56.23
+14.92
+8.73
+12.66
+13.81
+0.74
+16.52
+Table 5. Ablation of geometry decoding and visual-grounding components on 435 objects.
+and 100% of the available training objects. As shown in
+Fig. 7, geometric reconstruction consistently improves with
+more training data, while most physical and articulation met-
+rics exhibit similar trends. The continued gains from 60%
+to 100% suggest that PlanSimArt has not saturated at the
+current data scale. Raw metric values are in Supplementary.
+30%
+60%
+100%
+0.4
+0.6
+0.8
+1.0
+Normalized score ↑
+(a) Geometry
+30%
+60%
+100%
+(b) Physical & Articulation
+Training objects
+F-score
+CD
+RGB
+Abs. Scale
+Mat.
+Aff.
+Kin.
+Desc.
+Figure 7. Data scaling on the fixed 435-object subset. (a) Geometry
+metrics and (b) physical and articulation metrics, normalized to
+their respective values at the 100% training-data setting. Lower-is-
+better metrics use inverse ratios.
+4.5. Ablation Studies
+We ablate the key components of PlanSimArt on the fixed
+435-object subset, including the parallel Q-Former geom-
+etry decoder, structural-context corruption, and silhouette
+supervision. The w/o Q-Former variant replaces parallel
+query-based decoding with autoregressive geometry gener-
+ation from the VLM, while the other variants remove the
+corresponding grounding or conditioning components.
+As shown in Tab. 5, removing the Q-Former leads to a
+substantial drop in geometry fidelity, highlighting the effec-
+tiveness of our parallel query-based decoding design. Re-
+moving structural-context corruption also degrades geome-
+try, kinematics, and physical prediction, supporting its role
+in reducing reliance on potentially inaccurate structural guid-
+ance. Silhouette supervision provides additional geometric
+improvements.
+We further investigate the contribution of VLM condi-
+tioning by retaining the Q-Former decoder but removing its
+VLM context, using only DINOv3 image features (w/o VLM
+conditioning). This variant performs substantially worse
+than the full model, demonstrating the complementary con-
+tribution of VLM-derived structural context beyond image
+features alone. Qualitative comparisons are provided in the
+supplementary material.
+Simulation-ready Evidence.
+We use ϕ-RIE [31] to inte-
+grate our generated assets into reconstructed environments
+for robot interaction. Figure 6 shows laptop opening and
+closing, cabinet door and drawer closing, glasses unfolding,
+and stapler closing. These examples involve both rotational
+and translational part motion, providing qualitative evidence
+that the generated geometry and kinematic structure support
+articulated manipulation within a scene.
+5. Conclusion
+We presented PlanSimArt, a single-image framework for
+simulation-ready articulated asset generation. By combining
+explicit structural planning with image-grounded parallel
+geometry decoding, PlanSimArt generates detailed articu-
+8
+
+
+lated assets with improved geometric fidelity and part-layout
+accuracy, while maintaining competitive physical and kine-
+matic prediction. It also achieves substantially lower training
+compute and faster inference than PhysX-Anything. Robot
+interaction demonstrations further illustrate its applicability
+to articulated manipulation in reconstructed environments.
+LLM Usage Statement
+We used Gemini 4 Argon (Google) for text editing, and
+Claude Opus 5.5 (Anthropic) and GPT Sol 6.1 (OpenAI) for
+grammar checking and coding assistance. Gemini 4 Argon
+was additionally used as a VLM-based evaluator for artic-
+ulation quality. The authors designed the study, conducted
+the experiments, verified all reported results, and take full
+responsibility for the paper.
+References
+[1] Irving Biederman. Recognition-by-components: a theory of
+human image understanding. Psychological review, 94(2):
+115, 1987. 2
+[2] Ziang Cao, Zhaoxi Chen, Liang Pan, and Ziwei Liu. Physx-
+3d: Physical-grounded 3d asset generation. arXiv preprint
+arXiv:2507.12465, 2025. 2, 3
+[3] Ziang Cao, Fangzhou Hong, Zhaoxi Chen, Liang Pan, and
+Ziwei Liu. Physx-anything: Simulation-ready physical 3d
+assets from single image. arXiv preprint arXiv:2511.13648,
+2025. 2, 3, 5, 12, 13
+[4] Nicolas Carion, Laura Gustafson, Yuan-Ting Hu, Shoubhik
+Debnath, Ronghang Hu, Didac Suris Coll-Vinent, Chaitanya
+Ryali, Kalyan Vasudev Alwala, Haitham Khedr, Andrew
+Huang, et al. Sam 3: Segment anything with concepts. In
+International conference on learning representations, pages
+138846–138923, 2026. 5, 11
+[5] Zoey Chen, Aaron Walsman, Marius Memmel, Kaichun Mo,
+Alex Fang, Karthikeya Vemuri, Alan Wu, Dieter Fox, and
+Abhishek Gupta. Urdformer: A pipeline for constructing
+articulated simulation environments from real-world images.
+arXiv preprint arXiv:2405.11656, 2024. 5, 13
+[6] Yipeng Gao, Yunhao Ge, Peilin Cai, Daniel Seita, and Laurent
+Itti. Lam: Language articulated object modelers. In Proceed-
+ings of the IEEE/CVF Conference on Computer Vision and
+Pattern Recognition (CVPR), 2026. 2
+[7] Minghao Guo, Bohan Wang, Pingchuan Ma, Tianyuan Zhang,
+Crystal Elaine Owens, Chuang Gan, Joshua B. Tenenbaum,
+Kaiming He, and Wojciech Matusik. Physically compatible
+3d object modeling from a single image.
+arXiv preprint
+arXiv:2405.20510, 2024. 3
+[8] Dan Hendrycks and Kevin Gimpel. Gaussian error linear
+units (gelus). arXiv preprint arXiv:1606.08415, 2016. 11
+[9] Yicong Hong, Kai Zhang, Jiuxiang Gu, Sai Bi, Yang Zhou,
+Difan Liu, Feng Liu, Kalyan Sunkavalli, Trung Bui, and Hao
+Tan. Lrm: Large reconstruction model for single image to 3d.
+arXiv preprint arXiv:2311.04400, 2023. 1
+[10] Physical Intelligence, Kevin Black, Noah Brown, James
+Darpinian, Karan Dhabalia, Danny Driess, Adnan Esmail,
+Michael Equi, Chelsea Finn, Niccolo Fusai, et al. π0.5: a
+vision-language-action model with open-world generalization.
+arXiv preprint arXiv:2504.16054, 2025. 15
+[11] Long Le, Jason Xie, William Liang, Hung-Ju Wang, Yue
+Yang, Yecheng Jason Ma, Kyle Vedder, Arjun Krishna, Di-
+nesh Jayaraman, and Eric Eaton. Articulate-anything: Auto-
+matic modeling of articulated objects via a vision-language
+foundation model. arXiv preprint arXiv:2410.13882, 2024.
+2, 5, 13
+[12] Junnan Li, Dongxu Li, Silvio Savarese, and Steven Hoi. Blip-
+2: Bootstrapping language-image pre-training with frozen
+image encoders and large language models. In International
+conference on machine learning, pages 19730–19742. PmLR,
+2023. 2
+[13] Ruining Li, Chuanxia Zheng, Christian Rupprecht, and An-
+drea Vedaldi.
+Dso: Aligning 3d generators with simula-
+tion feedback for physical soundness. In Proceedings of
+the IEEE/CVF International Conference on Computer Vision,
+pages 6772–6783, 2025. 3
+[14] Yangguang Li, Zi-Xin Zou, Zexiang Liu, Dehu Wang, Yuan
+Liang, Zhipeng Yu, Xingchao Liu, Yuan-Chen Guo, Ding
+Liang, Wanli Ouyang, et al. Triposg: High-fidelity 3d shape
+synthesis using large-scale rectified flow models. IEEE Trans-
+actions on Pattern Analysis and Machine Intelligence, 2025.
+2
+[15] Yuchen Lin, Chenguo Lin, Panwang Pan, Honglei Yan,
+Yiqiang Feng, Yadong Mu, and Katerina Fragkiadaki.
+PartCrafter: Structured 3D mesh generation via composi-
+tional latent diffusion transformers. In Advances in Neural
+Information Processing Systems, 2025. 2
+[16] Minghua Liu, Mikaela Angelina Uy, Donglai Xiang, Hao
+Su, Sanja Fidler, Nicholas Sharp, and Jun Gao. Partfield:
+Learning 3d feature fields for part segmentation and beyond.
+In 2025 IEEE/CVF International Conference on Computer
+Vision (ICCV), pages 9704–9715. IEEE, 2025. 6
+[17] Qingming Liu, Xinyue Yao, Shuyuan Zhang, Yueci Deng,
+Guiliang Liu, Zhen Liu, and Kui Jia. Pact: Part-decomposed
+single-view articulated object generation.
+arXiv preprint
+arXiv:2602.14965, 2026. 3, 5, 13
+[18] David Marr and Herbert Keith Nishihara. Representation and
+recognition of the spatial organization of three-dimensional
+shapes. Proceedings of the Royal Society of London. Series B,
+Biological Sciences, pages 269–294, 1978. 2
+[19] Kaichun Mo, Shilin Zhu, Angel X. Chang, Li Yi, Subarna Tri-
+pathi, Leonidas J. Guibas, and Hao Su. PartNet: A large-scale
+benchmark for fine-grained and hierarchical part-level 3D
+object understanding. In Proceedings of the IEEE/CVF Con-
+ference on Computer Vision and Pattern Recognition (CVPR),
+pages 909–918, 2019. 2
+[20] David Navon. Forest before trees: The precedence of global
+features in visual perception. Cognitive psychology, 9(3):
+353–383, 1977. 2
+[21] Yawar Siddiqui, Antonio Alliegro, Alexey Artemov, Ta-
+tiana Tommasi, Daniele Sirigatti, Vladislav Rosov, Angela
+Dai, and Matthias Nießner. MeshGPT: Generating triangle
+meshes with decoder-only transformers. In Proceedings of
+the IEEE/CVF Conference on Computer Vision and Pattern
+Recognition (CVPR), pages 19615–19625, 2024. 2
+9
+
+
+[22] Oriane Sim´eoni, Huy V Vo, Maximilian Seitzer, Federico
+Baldassarre, Maxime Oquab, Cijo Jose, Vasil Khalidov, Marc
+Szafraniec, Seungeun Yi, Micha¨el Ramamonjisoa, et al. Di-
+nov3. arXiv preprint arXiv:2508.10104, 2025. 2, 11
+[23] Jiaxiang Tang, Ruijie Lu, Zhaoshuo Li, Zekun Hao, Xuan Li,
+Fangyin Wei, Shuran Song, Gang Zeng, Ming-Yu Liu, and
+Tsung-Yi Lin. Efficient part-level 3D object generation via
+dual volume packing. In Advances in Neural Information
+Processing Systems, 2025. 2
+[24] Emanuel Todorov, Tom Erez, and Yuval Tassa. Mujoco: A
+physics engine for model-based control. In 2012 IEEE/RSJ
+International Conference on Intelligent Robots and Systems,
+pages 5026–5033. IEEE, 2012. 11
+[25] Melvin Wong, Yueming Lyu, Thiago Rios, Stefan Men-
+zel, and Yew-Soon Ong.
+Llm-to-phy3d: Physically con-
+form online 3d object generation with llms. arXiv preprint
+arXiv:2506.11148, 2025. 3
+[26] Zhuangzhe Wu, Yue Xin, Chengkai Hou, Minghao Chen,
+Yaoxu Lyu, Jieyu Zhang, and Shanghang Zhang.
+Urdf-
+anything+: Autoregressive articulated 3d models generation
+for physical simulation. arXiv preprint arXiv:2603.14010,
+2026. 5, 13
+[27] Fanbo Xiang, Yuzhe Qin, Kaichun Mo, Yikuan Xia, Hao
+Zhu, Fangchen Liu, Minghua Liu, Hanxiao Jiang, Yifu Yuan,
+He Wang, et al. Sapien: A simulated part-based interactive
+environment. In Proceedings of the IEEE/CVF conference on
+computer vision and pattern recognition, pages 11097–11107,
+2020. 2
+[28] Jianfeng Xiang, Zelong Lv, Sicheng Xu, Yu Deng, Ruicheng
+Wang, Bowen Zhang, Dong Chen, Xin Tong, and Jiaolong
+Yang. Structured 3d latents for scalable and versatile 3d
+generation. arXiv preprint arXiv:2412.01506, 2024. 1, 2
+[29] Jianfeng Xiang, Xiaoxue Chen, Sicheng Xu, Ruicheng Wang,
+Zelong Lv, Yu Deng, Hongyuan Zhu, Yue Dong, Hao Zhao,
+Nicholas Jing Yuan, et al. Native and compact structured
+latents for 3d generation. In Proceedings of the IEEE/CVF
+Conference on Computer Vision and Pattern Recognition,
+pages 14419–14429, 2026. 2
+[30] Han Yan, Mingrui Zhang, Yang Li, Chao Ma, and Pan Ji.
+Phycage: Physically plausible compositional 3d asset genera-
+tion from a single image, 2024. 3
+[31] Runyi Yang, Deheng Zhang, Xiaoye Wang, Kanzhi Wu,
+Lei Sun, Ajad Chhatkuli, Kunyu Peng, Luc Van Gool,
+and Danda Pani Paudel.
+ϕ-RIE: From photorealistic re-
+construction to interactive environments.
+arXiv preprint
+arXiv:2609.26795, 2026. 8
+[32] Yunhan Yang, Yufan Zhou, Yuan-Chen Guo, Zi-Xin Zou,
+Yukun Huang, Ying-Tian Liu, Hao Xu, Ding Liang, Yan-Pei
+Cao, and Xihui Liu. Omnipart: Part-aware 3d generation with
+semantic decoupling and structural cohesion. In Proceedings
+of the SIGGRAPH Asia 2025 Conference Papers, pages 1–12,
+2025. 2, 3, 5, 11, 16
+[33] Yi Yang, Hao Pan, Yijing Cui, Alla Sheffer, and Changjian
+Li. Sketch2arti: Sketch-based articulation modeling of cad
+objects. ACM Trans. Graph., 45(4), 2026. 2
+[34] Junliang Ye, Zhengyi Wang, Ruowen Zhao, Shenghao
+Xie, and Jun Zhu. Shapellm-omni: A native multimodal
+llm for 3d generation and understanding.
+arXiv preprint
+arXiv:2506.01853, 2025. 2, 3, 5, 11
+[35] Biao Zhang, Jiapeng Tang, Matthias Nießner, and Peter
+Wonka. 3DShape2VecSet: A 3D shape representation for
+neural fields and generative diffusion models. ACM Transac-
+tions on Graphics, 42(4), 2023. 2
+[36] Longwen Zhang, Ziyu Wang, Qixuan Zhang, Qiwei Qiu, Anqi
+Pang, Haoran Jiang, Wei Yang, Lan Xu, and Jingyi Yu. CLAY:
+A controllable large-scale generative model for creating high-
+quality 3D assets. ACM Transactions on Graphics, 43(4):
+1–20, 2024. 2
+[37] Zibo Zhao, Wen Liu, Xin Chen, Xianfang Zeng, Rui Wang,
+Pei Cheng, Bin Fu, Tao Chen, Gang Yu, and Shenghua Gao.
+Michelangelo: Conditional 3D shape generation based on
+shape-image-text aligned latent representation. In Advances
+in Neural Information Processing Systems, 2023. 2
+[38] Zibo Zhao, Zeqiang Lai, Qingxiang Lin, Yunfei Zhao, Haolin
+Liu, Shuhui Yang, Yifei Feng, Mingxin Yang, Sheng Zhang,
+Xianghui Yang, et al. Hunyuan3d 2.0: Scaling diffusion mod-
+els for high resolution textured 3d assets generation. arXiv
+preprint arXiv:2501.12202, 2025. 2
+[39] Wentao Zheng and Ancong Wu. Pwm-artgen: Part world
+model for articulated object generation. In European Confer-
+ence on Computer Vision, pages 251–267. Springer, 2026. 3,
+14
+[40] Matt Zhou, Ruining Li, Xiaoyang Lyu, Zhaomou Song, Zhen-
+ing Huang, Chuanxia Zheng, Christian Rupprecht, Andrea
+Vedaldi, and Shangzhe Wu. Articraft: An agentic system
+for scalable articulated 3d asset generation. arXiv preprint
+arXiv:2605.15187, 2026. 2
+10
+
+
+PlanSimArt: Image-Grounded Structural Planning with a Multimodal Large
+Language Model for Simulation-Ready Articulated Asset Generation
+Supplementary Material
+The following appendices provide additional technical de-
+tails and experimental results that support the main findings
+of this work.
+A1. More Implementation Details
+Geometry decoder.
+The geometry decoder predicts N =
+1,024 geometry codes using a frozen VQ-VAE codebook
+with K = 8,192 entries of dimension C = 32 [34]. The
+VLM conditioning decoder uses 128 learned queries to ag-
+gregate the projected hidden states of the full multimodal
+conversation, while a separate image aggregation decoder
+uses 64 queries to extract visual features from DINOv3 [22].
+The conditioning and geometry decoders each contain four
+layers, while the image aggregation and multimodal fusion
+decoders each contain one layer. All decoder blocks use
+a hidden dimension of 1,024, 16 attention heads, a feed-
+forward dimension of 4,096, and GELU activations [8].
+The fused conditioning tokens are used by 1,024 geome-
+try queries with learned factorized positional embeddings
+along the three axes of a 16 × 16 × 4 code layout. Geometry
+codes are predicted in parallel using cosine-similarity-based
+classification with a temperature of τ = 0.07. The frozen
+VQ-VAE decoder subsequently maps the predicted codes to
+occupancy logits on a 643 grid.
+Visual features and training configuration.
+We extract
+image features from a frozen DINOv3 ViT-L/16 encoder
+at an input resolution of 224 × 224. Patch features from
+transformer blocks with zero-based indices 4, 11, 17, and
+23 are concatenated along the token dimension, retaining
+all 14 × 14 patches from each block. Training uses BF16
+precision, a maximum sequence length of 5,120 tokens, a
+per-GPU batch size of two, and four gradient accumulation
+steps. The VLM visual encoder, DINOv3 encoder, VQ-VAE
+codebook, and occupancy decoder remain frozen.
+Structural-context
+corruption.
+We
+quantize
+3D
+bounding-box coordinates into 64 bins and visible-image
+bounding-box coordinates into 128 bins. Structural-context
+corruption is applied to 75% of training examples. For
+bounding-box corruption, each 3D coordinate receives
+an independently sampled offset from {−4, −2, 0, 2, 4}
+bins. Individual box entries are dropped with probability
+0.1, while retaining at least one box. For 5% of corrupted
+examples, local jitter is replaced by a shared layout scaling
+factor sampled uniformly from [0.6, 1.5] and per-axis
+Component
+Status
+VLM language backbone
+Trainable
+Multimodal projector
+Trainable
+VLM visual encoder
+Frozen
+Q-Former-style decoder
+Trainable
+DINOv3 encoder
+Frozen
+VQ-VAE codebook
+Frozen
+VQ-VAE occupancy decoder
+Frozen
+OmniPart generator
+Frozen
+SAM3
+Inference-only
+Table A1. Training status of the components in PlanSimArt.
+translations sampled from {−12, −10, −8, 8, 10, 12} bins.
+Coordinates are clipped to the valid range and box bounds
+are reordered when necessary. Within corrupted examples,
+each eligible field is independently masked with probability
+0.3.
+The entire corrupted 3D bounding-box block and
+masked field contents are excluded from language-model
+supervision.
+Silhouette supervision and inference.
+We set λemb =
+λsil = 0.1, with unit weights for language modeling and
+code classification. Silhouette supervision uses a 64 × 64
+projection with 160 uniformly spaced samples per camera
+ray. Reference alpha masks are downsampled by area aver-
+aging, preserving soft foreground values. Camera rays are
+transformed into the canonical occupancy frame using pre-
+computed normalization transforms. At inference, geometry
+codes are selected by argmax, and positive occupancy logits
+define occupied voxels. OmniPart [32] synthesis uses 25
+sampling steps and a guidance scale of 7.5.
+Trainable components.
+The training status of each com-
+ponent is summarized in Tab. A1. We fine-tune the VLM lan-
+guage backbone and multimodal projector, while keeping its
+visual encoder frozen. All query-based conditioning, image
+aggregation, fusion, and geometry decoding modules in the
+decoder are trainable. The DINOv3 encoder and pretrained
+VQ-VAE, including its codebook and occupancy decoder,
+remain frozen. The downstream OmniPart generator uses
+its official pretrained checkpoint without fine-tuning, while
+SAM3 [4] is used only for inference-time part segmentation.
+Simulation configurations.
+We use MuJoCo 3.10.0 [24]
+for rigid-body simulation, with a physics timestep of 1/600 s
+11
+
+
+and a control frequency of 15 Hz. The simulator uses the
+implicitfast integrator and Newton solver with 60 iterations.
+Contact friction and joint dynamics are configured separately
+from the predicted material attributes, with object-side fric-
+tion set to [1.2, 0.005, 0.0001], sliding and rotational joint
+damping set to 1 N·s/m and 0.15 N·m·s/rad, respectively.
+Joint friction loss is set to 1 N for sliding joints and 0.08 N·m
+for rotational joints as a base value, with additional passive
+friction applied to selected horizontal hinges for gravity com-
+pensation. Collision filtering disables self-collision between
+parts of the same object while retaining robot–object contacts
+with movable parts.
+Parameter
+Configuration
+Simulator
+MuJoCo 3.10.0
+Physics timestep
+1/600 s
+Control frequency
+15 Hz
+Integrator
+implicitfast
+Solver
+Newton (60 iterations)
+Gravity
+(0, 0, −9.81) m/s2
+Object-side friction
+[1.2, 0.005, 0.0001]
+Sliding joint damping
+1 N·s/m
+Rotational joint damping
+0.15 N·m·s/rad
+Joint stiffness
+0
+Table A2. Key MuJoCo simulation settings used in robot interaction
+demonstrations.
+Object bases are fixed, and joints other than the one being
+manipulated are held at their initial positions. MuJoCo rep-
+resents each mesh geom by its convex hull, which fills the
+cavity of concave bodies such as cabinet frames; for fixed
+bodies whose hull overlaps the swept volume of a child part,
+we therefore disable collision and keep only the visual mesh.
+Predicted density is converted to SI units and, together
+with the generated geometry, determines the mass and in-
+ertia of every rigid body. Young’s modulus and Poisson’s
+ratio parameterize elastic deformation and do not enter a
+rigid-body solver; they are exported with each asset for use
+in deformable-body simulators. Contact friction and joint
+damping are held at the values in Table A2 for all objects, so
+that differences in interaction outcomes are attributable to
+geometry, kinematic structure, and mass distribution.
+A2. Details of Evaluation Metrics
+Geometry and appearance.
+Following the common pro-
+tocol, we report novel-view RGB PSNR, Chamfer distance
+(CD), and shape F-score. For CD and F-score, predicted and
+reference rest-pose meshes are independently centered and
+normalized by their longest bounding-box side. We sample
+100k surface points from each mesh and report symmetric
+Chamfer distance and F-score at the fixed distance threshold
+used throughout the benchmark. RGB PSNR is averaged
+over the same set of rendered novel views for all methods.
+Physical attributes.
+We follow the PhysX-Anything [3]
+evaluation protocol for physical attributes. Absolute scale
+measures object-scale error. Material, affordance, and de-
+scription are evaluated as rendered property maps and re-
+ported using PSNR. We additionally report the VLM-based
+kinematic score used by the benchmark, which evaluates the
+similarity of the generated articulated motion to the reference
+motion. We independently conduct VLM-based evaluation
+for each comparison table.
+Missing predictions.
+To avoid favoring methods that fail
+to produce outputs on difficult examples, we compute the
+metrics over the complete evaluation set rather than over
+valid predictions only. For a failed geometry prediction, its
+F-score is set to zero. For CD, we construct a failure surro-
+gate by uniformly sampling points inside the axis-aligned
+bounding box of the ground-truth object and computing CD
+to the ground-truth surface point set under the same nor-
+malization; the resulting value is included in the average as
+usual. For missing rendered outputs, RGB, material, affor-
+dance, and description PSNR are set to 0 dB. All reported
+means therefore include failed objects with these predefined
+penalties.
+3D part layout.
+We evaluate the 3D part layout predicted
+by round 1 on the full test set. Since predicted and ground-
+truth parts form unordered sets, we first compute the pair-
+wise 3D box IoU matrix. For BBox IoU, Hungarian match-
+ing is used to maximize the total IoU between predicted
+and ground-truth boxes; the matched IoUs are summed and
+normalized by the number of ground-truth parts, such that
+unmatched ground-truth parts contribute zero.
+We additionally report two complementary F-score pro-
+tocols. For F@τ, precision and recall independently test
+whether each predicted and ground-truth box has any coun-
+terpart with IoU ≥τ, allowing multiple predictions to match
+the same part. In contrast, 1:1 F@τ first fixes the Hungarian
+one-to-one assignment and counts only matched pairs whose
+IoU exceeds τ, thereby more strongly penalizing duplicated
+and unmatched predictions. We report F@0.25, F@0.50,
+and 1:1 F at multiple IoU thresholds. All metrics are com-
+puted per object and macro-averaged over the complete test
+set, with failed cases assigned zero.
+2D part grounding.
+We further evaluate whether the
+predicted visible-part boxes provide reliable image-space
+grounding for automatic part segmentation. Predicted 2D
+boxes are used to prompt SAM3, and the resulting masks
+are compared with ground-truth part masks using mask IoU
+and mask F-score. This evaluation isolates the quality of
+image grounding used by the fully automatic variant of our
+pipeline.
+12
+
+
+Method
+Joint F1 (%)↑
+Type Acc. (%)↑
+URDFormer
+0.38
+0.06
+URDF-Anything+
+10.12
+9.11
+Articulate-Anything
+31.89
+29.26
+PAct (SAM3 masks)
+19.14
+21.80
+PAct (GT masks)
+25.24
+21.58
+PhysX-Anything
+40.19
+38.37
+PlanSimArt
+45.89
+42.45
+Table A3. Articulated-structure prediction accuracy on the 1,310-
+object cohort (1,279 GT articulated groups). Both metrics are
+object-macro averages, and Type Accuracy counts unmatched
+groups as incorrect.
+Articulate-
+Anything
+PAct
+(GT)
+PhysX-
+Anything PlanSimArt
+(a) Joint-parameter error↓
+Rot. Axis (◦)
+8.61
+9.87
+4.11
+4.27
+Slide Axis (◦)
+1.86
+10.18
+0.11
+0.77
+Pivot (/diag)
+0.1052
+0.0606
+0.0433
+0.0462
+Rot. Limit (◦)
+71.06
+40.17
+23.34
+25.93
+Slide Limit (/diag)
+0.0970
+0.0330
+0.0193
+0.0166
+(b) Coverage: valid joints / objects↑
+Rot. Axis
+247/164
+225/128
+288/215
+316/240
+Slide Axis
+85/54
+95/46
+141/84
+126/81
+Pivot
+247/164
+225/128
+289/214
+317/241
+Rot. Limit
+236/159
+205/124
+250/191
+284/218
+Slide Limit
+85/54
+95/46
+141/84
+126/81
+Table A4. Joint-parameter errors and coverage. (a) Errors are
+object-macro averages conditional on valid matched joints. (b)
+Number of valid matched joints / contributing objects. Pivot and
+translational-limit errors are normalized by the GT object diagonal.
+URDFormer and URDF-Anything+ are omitted due to their limited
+matching coverage.
+A3. Additional Articulation Parameter Evalua-
+tion
+Evaluation protocol.
+We evaluate articulation prediction
+by comparing the predicted kinematic structures with ground-
+truth (GT) annotations. Since predicted and GT parts are
+unordered sets and may differ in number, we first establish
+part correspondences using Hungarian matching based on
+geometric center distances, with a matching threshold of
+0.05. We then match predicted and GT articulated groups
+based on their child-part correspondences, accepting group
+matches with a child-set F1 score of at least 0.5.
+We evaluate the following methods: URDFormer [5],
+URDF-Anything+ [26], Articulate-Anything [11], PAct with
+GT and SAM3 masks [17], PhysX-Anything [3], and Plan-
+SimArt. The SAM3-mask and GT-mask settings of PlanSi-
+mArt share identical articulation predictions, as the choice
+of masks only affects the downstream part-generation stage.
+All methods are evaluated on the 1,310-object cohort, con-
+taining 1,279 GT articulated groups. Failed generations are
+retained as empty predictions and contribute false negatives
+to joint detection and type evaluation.
+Articulation metrics.
+We report joint detection F1 and
+joint type accuracy to evaluate the recovery of articulated
+structures. Joint detection F1 measures the correspondence
+between predicted and GT articulated groups, while type ac-
+curacy evaluates the classification of joint types. Unmatched
+or incorrectly typed GT joints are counted as incorrect in the
+all-GT type accuracy.
+For matched, type-compatible joints, we additionally eval-
+uate continuous motion parameters. Rotational and prismatic
+axes are evaluated using sign-invariant angular errors. For
+revolute joints, pivot error is measured as the shortest dis-
+tance between the predicted and GT joint axes, avoiding
+ambiguity along the rotation axis itself. We report mean
+absolute errors (MAE) for rotational limits in degrees and
+translational limits normalized by the GT object diagonal.
+Quantitative comparison.
+Table A3 reports joint detec-
+tion F1 and all-GT type accuracy on our evaluation bench-
+mark. PlanSimArt achieves the highest scores among all
+evaluated methods, with a joint F1 of 45.89% and a type
+accuracy of 42.45%, compared with 40.19% and 38.37% for
+PhysX-Anything. It also establishes correspondence with
+more GT articulated groups, with more of these matches
+receiving correct joint-type predictions.
+For a detailed comparison of continuous joint parameters,
+we report PAct, Articulate-Anything, PhysX-Anything, and
+PlanSimArt in Tab. A4. URDFormer and URDF-Anything+
+are omitted due to their limited matching coverage. PhysX-
+Anything achieves lower errors on most continuous param-
+eters, while PlanSimArt performs better on translational
+limits. However, PlanSimArt provides higher coverage for
+rotational axes, pivots, and rotational limits, whereas PhysX-
+Anything covers more prismatic joints. Overall, PlanSi-
+mArt demonstrates stronger structural recovery, while the
+two methods exhibit complementary strengths in continuous
+joint-parameter accuracy and coverage.
+A4. Additional Numerical Physical Property
+Evaluation
+Evaluation protocol.
+In addition to the rendered physical-
+attribute metrics reported in the main paper, we directly eval-
+uate the numerical accuracy of predicted physical properties.
+This evaluation measures agreement between predicted part-
+level properties and their corresponding dataset annotations,
+independently of rendered appearance. Since predicted and
+13
+
+
+Method
+Density↓
+Young’s Modulus↓
+Poisson’s
+(g/cm3)
+(GPa)
+Ratio↓
+PhysX-Anything
+0.87
+26.36
+0.01691
+PlanSimArt
+0.89
+25.97
+0.01646
+Table A5. Direct numerical evaluation of physical-property pre-
+diction on the 1,310-object cohort. Lower values indicate smaller
+errors. Results are computed over valid matched parts using object-
+macro aggregation.
+Method
+Density
+Young’s
+Poisson’s
+Modulus
+Ratio
+PhysX-Anything
+2934 / 1117
+2944 / 1121
+2944 / 1121
+PlanSimArt
+3594 / 1206
+3608 / 1213
+3608 / 1213
+Table A6. Coverage of numerical physical-property evaluation on
+the 1,310-object cohort. Each entry reports valid matched parts /
+contributing objects.
+GT parts form unordered sets, we establish part correspon-
+dences using the same geometry-based Hungarian matching
+protocol as in Sec. A3. Numerical errors are computed only
+for matched parts with valid predictions and parseable GT
+annotations.
+Physical property metrics.
+We evaluate three numerical
+physical properties: density, Young’s modulus, and Poisson’s
+ratio, using mean absolute error (MAE). Density is measured
+in g/cm3, Young’s modulus in GPa, and Poisson’s ratio is
+dimensionless.
+Quantitative evaluation.
+We directly evaluate the numer-
+ical accuracy of predicted density, Young’s modulus, and
+Poisson’s ratio on geometrically matched parts. As shown
+in Tab. A5, PlanSimArt achieves lower MAE for Young’s
+modulus and Poisson’s ratio, while performing comparably
+to PhysX-Anything on density. We also report the valid
+matched-part coverage in Tab. A6, including the number
+of contributing objects for each property. PlanSimArt pro-
+vides higher coverage of valid matched parts across all three
+properties, enabling numerical evaluation on more parts and
+objects. These results complement the rendered attribute-
+map metrics by providing a direct evaluation of numerical
+physical-property prediction.
+A5. More Results
+Additional baseline: PWM-ArtGen.
+We additionally
+compare PlanSimArt with PWM-ArtGen [39], a retrieval-
+based articulated part generation method. PWM-ArtGen
+supports a limited set of object categories and requires addi-
+tional ground-truth structural conditions, including visible
+part masks, rigid-part grouping, and motion-type informa-
+PWM-ArtGen
+PlanSimArt
+Metric
+(GT-assisted)
+(GT masks)
+(a) Geometry reconstruction
+F-score↑
+71.76
+85.46
+CD↓
+78.71
+49.55
+(b) Articulation
+Joint F1 (%)↑
+27.44
+42.79
+Type Acc. (%)↑
+26.23
+40.80
+Rot. Axis (◦)↓
+14.01
+7.83
+Slide Axis (◦)↓
+3.65
+0.23
+Pivot (/diag)↓
+0.0309
+0.0575
+Rot. Limit (◦)↓
+38.26
+30.27
+Slide Limit (/diag)↓
+0.0339
+0.0262
+Table A7. Matched comparison with PWM-ArtGen on the 174 ob-
+jects for which both methods produce valid geometry. Articulation
+metrics use object-normalized matching. Articulation parameter
+errors are conditional on valid matched joints; pivot and slide-limit
+errors are normalized by the GT object diagonal.
+tion. Consequently, it cannot cover our full evaluation bench-
+mark. We therefore conduct a matched comparison on the
+174 objects for which both methods successfully generate
+valid geometry. As shown in Tab. A7, PlanSimArt achieves
+substantially higher geometric fidelity, together with bet-
+ter articulated-structure recovery and lower errors on most
+joint parameters. PWM-ArtGen achieves a lower pivot error,
+but its joint coverage is narrower: it predicts only revolute
+and prismatic joints in this evaluation and does not support
+other dynamic joint types, so its parameter errors are com-
+puted over a more restricted set of matched joints. Since
+PWM-ArtGen generates untextured part meshes without na-
+tive appearance synthesis, we do not include RGB PSNR
+comparisons.
+Dataset-wise breakdown of Tab. 2.
+Table A8 provides
+the PhysXNet and Mobility breakdown of the overall com-
+parison reported in the main paper. The same overall trend
+holds across both subsets: PlanSimArt consistently provides
+stronger geometric reconstruction, while maintaining com-
+petitive physical-attribute and kinematic prediction. In partic-
+ular, the geometry advantage is preserved on both PhysXNet
+and Mobility, indicating that the improvement is not driven
+by a single data source. The automatically grounded SAM3
+variant also remains close to the ground-truth-mask setting
+on both subsets, further confirming the robustness of our
+downstream part synthesis to predicted part masks.
+Output capabilities of compared methods.
+The com-
+pared methods differ in the scope of their generated asset
+representations. URDFormer, URDF-Anything+, Articulate-
+Anything, and PAct primarily focus on articulated geometry
+14
+
+
+Geometry
+Physical & Articulation Attributes
+Method
+F-score↑
+CD↓
+PSNR↑
+Abs. Scale↓
+Material↑
+Affordance↑Kinematics (VLM)↑Description↑
+PhysXNet: 955 objects
+URDFormer
+13.48
+350.70
+7.53
+–
+–
+–
+0.18
+–
+URDF-Anything+
+24.44
+294.21
+–
+–
+–
+–
+0.42
+–
+Articulate-Anything
+30.19
+239.50
+11.90
+–
+–
+–
+0.37
+–
+PAct (SAM3 masks)
+79.60
+70.04
+14.95
+–
+–
+–
+0.65
+–
+PAct
+83.12
+62.32
+15.23
+–
+–
+–
+0.75
+–
+PhysX-Anything
+72.87
+80.67
+15.13
+10.92
+12.31
+13.78
+0.70
+16.76
+PlanSimArt (SAM3 masks)
+85.25
+50.01
+15.30
+9.86
+12.58
+13.87
+0.68
+16.28
+PlanSimArt
+85.27
+50.01
+15.30
+9.86
+12.58
+13.87
+0.74
+16.29
+Mobility: 355 objects
+URDFormer
+17.69
+341.06
+7.69
+–
+–
+–
+0.21
+–
+URDF-Anything+
+28.38
+281.75
+–
+–
+–
+–
+0.38
+–
+Articulate-Anything
+38.20
+227.95
+13.01
+–
+–
+–
+0.64
+–
+PAct (SAM3 masks)
+73.18
+87.15
+15.16
+–
+–
+–
+0.63
+–
+PAct
+74.02
+85.13
+15.25
+–
+–
+–
+0.65
+–
+PhysX-Anything
+72.13
+85.88
+15.03
+7.19
+12.89
+13.59
+0.70
+18.59
+PlanSimArt (SAM3 masks)
+76.32
+71.08
+14.17
+5.73
+12.87
+13.61
+0.61
+17.18
+PlanSimArt
+76.32
+71.31
+14.18
+5.73
+12.86
+13.61
+0.67
+17.17
+Table A8. Detailed quantitative comparison on PhysXNet and Mobility.
+and kinematic structure, and do not predict the complete set
+of physical attributes evaluated in our benchmark. Accord-
+ingly, metrics such as absolute scale, material, affordance,
+and physical description are not applicable to these meth-
+ods. PhysX-Anything and PlanSimArt instead generate a
+more complete simulation-ready representation that includes
+geometry, articulation, and physical properties.
+Detailed results of data scaling.
+Table A9 reports the
+raw evaluation metrics corresponding to the data-scaling
+experiment in Sec. 4.4 in the main paper. All variants are
+evaluated on the 435-object subset, using nested training
+subsets containing 30%, 60%, and 100% of the available
+training objects. The results show consistent improvements
+in geometric reconstruction as the training set grows. In
+particular, increasing the training data from 60% to 100%
+further improves all geometry metrics and most physical-
+attribute metrics, supporting the continued benefits of scaling
+the training data.
+Qualitative comparison for ablation.
+We provide addi-
+tional qualitative comparisons of the main design compo-
+nents in Fig. A1. Across three representative objects, we
+visualize reconstructed geometry, articulated configurations,
+and the corresponding material, affordance, and descrip-
+tion maps. Removing the Q-Former or structural-context
+corruption leads to less reliable geometry and articulated
+configurations, while removing silhouette supervision intro-
+duces visible geometric artifacts. The full model produces
+more coherent geometry and articulation, together with more
+consistent physical-attribute predictions.
+We further investigate the role of VLM conditioning
+through qualitative comparisons in Fig. A2. Each variant
+is visualized in both resting and articulated configurations.
+Removing VLM conditioning while retaining the Q-Former
+and DINOv3 image features leads to degraded geometry
+reconstruction, highlighting the importance of structured
+contextual representations beyond image features alone. The
+comparison also illustrates the effects of removing the Q-
+Former and visual-grounding components across diverse
+object categories.
+Contact and interaction sequences on generated assets.
+We further demonstrate contact-driven manipulation using
+PlanSimArt-generated articulated assets in MuJoCo. A π0.5-
+controlled [10] Franka Panda robot equipped with a Robotiq
+2F-85 gripper interacts with a wall cabinet, a stapler, and a
+storage cabinet with drawers. As shown in Fig. A3, the robot
+closes a cabinet door, presses down a stapler lid, and pushes a
+drawer back into its cabinet. These sequences illustrate how
+the generated geometry and articulation parameters support
+robot–object interaction, with object motion arising from
+physical contact rather than direct joint actuation.
+Qualitative part grounding and spatial layout.
+Fig-
+ure A4 provides additional qualitative results for the spa-
+tial predictions produced by Stage 1. Across diverse object
+categories, the SAM3 masks prompted by our predicted
+15
+
+
+Geometry
+Physical & Articulation Attributes
+Training objects F-score↑
+CD↓
+RGB PSNR↑Abs. Scale↓Material PSNR↑Affordance PSNR↑Kinematics (VLM)↑Description PSNR↑
+30%
+63.62
+94.11
+11.79
+8.78
+10.03
+11.43
+0.40
+14.12
+60%
+78.32
+64.99
+13.52
+9.49
+11.32
+12.59
+0.68
+14.96
+100%
+82.95
+56.23
+14.92
+8.73
+12.66
+13.81
+0.91
+16.52
+Table A9. Scaling with the number of training objects, evaluated on the fixed 435-object subset.
+Input
+w/o Q-Former
+Geometry
+Kinematic
+Geometry
+Kinematic
+w/o silhouette loss
+Geometry
+Kinematic
+Ours (full)
+Geometry
+Kinematic
+Geometry
+Material
+Affordance
+Description
+Geometry
+Material
+Affordance
+Description
+Geometry
+Material
+Affordance
+Description
+Geometry
+Material
+Affordance
+Description
+w/o corruption
+Figure A1. Qualitative ablation of the main design components. For each variant, we visualize reconstructed geometry, articulated
+motion, and the predicted material, affordance, and description.
+visible-part boxes closely follow the ground-truth part seg-
+mentation, while the predicted 3D bounding boxes capture
+the part decomposition and spatial arrangement of the refer-
+ence objects. These examples complement the quantitative
+results, illustrating that our structured prediction stage pro-
+vides consistent grounding in both image and 3D object
+space.
+A6. Limitations and Future Work
+First, the end-to-end generation efficiency of PlanSimArt
+is constrained by the downstream OmniPart generator [32],
+which runs as a separate pretrained module. Future work
+could explore efficient 3D flow models better tailored to
+VLM-based pipelines, toward more unified and efficient
+articulated asset generation.
+The articulation parameters are also predicted purely from
+single-view visual observations and dataset annotations, with
+no physical interaction involved at the prediction stage. In-
+corporating interaction feedback into the prediction itself is
+a natural next step.
+16
+
+
+Input
+w/o Q-Former
+Rest
+Articulated
+w/o corruption
+Rest
+Articulated
+w/o silhouette loss
+Rest
+Articulated
+w/o VLM conditioning
+Rest
+Articulated
+Ours (full)
+Rest
+Articulated
+Figure A2. Qualitative geometry comparison across ablation variants. Seven objects are shown, with input images in the leftmost
+column. The remaining columns compare w/o Q-Former, w/o corruption, w/o silhouette loss, w/o VLM conditioning, and the full model.
+For each variant, we visualize the reconstructed geometry in resting and articulated configurations.
+#000
+#008
+#016
+#024
+#032
+#040
+#048
+#056
+#064
+#072
+#080
+#088
+#096
+#104
+#112
+#120
+#000
+#009
+#017
+#026
+#035
+#044
+#052
+#061
+#000
+#012
+#024
+#036
+#047
+#059
+#071
+#083
+Figure A3. Contact-driven manipulation of PlanSimArt-generated articulated assets by a π0.5-controlled Franka Panda equipped with a
+Robotiq 2F-85 gripper. The sequences show closing a cabinet door (top two rows), pressing down a stapler lid (third row), and pushing a
+drawer back into its cabinet (bottom row). We uniformly sample 16, 8, and 8 frames from the corresponding complete recorded rollouts,
+respectively, including their initial and final states. Yellow labels indicate the original video frame indices at 15 fps.
+17
+
+
+input
+SAM3 mask
+from our 2D part grounding
+GT mask
+Predicted
+3D bbox
+GT 3D bbox
+Table lamp
+Pendant lamp
+Globe
+Dining table
+Cabinet
+Coffee table
+Side cabinet
+Cooking pot
+Tankard
+Chair
+Figure A4. Qualitative visualization of 2D part grounding and 3D part-layout prediction. From left to right, we show the input image,
+SAM3 masks prompted by our predicted 2D visible-part boxes, ground-truth visible-part masks, predicted 3D part bounding boxes, and
+ground-truth 3D part bounding boxes.
+18

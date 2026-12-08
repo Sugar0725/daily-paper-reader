@@ -1,0 +1,3077 @@
+HAPTWIN: Learning Articulated Object Dynamics
+from a Single Visuo-Haptic Hand Interaction
+Tiantian Wei1,3 Junsheng Ding2,† Luca Collorone1,3
+Weihang Li1,3 Yordanka Velikova1,3 Benjamin Busam1,3
+1
+Technical University of Munich
+2
+University of Bremen
+3
+MCML
+†Corresponding author
+{tiantian.wei, b.busam}@tum.de
+jding@uni-bremen.de
+1
+Single Natural Hand Interaction
+2
+Resistance Law
+4
+Generalization to Unseen Contacts
+3
+Force-aware Robot Planning
+Joint
+Open
+Latch Closed
+1.5 N
+Stays Open
+3 N
+Held by Latch
+7 N
+Closes
+Action
+Mouse Drag
+Unseen
+12.0 N
+At Latch
+Interactive
+HAPTWIN
+RGB-D Video
+6.6 N
+Fingertip Force
+Measured Ft
+t
+Latch
+Open
+Closed
+Door Angle q
+Microwave
+Isaac Lab
+Law Runs as a Joint
+6.1 N
+At Latch
+Oven
+Spring
+Laptop
+Friction
+Drawer
+Soft-close
+Open
+Closed
+Static Force to Pass the Latch
+Top View
+Microwave
+Joint
+→ ∞
+6.3 N
+Demonstrated
+12.0 N
+Unseen
+Figure 1. HAPTWIN reconstructs a force-grounded twin from one natural hand interaction. The twin (center) is interactive: a growing
+force applied by mouse drag leaves the door open, held by the latch, or closed. From RGB-D video and fingertip force (1), it learns a free-
+form resistance law per object that captures internal mechanisms (2), supports force-aware robot planning (3), and generalizes zero-shot to
+unseen contact points (4).
+Abstract
+Digital twins must reproduce not only how articulated parts
+move, but also how they resist applied forces. Our goal
+is simple: reconstruct articulated twins that resist. Exist-
+ing reconstruction and generation approaches typically as-
+sign dynamics from defaults or learned priors, while force-
+based identification often relies on robotic actuation and
+designed excitation. We present HAPTWIN, which recon-
+structs a force-grounded articulated twin from a single nat-
+ural hand interaction recorded with RGB-D cameras and
+a fingertip force sensor.
+HAPTWIN combines measured
+forces, surface-constrained contact, and per-frame poses
+to learn an object-specific joint resistance law. Differen-
+tiable rollouts jointly match observed poses, images, and
+contact forces across frames, capturing resistance effects of
+friction, latches, and springs. Across nine interactions with
+four real objects, HAPTWIN reduces generalized contact-
+force RMSE by 2.9× on average over the strongest base-
+line. The resistance laws integrate seamlessly into standard
+robot simulators, and the twins generalize to a novel contact
+point, enabling force-aware planning beyond the demon-
+stration. Project page: https://tt-232.github.
+io/HapTwin/
+1. Introduction
+Digital twins of articulated objects serve as simulation as-
+sets for training, evaluating, and planning with embod-
+ied agents [12, 23, 50, 51], and as interactive content in
+AR/VR [22, 27]. For these applications, a twin must model
+not only how a part moves, but also the joint dynam-
+ics of how friction, inertia, and internal mechanisms such
+as latches, return springs, and dampers resist an applied
+force [12]. Recovering these dynamics from visual obser-
+vation alone is underdetermined: internal mechanisms are
+hidden behind the appearance, and a door may open slowly
+under either a light push on a smooth hinge or a hard push
+on a stiff one, which only the contact force can distinguish.
+Existing methods for building articulated twins face a
+trade-off between scalable capture and physical grounding.
+Visual reconstruction and generation methods [2, 10, 15,
+18, 23, 28, 50] recover geometry and kinematics from eas-
+1
+arXiv:2611.41593v1  [cs.RO]  30 Nov 2026
+
+
+ily captured images or videos, and assign joint dynamics
+from simulator defaults, manual tuning, or vision-language
+priors. They yield dynamics plausible for the object’s ap-
+pearance but do not identify the object-specific resistance
+from measured interaction forces. Conversely, system iden-
+tification methods [1, 12, 17, 39] measure motion and force
+precisely to recover joint dynamics that generalize to new
+actions in standard simulators [12, 17], but rely on designed
+excitation through robotic actuation or instrumented tools.
+For deformable objects, PhysTwin [21] resolves this trade-
+off by modeling the hand in a natural interaction as the driv-
+ing action, and the learned twin predicts the response to un-
+seen actions. This raises a natural question: can we recover
+force-grounded joint dynamics of an articulated object di-
+rectly from a single natural hand interaction?
+The challenge is that identifying joint dynamics requires
+the part motion, the contact point, and the contact force,
+which a hand–object interaction video observes with differ-
+ent uncertainty. The per-frame part pose is constrained by
+observations across the visible surface, but fitting the dy-
+namics requires its velocity and acceleration, and differen-
+tiating poses across frames amplifies the noise in them. Er-
+rors in the contact point or contact force corrupt the applied
+torque, yet the contact point is only approximate due to the
+small and often occluded fingertips, and the contact force
+cannot be observed visually.
+Our key idea is to reduce the uncertainty in each quan-
+tity required by the joint dynamics through the choice
+of observation and formulation.
+We present HAPTWIN
+(Fig. 1), to our knowledge the first method to reconstruct
+a force-grounded articulated object twin from a single nat-
+ural visuo-haptic hand interaction. We measure the contact
+force with a fingertip force sensor and constrain the contact
+point to the reconstructed surface of the part. Instead of es-
+timating velocity and acceleration from the poses, we learn
+a free-form resistance law over the joint coordinate in dif-
+ferentiable simulation, jointly supervised by the per-frame
+images, poses, and measured forces. The learned law cap-
+tures resistance effects of latches, return springs, and fric-
+tion hinges, and the twin predicts both the part motion and
+the contact force from new actions of a hand or a robot.
+In summary, our contributions are as follows:
+• Force-grounded reconstruction. We recover an articu-
+lated digital twin with its joint resistance from a single
+natural hand interaction.
+• Resistance learning. We learn a free-form joint resis-
+tance law in differentiable simulation by combining mea-
+sured contact forces with a surface-constrained contact
+point.
+• Predictive capability. The twins reproduce the observed
+part motion and the measured contact force, with 2.9×
+lower force error than the strongest baseline, transfer to
+a standard robot simulator, and generalize zero-shot to
+novel contact points.
+2. Related Work
+Articulated object reconstruction and generation. Re-
+construction methods recover part-level geometry, appear-
+ance, and kinematics of real objects from multi-state im-
+ages [31, 34, 37] or human interaction videos [9, 26, 36,
+41, 48, 49], while generation methods synthesize articulated
+assets at scale [6, 28, 29, 35, 43]. Notably, iTACO [41]
+masks out the hand in the interaction video, as kinematics
+can be recovered without the driving force. To support sim-
+ulation [10, 23, 38, 50, 55], recent works in both lines add
+physical parameters, ranging from default [22] or manually
+tuned values [23] to per-object values inferred from appear-
+ance or text via foundation-model priors [4, 5, 10, 18, 52–
+54, 63].
+Going further, Artisan [2] estimates part mass,
+joint friction, and damping to generate physically plausi-
+ble assets, while JODA [15] composes position-dependent
+conservative force, friction, and damping from effects pro-
+posed by a vision-language model. Such inference needs no
+physical interaction and scales to assets without real-world
+counterparts. However, the resistance of a specific real ob-
+ject comes from hidden internal mechanisms and is revealed
+by its response to an applied force. We complement both
+lines by modeling the hand as the driving action and learn-
+ing an object-specific, state-dependent resistance law from
+the measured contact force.
+Physics from language and video. While open-vocabulary
+prompts can specify the physics of a 3D Gaussian scene
+in real time [8], physics-informed reconstruction learns the
+material parameters of deformable objects from video [32,
+58, 62]. PhysTwin [21] goes further and models the visually
+tracked hand in a natural human interaction as the driving
+action, so the action-conditioned twin predicts its response
+to unseen actions and supports robot planning and policy
+evaluation [56]. These twins couple the object to the tracked
+hand by springs and are learned without measuring the con-
+tact force, as the visible deformation of the soft object pro-
+vides additional observable constraints on the dynamics. A
+rigid part, however, does not deform, and estimating force
+from vision without a sensor [16, 19, 59, 61] provides only a
+learned visual prior rather than an object-specific measure-
+ment. Inheriting this action-conditioned view, we extend it
+to force-grounded articulated twins by measuring the con-
+tact force with a fingertip force sensor and constraining the
+contact point to the reconstructed rigid surface.
+Instrumented interaction and identification.
+Robotics
+has long characterized how articulated objects resist ma-
+nipulation [11, 20, 39], and recent systems identify joint
+dynamics from measured contact forces [1, 12, 17], which
+generalize zero-shot to new actions in standard simula-
+tors [12, 17]. These systems measure the applied wrench
+with a force–torque sensor rigidly mounted on a robot arm,
+2
+
+
+on a handheld gripper, or at the object handle, and track
+the motion with proprioception, SLAM, or motion capture.
+Wrench-based methods [1, 12] fit dynamics using differen-
+tiated pose trajectories, whereas RigPI [17] identifies con-
+stant joint friction through differentiable simulation. Tactile
+gloves and force-sensing grippers record the force of nat-
+ural human interactions [13, 33, 60], but these works do
+not identify object-specific joint resistance. We combine
+a lightweight wearable fingertip force sensor with surface-
+constrained contact to learn a state-dependent joint resis-
+tance law from a single natural interaction through rollouts
+supervised by observed motion and measured force, without
+differentiating observed poses.
+3. Method
+3.1. Problem Formulation
+We consider an articulated object with one rigid moving
+part, such as a door, a lid, or a drawer, attached to a static
+body by a single-degree-of-freedom (1-DoF) joint, either
+revolute or prismatic.
+The joint has unit axis a ∈R3
+through the point o ∈R3, and its coordinate q ∈R, mea-
+sured from the pose of the part in the first frame, is an angle
+(rad) for a revolute joint and a displacement (m) for a pris-
+matic one.
+A person operates the part once by hand as in everyday
+use, and calibrated RGB-D cameras and a fingertip force
+sensor record this interaction as M time-aligned frames
+D = {(It, Dt, Ft)}M
+t=1, with the color images It and the
+depth maps Dt of the cameras and the measured contact
+force Ft ∈R3.
+From D we reconstruct the twin T = (G, (a, o), P, Θ),
+with the 3D Gaussians G of the body and the part, the joint
+(a, o), the simulation particles P, and the resistance law Θ,
+which gives the generalized force that the joint and its in-
+ternal mechanism exert on the part as a function of the joint
+state. Given an action ut = (pt, φt) ∈R3 × R, with a con-
+tact point pt on the part and a finger position φt along the
+joint coordinate q, the twin predicts the part motion ˆqt and
+the contact force ˆFt ∈R3 and renders the object (Fig. 2).
+3.2. Geometric and Kinematic Reconstruction
+From {(It, Dt)}M
+t=1,
+we reconstruct the initial twin
+(G, (a, o), P) and the per-frame joint coordinate qvis
+t
+(Fig. 2a, more details in Sec. A).
+Segmentation and joint initialization. We segment the ob-
+ject and the hand in every view [44, 45] and track 3D points
+of the object [24], lifted with depth. The tracks separate the
+moving part from the static body and give an initial joint
+(a, o). A MANO hand [46], fitted to the WiLoR [42] key-
+points of all cameras locates the contact point pt (Sec. 3.3).
+Gaussian reconstruction. The Gaussians G start from gen-
+erated meshes [7, 30] and the observed depth. We train them
+together with (a, o) and qvis
+t
+on all cameras and frames, with
+the part posed by the joint at qvis
+t . The image loss Lrec com-
+bines a color error Lcolor outside the hand mask, a silhouette
+error Lsil against the object mask, and a Huber depth error
+Ldepth,
+Lrec = Lcolor + λsil Lsil + λdepth Ldepth.
+(1)
+We use novel views restored by GeoQuery [3] and silhou-
+ettes of the generated meshes to regularize the unobserved
+regions.
+Simulation particles.
+The simulation particles P come
+from the tracked 3D points, completed from the Gaussians
+where the tracks miss the surface. Thus G, (a, o), and P
+come from one unified reconstruction, providing an accu-
+rate surface to anchor the fingertip contact. Because the
+part is rigid, its particles and Gaussians move together with
+the joint, and the state of the object can be described by
+(q, ˙q). The part particles give the moment of inertia I of the
+part and its gravity torque τgrav(q) = A cos q + B sin q with
+constant A and B.
+3.3. Resistance-Law Learning in Simulation
+We learn the resistance law Θ in a differentiable simulation
+(Fig. 2b), where the measured force Ft drives a finger pad
+on the reconstructed part and the video and the sensor su-
+pervise its motion and force (More details in Sec. B).
+Joint equation and resistance law. We define τc as the
+generalized contact force that the finger applies to the part,
+and model the force required to realize the joint motion as
+τc = I ¨q −τgrav(q)
+|
+{z
+}
+rigid-body terms
++ c ˙q + f(q) sgn( ˙q) −g(q)
+|
+{z
+}
+resistance law
+.
+(2)
+The resistance law consists of a viscous damping c ≥0, a
+Coulomb friction f(q) ≥0, and the torque g(q) = −dV/dq
+of a potential V (q). The potential covers every conservative
+torque beyond the gravity torque, such as a spring, a coun-
+terweight, or a detent. For a prismatic joint, the same equa-
+tion holds with I the mass of the part, τgrav = A the weight
+along the axis, and generalized forces in N.
+With the reconstructed geometry, the joint, and the as-
+signed mass properties fixed, we optimize the resistance
+law. The hidden internal mechanisms make the resistance
+vary with q, so we parameterize V (q) and f(q) in free
+form as two MLPs, with a softplus on the output of f(q),
+and learn their weights and c, which parameterize Θ. The
+law can thus store and dissipate energy without generating
+it. We initialize the law as a standard simulator joint with
+constant friction f0, damping c, and g(q) = 0 so that the
+configuration-dependent resistance is learned from the data.
+Fingertip contact. Video alone determines neither the con-
+tact force nor the precise contact between the fingertip and
+the part, so driving a rigid part with the tracked fingertip
+would turn its position error directly into a force error. We
+3
+
+
+a
+Hand Interaction and Initial Twin
+b
+Resistance-law Learning
+c
+Motion and Force Prediction
+3 RGB-D Cameras
+Joint 
+Gaussians 
+Particles 
+Contact on
+Part Surface
+Fingertip
+Sensor
+Observed Angle 
+6.6 N
+Measured Force 
+t
+Resistance Law 
+Latch
+Open
+Closed
+Door Angle 
+Finger Pad
+Rollout
+Particles 
+Render vs Video
+Simulated vs Observed
+Simulated vs Measured
+ vs 
+ vs 
+ vs 
+vs
+1.0 N
+Interactive
+Unseen Contact
+Resistance Law 
+1.0 N
+12.0 N
+Latch
+Top View
+Input
+Action
+Output
+Motion 
+Contact Force 
+Figure 2. Overview. (a) From one natural hand interaction, recorded by RGB-D cameras and a fingertip force sensor, we reconstruct
+two-part Gaussians G, the joint (a, o), the per-frame joint coordinate qvis
+t , and the simulation particles P. (b) The measured force drives a
+finger pad on the part surface, and we learn the resistance law Θ through differentiable simulation from the images, qvis
+t , and the force. (c)
+The learned twin predicts the part motion ˆqt and the contact force ˆFt for new finger actions ut, also at an unseen contact point, without
+refitting.
+therefore anchor the finger as a compliant pad on the re-
+constructed part surface, driven by the measured force Ft.
+On this surface, the fitted hand locates the contact point pt
+tangentially, so its error only slightly changes the lever arm.
+The joint lets pt move along Jt = ∂pt/∂q with the lever
+arm ρt = ∥Jt∥. The pad is a unilateral spring-damper that
+follows the finger position φt and pushes on the part only
+when compressed, and its normal force Fn acts on the joint
+through the lever arm ρt as the generalized contact force τc
+of Eq. (2),
+Fn =
+
+kn δt + cn ˙δt
+
++,
+τc = st ρt Fn,
+(3)
+where δt ≈st ρt (φt −q) is the compression of the pad,
+kn (N/m) and cn (N s/m) are its stiffness and damping, and
+st ∈{±1} is the direction in which the hand moves the part.
+The simulated contact force on the part is ˆFt = st Fn Jt/ρt,
+the pad force along the direction in which the contact point
+moves. On the contact frames C, where the sensed finger
+drives the part, we place the finger so that the pad’s elastic
+contribution matches the measured force at the smoothed
+per-frame joint coordinate ¯qvis
+t . With the component F J
+t =
+st F⊤
+t Jt/ρt of the measured force along the motion of the
+contact point, the finger leads ¯qvis
+t
+by the compression that
+this force requires,
+φt = ¯qvis
+t
++ st
+F J
+t
+kn ρt
+.
+(4)
+An error of the law then moves the simulated part away
+from the observed one and changes the pad force.
+Differentiable simulation. We learn the law through roll-
+outs of the twin, the same way the twin is used later. From
+every training frame t0, we start a rollout window at the
+smoothed observed state (¯qvis
+t0 , ˙¯qvis
+t0 ) and integrate Eq. (2) for
+K = 32 frames under the action ut = (pt, φt). Each win-
+dow yields the simulated coordinate ˆqt and the contact force
+ˆFt of its frames, which we compare with the per-frame joint
+coordinate qvis
+t , the images (It, Dt), and the measured force
+Ft, whose component F J
+t is compared with its simulated
+counterpart ˆF J
+t = Fn,
+Lq =
+
+(ˆqt −qvis
+t )2
+,
+Limg =
+
+Lrec(ˆqt)
+
+∆img
+,
+(5)
+LF =
+
+ log( ˆF J
+t + ϵ) −log(F J
+t + ϵ)
+2
+t∈C ,
+(6)
+where ⟨·⟩is the mean over the frames of all windows, re-
+stricted to C for the force, and ∆img is the increase of Lrec
+(Eq. (1)) when the part is 1◦off its per-frame joint coordi-
+nate. Both forces are non-negative on C, and the logarithm
+with a small offset ϵ > 0 penalizes relative errors, so a light
+action counts as much as the peak of a latch.
+An action in one direction observes only the combined
+resistance of friction and potential, yet its decomposition
+determines whether a released part stays in place or moves
+back. The rest frames R, where the hand exerts no force
+and the part stays still, provide additional constraints on this
+decomposition. We use them to regularize the net conser-
+vative torque N(q) = g(q) + τgrav(q) toward zero, select-
+ing equilibria that do not rely on static friction. Lrest penal-
+izes (N(qvis
+t )/τ0)2 on these frames, except a torque into a
+stop that holds the part, with a torque scale τ0. Where the
+part never rests, a weak prior LV = ⟨(g(q)/τ0)2⟩q over the
+range of motion selects the law with the smallest conser-
+vative torque, so a potential enters the law only where the
+force, the motion, or the rest frames require it. The total
+loss is
+L = Limg + λq Lq + λF LF + Lrest + λV LV .
+(7)
+3.4. Force-Grounded Simulation
+With the learned law, our particle simulator integrates
+Eq. (2) under the pad contact of an action ut (Eq. (3)), pre-
+4
+
+
+dicting the part motion ˆqt and the contact force ˆFt and ren-
+dering the twin at ˆqt (Fig. 2c). Because the resistance law is
+parameterized in standard joint-space torque, friction, and
+damping, it executes directly in standard articulated simula-
+tors (Sec. 4.3). Moreover, a new contact point changes only
+the lever arm ρt and leaves the law of the joint unchanged,
+so the twin generalizes zero-shot to actions at unseen con-
+tact points (Sec. 4.4).
+4. Experiments
+4.1. Experiment Settings
+Dataset. To cover diverse internal mechanisms, we record
+a person opening and closing four everyday objects across
+revolute and prismatic joints: a microwave with a latch, a
+laptop with a friction hinge, an oven with a return spring,
+and a drawer with a soft-close damper.
+Three Intel Re-
+alSense cameras record RGB-D video at 30 fps (one for
+the drawer), and a PaXini PX-6AX GEN3 on one finger-
+tip records the 3D contact force at 30 Hz. Figure 3 shows
+the nine takes, each a single natural hand interaction of 5.8
+to 10.5 s.
+Metrics. We evaluate the open-loop rollout of each method
+in appearance, motion, and contact force. Appearance is
+measured by PSNR, and motion by the average articula-
+tion error (AAE) [14] against the per-frame joint coordi-
+nate qvis
+t
+and the Chamfer distance of the moving part (CD-
+m) [9, 31]. For the contact force, we compare the measured
+and predicted generalized force on the joint, τt = ρtF J
+t
+and ˆτt = ρt ˆF J
+t , both along the direction in which the hand
+moves the part, and score all frames of C with the RMSE,
+which measures the magnitude of the force error, and with
+the Pearson correlation r, which measures how well the pre-
+diction follows the shape of the measured force (Sec. C).
+4.2. Twin Reconstruction from One Interaction
+We first evaluate the reconstruction fidelity of a twin learned
+from a single interaction, in appearance and motion and,
+most importantly, in contact force.
+Setup. Each of the nine twins is initialized at contact onset
+of its training take (Fig. 3), driven in an open-loop rollout
+by the recorded 3D finger action, and compared with the
+recordings of that take.
+Baselines and ablations. To the best of our knowledge, no
+existing method learns the joint dynamics of an articulated
+object from a natural hand interaction and predicts both the
+motion and the contact force, so none applies to our set-
+ting directly. We therefore adapt four representative lines
+of work to our setting as baselines and further ablate two
+designs of our own method. All variants share our joint,
+particles, and Gaussians, so each difference in the results
+traces back to the replaced design (details in Sec. C).
+• Can visual or foundation-model priors replace direct
+force measurement? (A) VisionForce, adapted from
+EgoTac [59], replaces the sensor magnitude with the fin-
+gertip force predicted zero-shot from RGB video. (B)
+AssetGen, a system-level baseline adapted from Arti-
+san [2], replaces our learned resistance law with the con-
+stant mass, friction, and damping that its agents assign
+from appearance.
+• Can offline regression on differentiated poses replace
+learning in the simulation loop? (C) SysID, adapted
+from ForceTwin [12], replaces our in-the-loop rollout op-
+timization with frame-by-frame regression of the mea-
+sured torque on numerically differentiated poses.
+• Can coupling to the tracked hand replace surface-
+constrained contact? (D) VideoTwin, a system-level
+baseline adapted from PhysTwin [21], replaces our pad
+contact, resistance law, and training with the control
+springs attached to the tracked 3D hand, the constant
+physical parameters, and the two-stage optimization of
+PhysTwin, and adds our measured force loss. To further
+isolate the sensitivity of rigid-body dynamics to fingertip
+tracking errors, the ablation (E) MANOContact places
+the contact point directly at the fitted MANO fingertip.
+• Can constant joint parameters, instead of a free-form
+resistance law, capture the configuration-dependent re-
+sistance of internal mechanisms?
+The ablation (F)
+ConstantLaw uses a constant friction f, a linear spring
+of constant stiffness k, and a constant damping c in
+Eq. (2).
+Results. In motion and appearance, HAPTWIN is on par
+with the best baseline, VisionForce (Fig. 4): both reach
+a mean AAE of 0.30◦and a PSNR of 28.9 dB, while the
+other variants deviate by 1.2◦to 21.9◦. The contact force
+is where the methods differ (Tab. 1): HAPTWIN achieves
+the lowest force RMSE, on average 2.9× lower than the
+strongest baseline SysID (1.5×–5.9× per take), and the
+highest correlation (r = 0.89–1.00) on all nine takes. With-
+out mechanism-specific templates, the learned law captures
+internal mechanics, e.g., the latch peak at the end of mi-
+crowave close 1 and the return-spring torque throughout
+oven close (Fig. 5, more in the supplementary). Since in-
+ternal mechanisms are not directly observable from appear-
+ance, visual and foundation-model priors cannot replace di-
+rect force measurement: VisionForce tracks the motion
+but incurs up to 11× higher force RMSE, while AssetGen
+models constant friction, damping, and mass but misses
+these angle-dependent mechanics. Despite also using mea-
+sured forces, SysID performs offline regression on differ-
+entiated poses rather than learning in the simulation loop,
+fitting amplified velocity and acceleration noise and causing
+rollout drift (r = 0.31 on oven open). Because rigid parts
+cannot deform to absorb hand-tracking noise, the hand–
+object spring coupling of VideoTwin turns tracking er-
+rors into spring forces, causing negative force correlations
+5
+
+
+Microwave
+hinge friction
+latch
+0
+1
+2
+3
+close 1
+t = 2.1 s
+t = 6.0 s
+3 s
+4 s
+5 s
+force (N·m)
+latch
+close 2
+t = 1.2 s
+t = 10.4 s
+2 s 3 s 4 s 5 s
+open
+t = 2.3 s
+t = 6.6 s
+3 s
+4 s
+Laptop
+friction
+gravity
+0
+.5
+1
+close
+t = 1.1 s
+t = 7.2 s
+2 s 3 s 4 s 5 s
+force (N·m)
+open
+t = 2.5 s
+t = 7.8 s
+3 s 4 s
+5 s 6 s
+Oven
+gravity
+return spring
+0
+.5
+1
+open
+t = 2.3 s
+t = 7.4 s
+3 s
+4 s
+5 s
+force (N·m)
+close
+t = 1.7 s
+t = 5.8 s
+2 s
+3 s
+Drawer
+friction
+soft-close damper
+0
+4
+8
+12
+close
+t = 0.7 s
+t = 8.0 s
+2 s
+4 s
+6 s
+force (N)
+open
+t = 1.3 s
+t = 7.7 s
+2 s
+4 s
+6 s
+Figure 3. Dataset overview. For each of the nine takes in Tab. 1, we show the frame at contact onset with the direction of the finger motion
+(white arrow), the last frame, and the measured generalized contact force. Takes of the same object share the force axis.
+Table 1. Quantitative force results on twin reconstruction. We compare the contact force of each open-loop rollout with its training
+take, for the baselines (A)–(D), adapted from [2, 12, 21, 59], the ablations (E) and (F), and HAPTWIN. RMSE in N·m (N for the drawer).
+r is the Pearson correlation with the measured force. The last row is the mean over the takes, with each RMSE as a multiple of ours.
+Baselines
+Ablations
+Ours
+(A) VisionForce (B) AssetGen
+(C) SysID
+(D) VideoTwin (E) MANOContact (F) ConstantLaw
+HAPTWIN
+Object
+Take
+RMSE↓
+r ↑
+RMSE↓
+r ↑
+RMSE↓r ↑RMSE↓
+r ↑
+RMSE↓
+r ↑
+RMSE↓
+r ↑
+RMSE↓r ↑
+Microwave close 1
+0.643
+0.59
+0.580
+0.74
+0.355
+0.89
+0.927
+0.05
+0.420
+0.83
+0.574
+0.71
+0.060
+1.00
+close 2
+0.646
+−0.02
+0.797
+−0.32
+0.120
+0.98
+0.635
+0.62
+0.331
+0.90
+0.760
+−0.34
+0.080
+0.99
+open
+1.767
+0.55
+2.023
+0.11
+0.566
+0.94
+2.107
+−0.13
+1.687
+0.38
+1.981
+−0.08
+0.286
+0.97
+Laptop
+close
+0.374
+−0.11
+0.208
+0.38
+0.156
+0.62
+0.352
+−0.18
+0.080
+0.85
+0.637
+0.35
+0.057
+0.93
+open
+0.401
+0.51
+0.274
+0.88
+0.148
+0.94
+0.936
+−0.19
+0.259
+0.79
+0.190
+0.93
+0.073
+0.99
+Oven
+open
+0.474
+0.42
+0.401
+−0.41
+0.243
+0.31
+0.413
+−0.07
+0.844
+−0.51
+0.400
+−0.41
+0.086
+0.89
+close
+0.353
+−0.45
+0.605
+0.63
+0.116
+0.88
+1.362
+0.33
+0.212
+0.76
+0.758
+0.59
+0.043
+0.98
+Drawer
+close
+2.287
+0.13
+2.145
+0.46
+0.811
+0.75
+3.165
+−0.61
+1.319
+0.61
+2.066
+0.39
+0.227
+0.98
+open
+6.519
+0.03
+6.828
+−0.26
+4.197
+0.61 12.589
+0.14
+5.405
+0.41
+6.828
+−0.26
+1.627
+0.94
+Mean
+7.2×
+0.18
+7.4×
+0.25
+2.9×
+0.77 12.0×
+0.00
+5.1×
+0.56
+8.4×
+0.21
+1.0×
+0.96
+HapTwin (Ours)
+(A) VisionForce
+(B) AssetGen
+(C) SysID
+(D) VideoTwin
+(E) MANOContact
+(F) ConstantLaw
+0.1
+1
+10
+AAE
+joint error (deg)
+3
+10
+30
+CD-m
+geometry error (mm)
+20
+25
+30
+PSNR
+rendering quality (dB)
+0.30
+0.30
+11.72
+4.38
+21.91
+1.21
+10.89
+5.8
+6.1
+45.9
+12.0
+41.0
+9.7
+41.8
+28.9
+28.9
+26.1
+27.4
+24.7
+28.3
+26.4
+Figure 4.
+Motion and appearance on twin reconstruction.
+Means over the takes of Tab. 1 for the open-loop rollout of each
+method. AAE is averaged over the seven revolute takes, and AAE
+and CD-m are on a logarithmic axis. Per-take values are in the
+supplementary (Sec. C).
+on five takes and severe trajectory distortion. Changing the
+contact point alone, MANOContact preserves the motion
+(mean AAE of 1.21◦) yet raises the force RMSE to 5.1×
+ours: centimeter-level normal errors of the fingertip turn di-
+rectly into force errors or a loss of contact, and the free-form
+law absorbs them to match the observed motion, deviat-
+ing from the actual resistance of the object. Even though
+it learns from the measured force, ConstantLaw loses
+both the motion and the force (mean AAE of 10.89◦, force
+RMSE 8.4× ours), because a constant law averages out the
+latch peak, so the microwave door passes its latch without
+resistance, and cannot supply the return-spring torque that
+balances gravity, so the oven door falls open. All four de-
+signs are therefore needed to recover accurate joint dynam-
+ics.
+4.3. The Learned Law Across Simulators
+The resistance law is learned in our particle simulator
+through a compliant finger pad. To be used in robotics, it
+should be a standard joint model that does not depend on
+how our simulator handles contact and integration and that
+executes directly in a standard robot simulator. We there-
+fore plan unseen actions on our twin and execute each plan
+both in our simulator and in the standard robot simulator
+Newton [47], comparing the resulting motion and contact
+force.
+Setup. We use the twins reconstructed in Sec. 4.2 from the
+human closing takes of the four objects (microwave close 1,
+laptop close, oven close, and drawer close). On each twin,
+the planner optimizes with the cross-entropy method (CEM)
+a 4 s push force profile at the contact point (followed by
+1 s without force) that closes the part. We plan with three
+6
+
+
+Observation
+RGB-D video and measured contact force
+HapTwin (Ours)
+learned resistance law
+VisionForce
+force predicted from RGB
+AssetGen
+priors from appearance
+SysID
+offline regression
+VideoTwin
+control springs
+t = 2.1 s
+t = 6.0 s
+Microwave, close 1
+hinge friction
+and a latch
+0
+1
+2
+3 s
+4 s
+5 s
+N·m measured force
+latch
+Δq 0.2°
+RMSE 0.060
+Δq 0.2°
+RMSE 0.643
+Δq 0.2°
+RMSE 0.580
+Δq 4.0°
+RMSE 0.355
+Δq 25.5°
+RMSE 0.927
+t = 1.7 s
+t = 5.8 s
+Oven, close
+gravity and
+a return spring
+0
+1
+2
+2 s
+2.5 s
+3 s
+N·m measured force
+Δq 0.3°
+RMSE 0.043
+Δq 0.3°
+RMSE 0.353
+Δq 73.3°
+RMSE 0.605
+Δq 33.2°
+RMSE 0.116
+Δq 78.6°
+RMSE 1.362
+observed pose of the moving part
+joint error Δq at this frame
+measured force
+predicted force
+force error
+Figure 5. Qualitative results on twin reconstruction. We visualize the open-loop rollout at the end of the take and the generalized contact
+force of each method on microwave close 1 (top) and oven close (bottom). Compared with the baselines, only our predicted force closely
+follows the measured force (gray), including the latch peak (top) and the return-spring torque (bottom).
+Table 2. Cross-simulator comparison of the learned law. Three
+plans per object under different force penalties wf. Peak force is
+the highest contact force in our simulator before the part closes.
+AAE (◦, cm for the drawer) and generalized force RMSE (N·m, N
+for the drawer) compare our simulator with Newton, averaged over
+the three plans. Per-plan results are in the supplementary (Sec. D).
+Peak force (N)
+Ours vs. Newton
+Object
+wf = 0.1
+wf = 1
+wf = 10
+AAE↓
+RMSE↓
+Microwave
+5.94
+6.26
+6.23
+0.06
+0.04
+Laptop
+2.77
+2.91
+3.02
+0.31
+0.01
+Oven
+3.11
+3.10
+3.12
+0.77
+0.05
+Drawer
+15.70
+10.01
+6.70
+0.06
+0.33
+force penalty weights wf ∈{0.1, 1, 10} per object, and the
+penalty discourages the plan from applying more force than
+the part requires. A simulated Franka arm under a Carte-
+sian impedance controller executes each plan on the twin
+(Ours) and on a standard joint in Newton with our recon-
+structed kinematics, joint limits, and learned resistance law.
+At each simulation step of Newton, we set the joint torque
+to τgrav(q) + g(q), the Coulomb friction to f(q), and the
+viscous damping to c. Each plan is computed once and ex-
+ecuted open loop, so any discrepancy comes from how the
+part and its contact are simulated and no replanning corrects
+for it (details in Sec. D).
+Results. All 12 plans close the part and keep it closed in
+both simulators (Tab. 2). Newton closely reproduces our
+rollouts despite differences in contact handling and integra-
+tion, with a mean AAE below 0.8◦(0.06 cm for the drawer)
+and a generalized force RMSE of at most 0.05 N·m (0.33 N
+for the drawer), and opening the parts with a grasping tool is
+equally consistent (Sec. D). This confirms that the learned
+law acts as a simulator-independent joint model, so plans
+optimized on our twin transfer directly to Newton.
+The learned law also supports force-aware planning that
+adapts to each object’s mechanism.
+Raising the force
+penalty wf from 0.1 to 10 halves the peak force on the
+drawer from 15.70 N to 6.70 N, as the planner slows the mo-
+tion to reduce resistance from its velocity-dependent soft-
+close damper. The peak forces on the other objects remain
+nearly constant, since the planner still supplies the thresh-
+old force set by their position-dependent mechanisms, such
+as the ∼6 N needed to pass the microwave latch.
+4.4. Generalization to an Unseen Contact Point
+A single interaction manipulates the part at one contact
+point, yet the full part surface is reconstructed, so a force-
+grounded twin should predict the response to unseen ac-
+tions and support planning anywhere on it. We test this on
+the microwave door, whose wide face can be manipulated
+at different lever arms and whose sharp latch peak makes
+the resulting change in contact force visible. Passing the
+latch takes the same torque at any contact point, so the con-
+tact force it requires should double at half the lever arm.
+If the learned law captures joint dynamics independent of
+the contact point rather than overfitting to the contact point
+and force magnitude of its interaction, a twin trained at one
+7
+
+
+hinge
+CP1
+contact force
+(a) Twin T1
+learned at CP1
+lever 35.8 cm
+hinge
+CP2
+contact force
+(b) Twin T2
+learned at CP2
+lever 18.7 cm
+0
+10
+20
+30
+0
+2
+4
+6
+8
+10
+12
+14
+door angle (deg)
+contact force (N)
+(c) Robot plan at CP1
+stop
+door of T1 (learned here)
+door of T2 (unseen)
+0
+10
+20
+30
+0
+2
+4
+6
+8
+10
+12
+14
+door angle (deg)
+contact force (N)
+(d) Robot plan at CP2
+stop
+door of T1 (unseen)
+door of T2 (learned here)
+Figure 6. Cross-contact validation of the two twins. (a, b) The
+interactions at CP1 and CP2 from which T1 and T2 are learned.
+(c, d) Contact force over door angle of both twins under the robot
+plans computed on T1 at CP1 and at CP2. Both twins predict about
+twice the latch force at CP2 as at CP1, also at their unseen contact
+point.
+Table 3. Cross-contact comparison of the two twins. Each twin
+is trained at one contact point (Train) and tested at both (Test), and
+zero-shot rows are shaded. The human replay is compared with the
+measured interaction. In the robot plan, the twin trained at Train
+plans at Test, and both twins execute it for comparison. AAE in
+degrees and RMSE in N·m.
+Human replay
+Robot plan
+Train →Test
+AAE↓
+RMSE↓
+r ↑
+AAE↓
+RMSE↓
+r ↑
+CP1 →CP1
+0.11
+0.06
+1.00
+0.44
+0.16
+0.94
+CP2 →CP1
+0.51
+0.23
+0.96
+0.26
+0.17
+0.94
+CP2 →CP2
+0.72
+0.11
+0.99
+0.09
+0.20
+0.92
+CP1 →CP2
+0.86
+0.23
+0.96
+0.41
+0.15
+0.84
+contact point should generalize zero-shot to another.
+Setup.
+From two interactions at the contact points CP1
+(lever arm: 35.8 cm, 6.7 N to pass the latch) and CP2 (lever
+arm: 18.7 cm, about half the lever arm and more than twice
+the force, 15.2 N), we independently train twins T1 and T2
+(Fig. 6a, b).
+Each twin is tested at both CP1 and CP2
+(Tab. 3) with the AAE, RMSE, and r of Sec. 4.1. At its
+training contact point, a twin shows how accurately it re-
+constructs the interaction, and at the other contact point, it
+is tested zero-shot. We first replay the human action of each
+interaction on the twin and compare with the measured mo-
+tion and force. We then plan one robot closing action on
+each twin at each contact point with the CEM planner, and
+a simulated Franka arm in Isaac Lab [40] with Newton [47]
+executes every plan open loop on both twins via step-by-
+step co-simulation with our simulator (details in Sec. E).
+Since no human measurement exists for the robot plans, the
+twin trained at each contact point serves there as the refer-
+ence.
+Results. As shown in Tab. 3, each twin generalizes zero-
+shot to the unseen contact point almost as well as the twin
+trained there. Under the human replay, its predicted force
+correlates with the measurement at r = 0.96, close to r ≥
+0.99 at the training contact point, and under the robot plans
+the two twins closely match in both motion and force.
+This consistency is most noticeable at the latch (Fig. 6c,
+d). As expected from the lever arm, both twins predict that
+passing the latch takes about twice the contact force at CP2
+as at CP1 (10.6–12.2 N vs. 6.0–6.9 N), also at their unseen
+contact point. This shows that a twin learned from one in-
+teraction captures joint dynamics independent of the contact
+point, which transfer zero-shot to force prediction and plan-
+ning at new contact points.
+4.5. Practical Cost
+Capturing a twin requires only a single interaction of 5.8 to
+10.5 s, recorded by the calibrated cameras. On one NVIDIA
+RTX 5090, the reconstruction takes 71 min per interaction
+on average over the four objects, of which preprocessing
+takes 15 min, the initial twin 30 min, and the 1000 steps of
+the resistance law 26 min (Sec. F). The finished twin runs
+at interactive rates: for the action of one frame at 30 Hz, it
+returns the motion and the contact force in 42 ms and the
+rendered frame in 2 to 5 ms more, and one plan of Sec. 4.3
+takes 63 to 91 s on the CPU.
+5. Conclusion
+We
+presented
+HAPTWIN,
+which
+reconstructs
+force-
+grounded digital twins of articulated objects from a sin-
+gle natural visuo-haptic hand interaction.
+By measuring
+the fingertip force, constraining the contact point to the
+reconstructed part surface, and learning the resistance law
+through differentiable rollouts, it reduces sensitivity to ob-
+servation errors. Across nine interactions with four real ob-
+jects, the learned laws capture resistance effects of internal
+mechanisms, and the twins predict contact forces with 2.9×
+lower RMSE on average than the strongest baseline. The
+twins also demonstrate transfer to an unseen contact point
+and to a standard robot simulator. HAPTWIN advances ar-
+ticulated reconstruction toward twins that reproduce resis-
+tance, predict interaction forces, and support force-aware
+planning beyond the demonstration.
+Limitations and future work. Although our sensor mea-
+sures 3D forces, our contact model uses a single pad on a
+1-DoF joint, which does not yet cover multi-finger grasps
+(such as twisting a doorknob) or multi-DoF and coupled
+joints. Extending the contact to multiple fingers with a tac-
+tile glove and the law to such joints is a natural next step. In
+addition, our reconstruction relies on static calibrated RGB-
+D cameras and learns each law from a single interaction. In-
+corporating stronger reconstruction priors for casual videos
+and combining multiple interactions over a wider range of
+joint coordinates and velocities would enable in-the-wild
+capture.
+8
+
+
+References
+[1] Nathan I. Baum, Nathaniel G. Luttmer, and Mark A. Mi-
+nor. System identification of admittance models for large
+real-world objects. arXiv preprint arXiv:2608.29935, 2026.
+2, 3
+[2] Xudong Cai, Ruijie Zhu, Haoliang Shang, Ruining Li, Marc
+Pollefeys, Shangzhe Wu, Andrea Vedaldi, and Chuanxia
+Zheng.
+Towards physically grounded articulated 3D as-
+sets: A multi-agent pipeline and benchmark. arXiv preprint
+arXiv:2610.13947, 2026. 1, 2, 5, 6, 14
+[3] Xiao Cao, Yuze Li, Youmin Zhang, Jiayu Song, Cheng Yan,
+Wen Li, and Lixin Duan. Geoquery: Geometry-query dif-
+fusion for sparse-view reconstruction. In ACM SIGGRAPH
+Conference Papers, 2026. 3, 12
+[4] Ziang Cao, Zhaoxi Chen, Liang Pan, and Ziwei Liu. PhysX-
+3D: Physical-grounded 3D asset generation. In Advances in
+Neural Information Processing Systems, 2025. 2
+[5] Ziang Cao, Fangzhou Hong, Zhaoxi Chen, Liang Pan, and
+Ziwei Liu. PhysX-Anything: Simulation-ready physical 3D
+assets from single image. In Proceedings of the IEEE/CVF
+Conference on Computer Vision and Pattern Recognition,
+2026. 2
+[6] Qiuyu Chen, Aaron Walsman, Marius Memmel, Kaichun
+Mo, Alex Fang, Dieter Fox, and Abhishek Gupta.
+URD-
+Former: A pipeline for constructing articulated simulation
+environments from real-world images.
+In Proceedings of
+Robotics: Science and Systems, 2024. 2
+[7] Xingyu Chen, Fu-Jen Chu, Pierre Gleize, Kevin J. Liang,
+Alexander Sax, Hao Tang, Weiyao Wang, Michelle Guo,
+Thibaut Hardin, Xiang Li, et al. SAM 3D: 3Dfy anything
+in images. In Proceedings of the IEEE/CVF Conference on
+Computer Vision and Pattern Recognition, 2026. 3, 12
+[8] Luca Collorone, Mert Kiray, Indro Spinelli, Fabio Galasso,
+and Benjamin Busam.
+PhysTalk: Language-driven real-
+time physics in 3D Gaussian scenes.
+arXiv preprint
+arXiv:2512.24986, 2025. 2
+[9] Hang Dai, Hongwei Fan, Han Zhang, Duojin Wu, Jiyao
+Zhang, and Hao Dong.
+FreeArtGS: Articulated Gaussian
+splatting under free-moving scenario.
+In Proceedings of
+the IEEE/CVF Conference on Computer Vision and Pattern
+Recognition, 2026. 2, 5
+[10] Alexandros
+Delitzas,
+Chenyangguang
+Zhang,
+Alexey
+Gavryushin, Tommaso Di Mario, Boyang Sun, Rishabh
+Dabral, Leonidas Guibas, Christian Theobalt, Marc Polle-
+feys, Francis Engelmann, et al.
+FunRec: Reconstructing
+functional 3D scenes from egocentric interaction videos. In
+Proceedings of the IEEE/CVF Conference on Computer Vi-
+sion and Pattern Recognition, 2026. 1, 2
+[11] Felix Endres, Jeff Trinkle, and Wolfram Burgard. Learning
+the dynamics of doors for robotic manipulation. In IEEE/RSJ
+International Conference on Intelligent Robots and Systems,
+2013. 2
+[12] Tim Engelbracht, Ren´e Zurbr¨ugg, Mayank Mittal, Marco
+Hutter, Marc Pollefeys, Hermann Blum, and Zuria Bauer.
+ForceTwin: Physics-informed digital twins for robotic ma-
+nipulation from instrumented human interaction.
+arXiv
+preprint arXiv:2609.21751, 2026. 1, 2, 3, 5, 6, 14
+[13] Tim Engelbracht, Ren´e Zurbr¨ugg, Matteo Wohlrapp, Martin
+B¨uchner, Abhinav Valada, Marc Pollefeys, Hermann Blum,
+and Zuria Bauer. Hoi! - A multimodal dataset for force-
+grounded, cross-view articulated manipulation. In Proceed-
+ings of the IEEE/CVF Conference on Computer Vision and
+Pattern Recognition, 2026. 3
+[14] Zicong Fan, Omid Taheri, Dimitrios Tzionas, Muhammed
+Kocabas, Manuel Kaufmann, Michael J. Black, and Otmar
+Hilliges. ARCTIC: A dataset for dexterous bimanual hand-
+object manipulation. In Proceedings of the IEEE/CVF Con-
+ference on Computer Vision and Pattern Recognition, 2023.
+5
+[15] Tianhong Gao, Cheng Yu, Yinghao Xu, and Mengyu Chu.
+JODA: Composable joint dynamics for articulated objects.
+arXiv preprint arXiv:2605.09954, 2026. 1, 2
+[16] Patrick Grady, Chengcheng Tang, Samarth Brahmbhatt,
+Christopher D. Twigg, Chengde Wan, James Hays, and
+Charles C. Kemp.
+PressureVision: Estimating hand pres-
+sure from a single RGB image. In European Conference on
+Computer Vision, 2022. 2
+[17] Xincheng He, Rongrong Zhang, Wei Jiang, and Wenqiang
+Xu. RigPI: Dynamic parameter identification of rigid body
+via VLM-seeded differentiable simulation. arXiv preprint
+arXiv:2606.25212, 2026. 2, 3
+[18] Yumeng He, Yichen Song, Xiaotian Yang, Weijia Zhang,
+Zanwei Zhou, Junru Gong, Xiaokang Yang, and Yunbo
+Wang.
+PRISM: Programming interactive scenes from
+monocular images for embodied simulation.
+In Advances
+in Neural Information Processing Systems, 2026. 1, 2
+[19] Andela Ilic, Rachel Schuchert, Yijing Jiang, and Christian
+Holz. EgoPHI: Estimating 3D hand-object contact and force
+from egocentric vision. In European Conference on Com-
+puter Vision, 2026. 2
+[20] Advait Jain, Hai Nguyen, Mrinal Rath, Jason Okerman, and
+Charles C. Kemp. The complex structure of simple devices:
+A survey of trajectories and forces that open doors and draw-
+ers.
+In IEEE RAS & EMBS International Conference on
+Biomedical Robotics and Biomechatronics, 2010. 2
+[21] Hanxiao Jiang, Hao-Yu Hsu, Kaifeng Zhang, Hsin-Ni Yu,
+Shenlong Wang, and Yunzhu Li.
+PhysTwin:
+Physics-
+informed reconstruction and simulation of deformable ob-
+jects from videos. In Proceedings of the IEEE/CVF Interna-
+tional Conference on Computer Vision, 2025. 2, 5, 6, 14
+[22] Zhenyu Jiang, Cheng-Chun Hsu, and Yuke Zhu.
+Ditto:
+Building digital twins of articulated objects from interaction.
+In Proceedings of the IEEE/CVF Conference on Computer
+Vision and Pattern Recognition, 2022. 1, 2
+[23] Zhao Jin, Zhengping Che, Tao Li, Zhen Zhao, Kun Wu,
+Yuheng Zhang, Yinuo Zhao, Zehui Liu, Qiang Zhang, Xi-
+aozhu Ju, et al. ArtVIP: Articulated digital assets of visual
+realism, modular interaction, and physical fidelity for robot
+learning. In International Conference on Learning Repre-
+sentations, 2026. 1, 2
+[24] Nikita Karaev, Yuri Makarov, Jianyuan Wang, Natalia
+Neverova, Andrea Vedaldi, and Christian Rupprecht. Co-
+Tracker3:
+Simpler and better point tracking by pseudo-
+labelling real videos. In Proceedings of the IEEE/CVF In-
+ternational Conference on Computer Vision, 2025. 3, 12
+9
+
+
+[25] Bernhard Kerbl, Georgios Kopanas, Thomas Leimk¨uhler,
+and George Drettakis. 3D Gaussian splatting for real-time
+radiance field rendering. ACM Transactions on Graphics,
+2023. 12
+[26] Justin Kerr, Chung Min Kim, Mingxuan Wu, Brent Yi, Qian-
+qian Wang, Ken Goldberg, and Angjoo Kanazawa. Robot
+see robot do: Imitating articulated object manipulation with
+monocular 4d reconstruction.
+In Conference on Robot
+Learning, 2024. 2
+[27] Mert Kiray, Paul Uhlenbruck, Nassir Navab, and Benjamin
+Busam. PromptVFX: Text-driven fields for open-world 3D
+Gaussian animation. In International Conference on 3D Vi-
+sion, 2026. 1
+[28] Long Le, Jason Xie, William Liang, Hung-Ju Wang, Yue
+Yang, Yecheng Jason Ma, Kyle Vedder, Arjun Krishna, Di-
+nesh Jayaraman, and Eric Eaton. Articulate-anything: Auto-
+matic modeling of articulated objects via a vision-language
+foundation model. In International Conference on Learning
+Representations, 2025. 1, 2
+[29] Jiahui Lei, Congyue Deng, Bokui Shen, Leonidas Guibas,
+and Kostas Daniilidis. NAP: Neural 3D articulated object
+prior. In Advances in Neural Information Processing Sys-
+tems, 2023. 2
+[30] Baicheng Li, Dong Wu, Jun Li, Shunkai Zhou, Zecui Zeng,
+Lusong Li, and Hongbin Zha. MV-SAM3D: Adaptive multi-
+view fusion for layout-aware 3D generation. arXiv preprint
+arXiv:2603.11633, 2026. 3, 12
+[31] Jialin Li, Bin Fu, Ruiping Wang, and Xilin Chen. GEAR:
+GEometry-motion alternating refinement for articulated ob-
+ject modeling with Gaussian splatting.
+In Proceedings of
+the IEEE/CVF Conference on Computer Vision and Pattern
+Recognition Findings, 2026. 2, 5
+[32] Xuan Li, Yi-Ling Qiao, Peter Yichen Chen, Krishna Murthy
+Jatavallabhula, Ming Lin, Chenfanfu Jiang, and Chuang
+Gan. PAC-NeRF: Physics augmented continuum neural ra-
+diance fields for geometry-agnostic system identification.
+In International Conference on Learning Representations,
+2023. 2
+[33] Yichen Li, Yilun Du, Chao Liu, Chao Liu, Francis Williams,
+Michael Foshey, Benjamin Eckart, Jan Kautz, Joshua B.
+Tenenbaum, Antonio Torralba, et al. Learning to jointly un-
+derstand visual and tactile signals. In International Confer-
+ence on Learning Representations, 2024. 3
+[34] Jiayi Liu, Ali Mahdavi-Amiri, and Manolis Savva. PARIS:
+Part-level reconstruction and motion analysis for articulated
+objects. In Proceedings of the IEEE/CVF International Con-
+ference on Computer Vision, 2023. 2
+[35] Jiayi Liu, Hou In Ivan Tam, Ali Mahdavi-Amiri, and Mano-
+lis Savva. CAGE: Controllable articulation GEneration. In
+Proceedings of the IEEE/CVF Conference on Computer Vi-
+sion and Pattern Recognition, 2024. 2
+[36] Yu Liu, Baoxiong Jia, Ruijie Lu, Chuyue Gan, Huayu
+Chen, Junfeng Ni, Song-Chun Zhu, and Siyuan Huang.
+VideoArtGS: Building digital twins of articulated objects
+from monocular video.
+arXiv preprint arXiv:2509.17647,
+2025. 2
+[37] Yu Liu, Baoxiong Jia, Ruijie Lu, Junfeng Ni, Song-Chun
+Zhu, and Siyuan Huang. ArtGS: Building interactable repli-
+cas of complex articulated objects via Gaussian splatting.
+In International Conference on Learning Representations,
+2025. 2
+[38] Zhao Mandi, Yijia Weng, Dominik Bauer, and Shuran Song.
+Real2Code: Reconstruct articulated objects via code gener-
+ation. In International Conference on Learning Representa-
+tions, 2025. 2
+[39] Roberto Mart´ın-Mart´ın and Oliver Brock. Coupled recursive
+estimation for online interactive perception of articulated ob-
+jects. The International Journal of Robotics Research, 2022.
+2
+[40] Mayank Mittal, Pascal Roth, James Tigue, Antoine Richard,
+Octi Zhang, Peter Du, Antonio Serrano-Mu˜noz, Xinjie Yao,
+Ren´e Zurbr¨ugg, Nikita Rudin, et al.
+Isaac Lab: A GPU-
+accelerated simulation framework for multi-modal robot
+learning. arXiv preprint arXiv:2511.04831, 2025. 8, 18
+[41] Weikun Peng, Jun Lv, Cewu Lu, and Manolis Savva. iTACO:
+Interactable digital twins of articulated objects from casually
+captured RGBD videos. In International Conference on 3D
+Vision, 2026. 2
+[42] Rolandos Alexandros Potamias, Jinglei Zhang, Jiankang
+Deng, and Stefanos Zafeiriou. WiLoR: End-to-end 3D hand
+localization and reconstruction in-the-wild. In Proceedings
+of the IEEE/CVF Conference on Computer Vision and Pat-
+tern Recognition, 2025. 3
+[43] Xiaowen Qiu, Jincheng Yang, Yian Wang, Zhehuan Chen,
+Yufei Wang, Tsun-Hsuan Wang, Zhou Xian, and Chuang
+Gan. Articulate AnyMesh: Open-vocabulary 3D articulated
+objects modeling. arXiv preprint arXiv:2502.02590, 2025. 2
+[44] Nikhila Ravi, Valentin Gabeur, Yuan-Ting Hu, Ronghang
+Hu, Chaitanya Ryali, Tengyu Ma, Haitham Khedr, Roman
+R¨adle, Chloe Rolland, Laura Gustafson, et al. SAM 2: Seg-
+ment anything in images and videos. In International Con-
+ference on Learning Representations, 2025. 3
+[45] Tianhe Ren, Shilong Liu, Ailing Zeng, Jing Lin, Kunchang
+Li, He Cao, Jiayu Chen, Xinyu Huang, Yukang Chen, Feng
+Yan, et al. Grounded SAM: Assembling open-world models
+for diverse visual tasks. arXiv preprint arXiv:2401.14159,
+2024. 3
+[46] Javier Romero, Dimitrios Tzionas, and Michael J. Black.
+Embodied hands: Modeling and capturing hands and bod-
+ies together. ACM Transactions on Graphics, 2017. 3
+[47] The Newton Contributors.
+Newton:
+GPU-accelerated
+physics simulation for robotics and simulation research.
+GitHub repository newton-physics/newton, 2025. 6, 8, 18
+[48] Zikai Wang, Zhilu Zhang, Yiqing Wang, Hui Li, and Wang-
+meng Zuo. ArtHOI: Taming foundation models for monocu-
+lar 4D reconstruction of hand-articulated-object interactions.
+In Proceedings of the IEEE/CVF Conference on Computer
+Vision and Pattern Recognition, 2026. 2
+[49] Abdelrhman Werby, Martin Buechner, Adrian Roefer, Chen-
+guang Huang, Wolfram Burgard, and Abhinav Valada. Artic-
+ulated object estimation in the wild. In Conference on Robot
+Learning, 2025. 2
+[50] Hongchi Xia, Entong Su, Marius Memmel, Arhan Jain, Ray-
+mond Yu, Numfor Mbiziwo-Tiapo, Ali Farhadi, Abhishek
+Gupta, Shenlong Wang, and Wei-Chiu Ma. DRAWER: Digi-
+tal reconstruction and articulation with environment realism.
+10
+
+
+In Proceedings of the IEEE/CVF Conference on Computer
+Vision and Pattern Recognition, 2025. 1, 2
+[51] Fanbo Xiang, Yuzhe Qin, Kaichun Mo, Yikuan Xia, Hao
+Zhu, Fangchen Liu, Minghua Liu, Hanxiao Jiang, Yifu Yuan,
+He Wang, et al. SAPIEN: A simulated part-based interactive
+environment. In Proceedings of the IEEE/CVF Conference
+on Computer Vision and Pattern Recognition, 2020. 1
+[52] Xinli Xu, Wenhang Ge, Dicong Qiu, ZhiFei Chen, Dongyu
+Yan, Zhuoyun Liu, Haoyu Zhao, Hanfeng Zhao, Shunsi
+Zhang, Junwei Liang, et al.
+GaussianProperty: Integrat-
+ing physical properties to 3D Gaussians with LMMs.
+In
+Proceedings of the IEEE/CVF International Conference on
+Computer Vision, 2025. 2
+[53] Yunhan Yang, Chunshi Wang, Junliang Ye, Yang Li, Zanxin
+Chen, Zehuan Huang, Yao Mu, Zhuo Chen, Chunchao Guo,
+and Xihui Liu. PhysForge: Generating physics-grounded 3D
+assets for interactive virtual world. In International Confer-
+ence on Machine Learning, 2026.
+[54] Chuanrui Zhang, Minghan Qin, Yuang Wang, Baifeng Xie,
+Hang Li, and Ziwei Wang. SimArt: Decomposing mono-
+lithic meshes into sim-ready articulated assets via MLLM.
+In ACM SIGGRAPH Conference Papers, 2026. 2
+[55] Jiaming Zhang and Homanga Bharadhwaj.
+Track, articu-
+late, act: Generating articulation from casual human videos.
+arXiv preprint arXiv:2609.19119, 2026. 2
+[56] Kaifeng Zhang, Shuo Sha, Hanxiao Jiang, Matthew Loper,
+Hyunjong Song, Guangyan Cai, Zhuo Xu, Xiaochen Hu,
+Changxi Zheng, and Yunzhu Li. Real-to-sim robot policy
+evaluation with Gaussian splatting simulation of soft-body
+interactions. In IEEE International Conference on Robotics
+and Automation, 2026. 2
+[57] Richard Zhang, Phillip Isola, Alexei A. Efros, Eli Shecht-
+man, and Oliver Wang. The unreasonable effectiveness of
+deep features as a perceptual metric.
+In Proceedings of
+the IEEE/CVF Conference on Computer Vision and Pattern
+Recognition, 2018. 12
+[58] Tianyuan Zhang, Hong-Xing Yu, Rundi Wu, Brandon Y.
+Feng, Changxi Zheng, Noah Snavely, Jiajun Wu, and
+William T. Freeman.
+PhysDreamer: Physics-based inter-
+action with 3D objects via video generation. In European
+Conference on Computer Vision, 2024. 2
+[59] Wenkang Zhang, Chengbo Yuan, Zicheng Zhang, Zhengxue
+Cheng, and Yang Gao. EgoTac: In-the-wild tactile prediction
+from egocentric vision. In Advances in Neural Information
+Processing Systems, 2026. 2, 5, 6, 14
+[60] Xinyu Zhang, Ziyi Kou, Chuan Qin, Mia Huang, Ergys Ris-
+tani, Ankit Kumar, Lele Chen, Kun He, Abdeslam Boularias,
+and Li Guan. Glove2Hand: Synthesizing natural hand-object
+interaction from multi-modal sensing gloves. In Proceedings
+of the IEEE/CVF Conference on Computer Vision and Pat-
+tern Recognition, 2026. 3
+[61] Yiming Zhao, Taein Kwon, Paul Streli, Marc Pollefeys, and
+Christian Holz. EgoPressure: A dataset for hand pressure
+and pose estimation in egocentric vision. In Proceedings of
+the IEEE/CVF Conference on Computer Vision and Pattern
+Recognition, 2025. 2
+[62] Licheng Zhong, Hong-Xing Yu, Jiajun Wu, and Yunzhu Li.
+Reconstruction and simulation of elastic objects with spring-
+mass 3D Gaussians. In European Conference on Computer
+Vision, 2024. 2
+[63] Matt Zhou, Ruining Li, Xiaoyang Lyu, Zhaomou Song,
+Zhening Huang, Chuanxia Zheng, Christian Rupprecht, An-
+drea Vedaldi, and Shangzhe Wu.
+Articraft: An agentic
+system for scalable articulated 3D asset generation. arXiv
+preprint arXiv:2605.15187, 2026. 2
+11
+
+
+HAPTWIN: Learning Articulated Object Dynamics
+from a Single Visuo-Haptic Hand Interaction
+Supplementary Material
+Supplement Index
+A. Geometric and Kinematic Reconstruction . . . . . . . . . . 12
+B. Resistance-Law Learning in Simulation . . . . . . . . . . . . 12
+C. Twin Reconstruction from One Interaction . . . . . . . . . 14
+D. The Learned Law Across Simulators . . . . . . . . . . . . . . 18
+E. Generalization to an Unseen Contact Point . . . . . . . . . 19
+F. Practical Cost . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 19
+Our project page (https://tt-232.github.io/
+HapTwin/) hosts an interactive demo of our four twins
+and a video. The demo supports interactive manipulation
+of each twin through mouse dragging and visualizes the re-
+sulting motion and contact forces.
+This document also provides further details on the re-
+construction and law-learning stages of HAPTWIN, the ex-
+tended results for each experiment in the main paper, and
+the practical computational cost of our pipeline. Code and
+data will be released on the project page. Citation numbers
+refer to the reference list of the main paper.
+A. Geometric and Kinematic Reconstruction
+Gaussian initialization. We initialize the body Gaussians
+of G from the generated object and the part Gaussians from
+the observed depth. We generate the object in its open state
+from all cameras [30] and fit its pose and scale to the object
+mask and the observed depth. For the microwave and the
+drawer, the open part hides surfaces of the body, such as the
+front frame behind the door and the cabinet face around the
+drawer, so we also generate the closed state from a single
+view [7] and fit it in the same way. The two states expose
+complementary surfaces, and we merge them at q = 0 by
+the joint (a, o). For the part Gaussians, we back-project the
+depth of the part in each frame t, move it from qvis
+t
+to q = 0
+along the joint (a, o), and fuse all frames in 2 mm voxels.
+The fused depth leaves holes on glass and on the sides that
+no camera observes, and we fill them with the generated
+Gaussians of the part that lie more than 6 mm from every
+fused point. These Gaussians only complete the initial ge-
+ometry and are trained on the images in the same way as
+those from the depth.
+Gaussian training. We build on 3DGS [25], whose L1 and
+D-SSIM error forms Lcolor, and densify the Gaussians dur-
+ing 10,000 training iterations. We train G together with the
+joint (a, o) and the per-frame joint coordinate qvis
+t , so that
+the appearance and the kinematics are consistent. Each it-
+eration renders one training view with the part posed by the
+joint at qvis
+t , and every third frame is held out. The cam-
+eras observe the object partially, so we regularize the unob-
+served regions in two ways. First, in novel views near the
+cameras, the silhouettes of the generated meshes bound the
+rendered Gaussians. Second, after most of the training, we
+render novel views turned away from the cameras, restore
+them with GeoQuery [3], and supervise the Gaussians with
+these restored views under L1 and LPIPS [57] errors.
+Simulation particles. The particles P take the motion of
+the object from its 3D tracks and the surface from the Gaus-
+sians G. We track 5,000 pixels sampled in the object mask
+of the first frame of each camera with CoTracker3 [24], lift
+them to 3D with depth, and merge the cameras in the world
+frame. Every 40 frames, we seed up to 2,000 new pixels
+per camera where the object mask has no visible track, so
+that the surface revealed by the motion, such as the back of
+a door, is also tracked. We drop a track in the frames where
+it leaves the object mask and remove the points whose mo-
+tion differs from that of their neighbors within 1 cm. We
+label each point as part or body by whether its track follows
+the point moved by the joint to qvis
+t
+or the point held still.
+When both fit about equally, the nearer opaque Gaussians
+decide, and otherwise the segmentation label. We remove
+the points far from the opaque Gaussians, which come from
+failed segmentations. Where the tracks miss the surface of
+the part, we add particles at its opaque Gaussians. The part
+particles share a nominal mass, and their distribution about
+the joint gives I and τgrav.
+B. Resistance-Law Learning in Simulation
+B.1. Resistance-Law Initialization
+We initialize Θ as a standard simulator joint with constant
+friction f0, damping c, and g(q) = 0 (Sec. 3.3). Both MLPs
+take q normalized to the range of motion, and their output
+layers start at zero, so that V (q) starts flat and g(q) = 0.
+An output offset b0 with softplus(b0) = f0 lets f(q) start
+at the constant f0. We estimate f0 from the hand-free mo-
+tion, the frames where the force sensor reports no contact
+while the part moves. We keep runs of at least five frames
+that travel at least 2◦(2 cm for the drawer), which excludes
+tracking jitter. On these frames, τc = 0 in Eq. (2), so grav-
+ity and inertia give the joint resistance, and f0 is the median
+of sgn( ˙q) (τgrav(q) −I ¨q) over them. The sensor resolves
+0.1 N, so f0 is at least the torque of this force at the me-
+dian lever arm of the pad, or 0.1 N on the drawer. When the
+part never moves without the hand, f0 takes this minimum.
+12
+
+
+The damping starts at a small c = 0.01 N·m·s, so that fric-
+tion carries the initial resistance, and a softplus keeps c ≥0
+during learning.
+B.2. Fingertip Contact
+Pad model.
+On a revolute part, the contact point pt is
+the midpoint of the thumb and index fingertips of the fitted
+MANO hand, since the two are rarely occluded together,
+and on a prismatic part, it is the pad of the finger that wears
+the sensor. We project this point onto the contact face of the
+reconstructed part along its normal, which keeps its position
+within the face and discards its depth, the direction in which
+the fitted hand is least reliable and the part moves. Only the
+force component along Jt does work on the joint, and Jt
+is normal to the contact face, so the pad models the normal
+force alone. With the compression δt = ρt sin
+ st(φt −q)
+
+on a revolute joint and δt = st(φt −q) on a prismatic joint,
+the normal force is
+Fn = min
+h
+kn δt + cn st ρt ( ˙φt −˙q)
+i
++, Fmax
+
+,
+(8)
+where the upper bound Fmax keeps the force and its gra-
+dient bounded when a rollout leaves the observed motion.
+The pad belongs to the finger, so we use kn = 250 N/m,
+cn = 0.01 s × kn = 2.5 N s/m, and Fmax = 50 N for all
+objects. A stiff pad would hold the part on the observed
+motion under any law, so the pad has to be soft: at 250 N/m,
+a law that is off by 1 N shifts the part by 4 mm, which Lq
+and Limg penalize, and a tracking error of 1 mm changes
+the force by only 0.25 N. The damping term of Eq. (8) con-
+tributes 2–4% of the measured force, so the pad force is
+dominated by its elastic term. The upper bound Fmax lies
+above the largest measured force (15.2 N) and above every
+pad force in the rollouts of Tab. 1 (at most 22.1 N), so it
+never clips the force in our experiments.
+The finger position φt of Eq. (4) is built on ¯qvis
+t , the per-
+frame joint coordinate after smoothing, held at its median
+while the hand exerts force on a part that stays still, and
+kept inside the joint stops. While the pad is in contact be-
+low Fmax, we drop the damping term and, on a revolute
+joint, linearize δt in the small angle st(φt −q), so that
+δt = stρt(φt −q) on both joints with ρt = 1 on a pris-
+matic one. Substituting Eq. (4) then gives the generalized
+contact force
+τc = st ρt F J
+t + kn ρ2
+t
+ ¯qvis
+t
+−q
+
+,
+so the pad applies the measured force plus a spring of stiff-
+ness knρ2
+t centered at ¯qvis
+t . At q = ¯qvis
+t , the elastic con-
+tribution of the pad thus matches the measured force, and
+holding ¯qvis
+t
+on a still part keeps tracking jitter out of τc.
+Measured force. The sensor reports Ft in its own frame
+without precise pose information. On a revolute part, the
+finger contacts the face, so we align the compression axis of
+the sensor with the face normal, rotated with the joint. On
+a prismatic part, the finger acts on a handle, and we place
+the magnitude ∥Ft∥along st Jt, the direction in which the
+hand moves the part. We take the measured force of Eq. (4)
+along the face normal, which coincides with F J
+t for a face
+through the joint axis.
+The contact frames C are the frames on which the sensed
+finger drives the part. A contact span is a run of frames
+with a normal reading above the sensor resolution of 0.1 N.
+A span enters C as a whole when its measured force does
+positive work on the joint, which also keeps the frames in
+which the hand pushes the part against a stop. Outside C the
+finger exerts no force.
+B.3. Differentiable Simulation
+Joint stops. The simulation confines q to the range of mo-
+tion [qmin, qmax] and removes the velocity into either end.
+An end is a stop when the interaction shows that the static
+body holds the part there, that is, the part rests at its extreme
+coordinate without the hand, and at this coordinate the hand
+pushes on the part while it stays still or the part arrives fast
+and halts within a few frames. The stop sits at the median
+qvis
+t
+of these frames, and an end without a stop lies a margin
+beyond the observed qvis
+t . A stop can hold the part against a
+nonzero net conservative torque N(q), which Lrest accounts
+for below.
+Rollout length and loss scales. A short window keeps the
+rollout close to the observed motion, and K = 32 frames
+(∼1 s) still let a torque error integrate into a visible posi-
+tion error, as in a free motion or a spring-back after release.
+Every fifth frame is held out, and the loss on these frames
+selects the final model.
+We scale the motion and torque losses of Eq. (7) to one
+unit, the error of a 1◦offset of the part, or of 1 cm on a
+prismatic joint. Lq is measured in squared degrees, and we
+estimate ∆img before learning from renderings at qvis
+t
+and
+qvis
+t
+± 1◦, so an image misfit of 1◦weighs as much as a 1◦
+error in Lq. Lrest and LV divide the torque by the torque
+scale τ0, so a torque of τ0 weighs as much as a 1◦error. We
+set τ0 to the initial friction f0, which is at least the torque
+of the sensor resolution (Sec. B.1) and thus stays away from
+zero.
+Rest equilibria. The simulator smooths sgn( ˙q) in Eq. (2)
+with a tanh, so the friction resists a slow motion like a stiff
+damper and cannot hold the part against a nonzero net con-
+servative torque N(q) = g(q) + τgrav(q). A simulated part
+with N̸ = 0 therefore drifts slowly in the direction of N
+and rests only where N = 0. The rollout losses barely see
+this slow drift within K frames. Lrest therefore penalizes N
+itself on the rest frames R. A stop holds the part against a
+torque that points into it, so on a stop at qmax (σ = 1) or
+13
+
+
+qmin (σ = −1) only a torque away from the stop is an error,
+Lrest = 1
+τ 2
+0
+D (
+N(qvis
+t )2
+interior,
+
+−σ N(qvis
+t )
+2
++
+on a stop,
+E
+t∈R .
+(9)
+Lrest constrains g(q) only at the coordinates where the part
+rests, and the prior LV covers the others by averaging
+(g(q)/τ0)2 uniformly over [qmin, qmax].
+Training. We train Θ with Adam for 1000 steps at a learn-
+ing rate of 3 × 10−3, with 20 substeps per frame, λq = 1,
+λF = 10, λV = 0.02, and ϵ = 0.5 N. The door of the oven
+close take carries a spring torque far above its torque scale
+τ0, so we train this take for 4000 steps with λV = 0 in the
+last 1000, and VisionForce follows the same schedule.
+We trained the Gaussians G with the part posed at the
+per-frame joint coordinate qvis
+t , and the twin renders the part
+at the simulated coordinate ˆqt, which differs slightly. Be-
+tween law updates, we therefore refine the part Gaussians
+with Limg at ˆqt, keeping the joint (a, o) fixed and the Gaus-
+sian centers within a few millimeters of the reconstruction.
+C. Twin Reconstruction from One Interaction
+C.1. Baselines and Ablations
+Four baselines adapt existing lines of work to our set-
+ting, and two ablations each change one design of our own
+method (Sec. 4.2). All variants keep the joint (a, o), the
+particles P, and the Gaussians G of our method, and all are
+scored against the sensor. Below, we detail each adaptation.
+(A) Vision-based force (VisionForce).
+EgoTac [59]
+predicts the normal force on every MANO vertex from RGB
+video of the hand, so this baseline tests whether a visual
+prior can replace the direct force measurement.
+We run
+its released video model, which takes four frames as con-
+text (checkpoint egotac base h4), zero-shot on a hand-
+centered crop of the camera that sees the hand best and sum
+the prediction over the sensed fingertip. This magnitude re-
+places the sensor magnitude on the contact frames C, along
+the force direction of the sensor, and our method, including
+the stop detection, then runs unchanged.
+(B) Generated asset dynamics (AssetGen). Artisan [2]
+generates simulation assets with agents that assign the part
+mass and constant joint friction and damping from the ap-
+pearance of the object, so this baseline tests whether a
+foundation-model prior can replace the direct force mea-
+surement. We generate one asset per object with the con-
+figuration of the original paper, from a frame of a take and
+a text that describes the appearance, the moving part, the
+joint type, and the range of motion (Tab. 4). The gener-
+ated asset differs from the observed object in shape and
+texture, so AssetGen keeps our reconstruction and takes
+only the dynamics of the asset. These dynamics, namely its
+Coulomb friction, viscous damping, inertia, and the grav-
+ity torque of its mass about our joint, replace the rigid-body
+terms and the resistance law of Eq. (2), and the finger ac-
+tion ut, the fingertip contact, and the joint stops stay those
+of our method. The assigned parameters are constant over
+the joint coordinate and include no spring, and the drawer
+is assigned zero friction and damping.
+(C) System identification (SysID). Wrench-based sys-
+tems identify joint dynamics by regressing the measured
+torque on the observed motion [12], and we apply this iden-
+tification to our data to test whether frame-by-frame regres-
+sion can replace learning in the simulation loop. On the con-
+tact frames C, we differentiate qvis
+t
+with a Savitzky-Golay
+filter of 9 frames and fit the measured generalized force
+F⊤
+t Jt at q = qvis
+t ,
+F⊤
+t Jt = ˜I ¨q + µ sgn( ˙q) + b ˙q + h(q) + d(q, | ˙q|) ˙q. (10)
+Non-negative least squares gives the inertia ˜I, the Coulomb
+friction µ, and the viscous damping b, and two MLPs, a
+torque h and a damping d ≥0, then fit the residual. We
+integrate the identified law under the same finger action ut,
+fingertip contact, and joint stops as our twin. Wider win-
+dows of 15, 21, and 31 frames lower the per-frame residual
+of Eq. (10) on six to seven of the nine takes, the AAE of
+the rollout on two to three, and its force RMSE on one to
+two. The mean force RMSE rises from 2.9× ours with the
+9-frame window (Tab. 1) to 6.2×, 7.0×, and 8.1×.
+(D) Video twin with force supervision (VideoTwin).
+PhysTwin [21] drags the object with control springs at-
+tached to the tracked hand and learns the physical param-
+eters from video, so this baseline tests whether coupling to
+the tracked hand can replace our surface-constrained con-
+tact. We keep its hand coupling, with the springs wired
+at the first frame, and its two training stages of CMA-ES
+and gradient descent. We restrict the part to our joint with
+a constant damping and friction, bound its motion a mar-
+gin beyond the observed qvis
+t , and add to both stages a loss
+between the resultant spring force on the part and the mea-
+sured force.
+(E) MANO contact point (MANOContact). This ablation
+isolates how the tracking error of the fingertip acts on a rigid
+part. It keeps the depth of the fitted MANO fingertip along
+the face normal, which our method discards (Sec. B.2), so
+the joint coordinate of this fingertip replaces Eq. (4) as the
+finger position φt on every frame. The contact frames C, the
+pad model, the resistance law, and the training stay those of
+our method.
+(F) Constant joint law (ConstantLaw). This ablation
+tests whether constant joint parameters can replace the free-
+form resistance law. It replaces f(q) and g(q) in Eq. (2)
+with a constant friction f and a linear spring g(q) = −k q
+about the pose of the first frame, with k ≥0, and learns f,
+k, and c with our losses and training.
+14
+
+
+Table 4. Inputs and outputs of AssetGen. For each object, the reference image and the text that the generator receives, the generated
+asset and our reconstruction rendered over the reference image, and the mass of the moving part and the constant joint parameters that the
+generated asset assigns. Friction is in N·m and damping in N·m·s/rad (N and N·s/m for the drawer), and the joint stiffness is zero on all
+four assets. The range of motion is used only when the complete asset is rolled out (Sec. C.3).
+Object
+Reference Image
+Generated Asset
+HAPTWIN (Ours)
+Mass (kg)
+Friction
+Damping
+Range
+Microwave
+1.15
+0.075
+0.043
+0–100◦
+Text input: A compact white countertop microwave oven with a boxy, slightly rounded glossy white body. Focus only on the microwave; ignore the robot arm, hand, table and
+background in the reference image. The front is split into a large door on the left (about three quarters of the width) and a narrow vertical control panel on the right. The door
+has a white frame with a dark see-through mesh window in the centre and a recessed grip on its free right-hand edge. The control panel carries two silver-and-white round rotary
+knobs stacked vertically (an upper power-level knob and a lower timer knob), with no digital display or keypad. Inside, the cavity has white walls and a round glass turntable plate
+on the floor. The door swings outward on a vertical hinge along its left-hand edge, opening from closed to roughly 100 degrees to reveal the cavity. Each of the two knobs rotates
+about its own axis, perpendicular to the front panel, and the glass turntable plate rotates freely about the vertical axis at the centre of the cavity.
+Laptop
+0.32
+0.433
+0.005
+0–130◦
+Text input: A thin silver aluminium laptop with a dark keyboard and a large trackpad. Focus only on the laptop; ignore the robot arm, hand, table and background in the reference
+image. The laptop consists of a flat base that rests on the table and a thin lid that carries a black display with a narrow bezel. The base carries a full black keyboard in its rear part
+and a wide trackpad centred in front of the keyboard. The lid rotates on a horizontal hinge along the rear edge of the base, from closed (lying flat on the keyboard) to roughly 130
+degrees open.
+Oven
+0.92
+0.094
+0.044
+0–90◦
+Text input: A compact black countertop toaster oven with a boxy body, a matte black housing and a vented top. Focus only on the oven; ignore the robot arm, hand, table and
+background in the reference image. The front is split into a large door on the left (about three quarters of the width) and a narrow vertical control panel on the right. The door
+has a black frame with a large clear glass window and a horizontal handle bar along its free top edge. The control panel carries three round black rotary knobs stacked vertically.
+Inside, the cavity has dark walls, heating elements along the top and bottom, and a wire rack. The door swings downward on a horizontal hinge along its bottom edge, opening
+from closed (vertical) to roughly 90 degrees (horizontal) to reveal the cavity. Each of the three knobs rotates about its own axis, perpendicular to the front panel.
+Drawer
+4.00
+0
+0
+0–40 cm
+Text input: A white mobile office pedestal cabinet on small castors with a flat white top. Focus only on the cabinet and its open drawer; ignore the hand, the contents of the drawer,
+the desk, cables and background in the reference image. The front carries a deep drawer with a white front panel, a horizontal stainless-steel bar handle near its top edge, and a
+small printed label. The drawer box has white side walls and a flat bottom. The drawer slides straight out of the cabinet on a prismatic joint along the depth direction, from closed
+(flush with the cabinet front) to roughly 40 centimetres open.
+C.2. Metrics
+We detail how the motion and appearance metrics of
+Sec. 4.1 are computed. AAE is the mean absolute differ-
+ence between the simulated coordinate ˆqt and qvis
+t
+over all
+frames of a take, in degrees, or in cm on the drawer. CD-
+m is single-directional, from the observation to the predic-
+tion. For every tracked 3D point of the moving part that
+is visible in a frame, we take the L1 distance to the near-
+est surface particle of the part posed at ˆqt and average over
+the points and the frames, in mm. PSNR is computed at
+the main camera over the full image and averaged over the
+frames, with the Gaussians rendered at ˆqt on a black back-
+ground, the photo set to black outside the object mask, and
+the hand removed from both images. We complete the ob-
+ject mask with the silhouette of the Gaussians rendered at
+qvis
+t , which is the same for every method, because the seg-
+mentation misses parts of the object surface.
+C.3. Results
+Table 5 gives the per-take values behind Fig. 4, and Fig. 7
+extends Fig. 5 to all nine takes.
+On every take, HAPTWIN and VisionForce are on
+par in motion and appearance, with an AAE below 1◦(1 cm
+15
+
+
+Observation
+RGB-D video
+and measured
+contact force
+HapTwin
+(Ours)
+learned
+resistance law
+VisionForce
+force predicted
+from RGB
+AssetGen
+priors from
+appearance
+SysID
+offline
+regression
+VideoTwin
+control
+springs
+t = 2.1 s
+Microwave
+close 1
+hinge friction
+and a latch
+t = 6.0 s
+0
+1
+2
+3
+force (N·m)
+3 s
+4 s
+5 s
+latch
+Δq 0.2°
+RMSE 0.060
+Δq 0.2°
+RMSE 0.643
+Δq 0.2°
+RMSE 0.580
+Δq 4.0°
+RMSE 0.355
+Δq 25.5°
+RMSE 0.927
+t = 1.2 s
+Microwave
+close 2
+hinge friction
+and a latch
+t = 10.4 s
+0
+1
+2
+force (N·m)
+2 s
+4 s
+Δq 0.1°
+RMSE 0.080
+Δq 0.1°
+RMSE 0.646
+Δq 9.6°
+RMSE 0.797
+Δq 4.8°
+RMSE 0.120
+Δq 44.4°
+RMSE 0.635
+t = 1.1 s
+Laptop
+close
+friction
+and gravity
+t = 7.2 s
+0
+.5
+1
+force (N·m)
+2 s
+4 s
+Δq 0.1°
+RMSE 0.057
+Δq 0.1°
+RMSE 0.374
+Δq 23.3°
+RMSE 0.208
+Δq 20.2°
+RMSE 0.156
+Δq 135.8°
+RMSE 0.352
+t = 1.7 s
+Oven
+close
+gravity and
+a return spring
+t = 5.8 s
+0
+1
+2
+force (N·m)
+2 s
+3 s
+Δq 0.3°
+RMSE 0.043
+Δq 0.3°
+RMSE 0.353
+Δq 73.3°
+RMSE 0.605
+Δq 33.2°
+RMSE 0.116
+Δq 78.6°
+RMSE 1.362
+t = 0.7 s
+Drawer
+close
+friction and a
+soft-close damper
+t = 8.0 s
+0
+4
+8
+force (N)
+2 s
+4 s
+6 s
+Δq 0.7 cm
+RMSE 0.227
+Δq 0.8 cm
+RMSE 2.287
+Δq 4.2 cm
+RMSE 2.145
+Δq 0.7 cm
+RMSE 0.811
+Δq 43.4 cm
+RMSE 3.165
+Observation
+RGB-D video
+and measured
+contact force
+HapTwin
+(Ours)
+learned
+resistance law
+VisionForce
+force predicted
+from RGB
+AssetGen
+priors from
+appearance
+SysID
+offline
+regression
+VideoTwin
+control
+springs
+t = 2.3 s
+Microwave
+open
+hinge friction
+and a latch
+t = 6.6 s
+0
+2
+4
+force (N·m)
+3 s
+4 s
+Δq 0.6°
+RMSE 0.286
+Δq 0.1°
+RMSE 1.767
+Δq 33.9°
+RMSE 2.023
+Δq 5.1°
+RMSE 0.566
+Δq 34.7°
+RMSE 2.107
+t = 2.5 s
+Laptop
+open
+friction
+and gravity
+t = 7.8 s
+0
+1
+2
+force (N·m)
+3 s
+4 s
+5 s
+6 s
+Δq 0.4°
+RMSE 0.073
+Δq 0.0°
+RMSE 0.401
+Δq 5.7°
+RMSE 0.274
+Δq 5.7°
+RMSE 0.148
+Δq 5.7°
+RMSE 0.936
+t = 2.3 s
+Oven
+open
+gravity and
+a return spring
+t = 7.4 s
+0
+.5
+1
+force (N·m)
+3 s
+4 s
+5 s
+Δq 0.1°
+RMSE 0.086
+Δq 0.1°
+RMSE 0.474
+Δq 0.1°
+RMSE 0.401
+Δq 1.0°
+RMSE 0.243
+Δq 6.4°
+RMSE 0.413
+t = 1.3 s
+Drawer
+open
+friction and a
+soft-close damper
+t = 7.7 s
+0
+10
+20
+force (N)
+2 s
+4 s
+6 s
+Δq 0.0 cm
+RMSE 1.627
+Δq 0.4 cm
+RMSE 6.519
+Δq 0.0 cm
+RMSE 6.828
+Δq 0.0 cm
+RMSE 4.197
+Δq 1.1 cm
+RMSE 12.589
+observed pose of the moving part
+joint error Δq at this frame
+measured force
+predicted force
+force error
+Figure 7. Qualitative results on all nine takes. As in Fig. 5, we visualize the open-loop rollout at the end of the take and the generalized
+contact force of each method, here on the five closing takes (top) and the four opening takes (bottom). The RMSE values are those of
+Tab. 1. On drawer open, the force predicted by VideoTwin oscillates between −23 and 20 N, and its curve is cut at the lower edge of the
+tile.
+16
+
+
+Table 5. Motion and appearance on twin reconstruction. AAE, CD-m, and PSNR of the open-loop rollout of each method and of the
+ablations (E) and (F) on the nine takes of Tab. 1. AAE in degrees (cm for the drawer), CD-m in mm, and PSNR in dB. The best value of
+each take is in bold.
+Microwave
+Laptop
+Oven
+Drawer
+Metric
+Method
+close 1
+close 2
+open
+close
+open
+open
+close
+close
+open
+AAE↓
+(A) VisionForce
+0.19
+0.23
+0.17
+0.42
+0.37
+0.21
+0.52
+0.19
+0.69
+(B) AssetGen
+0.61
+5.10
+9.87
+6.14
+1.68
+31.48
+27.17
+2.69
+18.73
+(C) SysID
+6.54
+2.35
+3.98
+5.37
+1.29
+0.66
+10.49
+0.27
+1.95
+(D) VideoTwin
+15.62
+18.63
+20.61
+63.02
+22.37
+2.78
+10.32
+10.69
+2.32
+(E) MANOContact
+1.42
+0.63
+0.80
+1.47
+2.35
+0.63
+1.16
+0.93
+2.72
+(F) ConstantLaw
+0.61
+4.75
+9.39
+1.80
+1.37
+31.06
+27.26
+1.64
+15.92
+HAPTWIN (Ours)
+0.16
+0.14
+0.72
+0.27
+0.40
+0.28
+0.13
+0.14
+0.39
+CD-m↓
+(A) VisionForce
+4.47
+4.69
+4.14
+7.47
+8.38
+4.94
+5.20
+4.74
+11.10
+(B) AssetGen
+4.51
+17.46
+31.23
+10.74
+7.88
+127.69
+34.85
+28.01
+150.50
+(C) SysID
+14.52
+9.31
+14.93
+9.95
+7.59
+5.23
+16.78
+6.61
+23.49
+(D) VideoTwin
+38.04
+44.68
+75.82
+64.59
+27.43
+8.09
+17.37
+65.88
+27.21
+(E) MANOContact
+6.51
+4.78
+4.88
+6.67
+10.37
+5.34
+5.40
+13.20
+30.48
+(F) ConstantLaw
+4.55
+16.06
+29.49
+7.56
+8.14
+126.38
+34.88
+19.81
+129.66
+HAPTWIN (Ours)
+4.45
+4.77
+4.04
+6.76
+8.27
+5.03
+4.86
+4.56
+9.34
+PSNR↑
+(A) VisionForce
+31.79
+27.71
+33.00
+33.28
+33.30
+27.65
+26.01
+23.77
+23.26
+(B) AssetGen
+30.81
+24.89
+28.33
+31.82
+32.56
+21.40
+22.60
+22.32
+19.79
+(C) SysID
+27.40
+25.66
+30.36
+31.70
+32.71
+27.64
+24.19
+23.87
+22.87
+(D) VideoTwin
+23.29
+22.39
+26.48
+28.38
+29.22
+26.98
+22.58
+20.72
+22.51
+(E) MANOContact
+29.83
+27.81
+32.26
+33.01
+32.70
+27.48
+25.87
+23.71
+22.25
+(F) ConstantLaw
+31.08
+25.06
+28.79
+32.83
+32.74
+21.47
+22.42
+23.02
+20.24
+HAPTWIN (Ours)
+31.83
+27.70
+33.15
+33.32
+33.27
+27.62
+26.08
+23.86
+23.24
+for the drawer) and differences of at most 1.8 mm in CD-
+m and 0.2 dB in PSNR (Tab. 5), while the force RMSE of
+VisionForce is 4.0× to 10.7× ours (Tab. 1). On the
+three microwave takes, its predicted force peaks at 0.87–
+1.08 N·m against measured peaks of 1.81–3.32 N·m, so a
+twin can replay the video and still miss the resistance of the
+latch.
+With one twin per take, the learned laws reproduce the
+resistance of all four mechanisms, the latch, the friction
+hinge, the return spring, and the soft-close damper: the pre-
+dicted force follows the measured force with r = 0.93–
+1.00 on the closing takes and r = 0.89–0.99 on the opening
+takes, and the part ends within 0.6◦(0.7 cm for the drawer)
+of the observed pose (Fig. 7). In microwave close 2, the
+door does not close and swings back open after the hand re-
+leases it, and our twin follows this free motion with an AAE
+of 0.14◦, so the learned law also reproduces the motion of
+the released part.
+SysID comes closest to our force, yet its rollout drifts,
+with an AAE above 1◦(1 cm for the drawer) on seven of
+the nine takes. On oven close, its force correlates with the
+measured force at r = 0.88 while the door ends 33◦from
+the observed closed pose (Fig. 7), so a law that fits the mea-
+sured force frame by frame can still miss the motion once it
+is integrated.
+With
+the
+contact
+taken
+from
+the
+tracked
+hand,
+VideoTwin ends furthest from the observed pose on ev-
+ery closing take, by up to 136◦on the laptop lid and 43 cm
+on the drawer (Fig. 7), and its springs oppose the hand on
+Table 6. Measured force missed by the open-loop rollout. For
+each take, we sum the measured generalized force over the con-
+tact frames C and report the share that falls on frames where the
+predicted force is zero or opposes the hand, averaged over the nine
+takes of Tab. 1. With a pad contact, these are the frames on which
+the pad is off the part.
+Method
+Missed force (%)↓
+(A) VisionForce
+7.2
+(B) AssetGen
+41.0
+(C) SysID
+4.6
+(D) VideoTwin
+34.0
+(E) MANOContact
+9.5
+(F) ConstantLaw
+33.6
+HAPTWIN
+0.7
+frames that carry 34.0% of the measured force (Tab. 6).
+MANOContact keeps the AAE within 2.4◦(2.7 cm for the
+drawer) on every take, yet its pad is off the part on frames
+that carry 9.5% of the measured force, against 0.7% for our
+twin, so the error of the tracked fingertip reaches the force
+as a loss of contact even where the motion is matched.
+AssetGen and ConstantLaw both use constant joint
+parameters, assigned from appearance in the first and
+learned from the measured force in the second, and their
+force RMSEs in Tab. 1 agree within 5% on six of the nine
+takes. Their predicted peaks on microwave open are 0.67
+and 0.83 N·m against the measured 3.32 N·m, and on the
+oven both reach an AAE of 31◦on oven open and leave the
+door 73◦from the observed pose at the end of oven close.
+17
+
+
+AssetGen places the generated dynamics on our joint
+and geometry, and we also roll out the complete generated
+asset, with its own geometry, joint, and range of motion,
+registered to each take and driven by the same finger action
+and fingertip contact. Its force RMSE is 7.7× ours on av-
+erage over the nine takes, against 7.4× for AssetGen in
+Tab. 1, so the force error of this baseline persists with its
+own geometry. The generated oven has no return spring, so
+its door falls open under its own weight, before the hand
+arrives in oven open and after the hand releases it in oven
+close, where it ends more than 80◦from the observed pose.
+With both, the part moves ahead of the finger on frames that
+carry 41.0% and 33.6% of the measured force (Tab. 6). A
+constant law thus misses the latch and cannot hold the oven
+door against gravity whether its parameters come from ap-
+pearance or from the measured force.
+D. The Learned Law Across Simulators
+Setup. For the closing plans of Sec. 4.3, the arm applies the
+planned force to each part at the contact point of its inter-
+action, along the face normal for the hinged parts, at lever
+arms of 35.8 cm, 22.2 cm, and 22.7 cm, and along the joint
+axis for the drawer. We measure the joint coordinate from
+the first frame of the interaction in the closing direction.
+The closed position is the closed stop of the twin, at 58.1◦
+for the microwave, 130.6◦for the laptop, and 47.4 cm for
+the drawer, and for the oven the joint angle at the end of the
+interaction, 73.3◦. A part counts as closed if it reaches this
+position and stays within 1◦(1 cm) of it or beyond it until
+the end of the 1 s without force.
+The simulated Franka arm runs in Isaac Lab [40] with
+Newton [47] at a physics step of 1/600 s.
+Its Cartesian
+impedance controller keeps the end effector on the part at
+the contact point while the arm adds the planned force. The
+arm executes every plan twice, once on the twin (Ours) and
+once on a standard joint in Newton with our reconstructed
+kinematics, joint limits, and learned resistance law. On the
+twin, our simulator integrates Eq. (2) in step-by-step co-
+simulation with the arm, and the two exchange the end-
+effector state and the contact force at every step. In Newton,
+the MuJoCo solver simulates the joint and its contact with
+the end effector.
+We repeat the comparison on the twins of the opening
+takes microwave open, laptop open, oven open, and drawer
+open, where the arm opens the part with a grasping tool. We
+again plan with wf ∈{0.1, 1, 10} on each twin and execute
+every plan on the twin (Ours) and on the standard joint in
+Newton.
+CEM planner. A plan is a force profile Fplan(t) at the con-
+tact point, given by nine values at equal intervals over the
+4 s with linear interpolation. We optimize these values by
+CEM on rollouts of Eq. (2), in which the arm is a point
+mass at the end effector with the inertia of the arm along
+Table 7. Per-plan results of Tab. 2. Each plan (force penalty
+weight wf) is executed on the twin in our simulator (Ours) and on
+a Newton [47] joint with its learned law, and all 12 plans close the
+part in both simulators. We report the peak contact force in both
+simulators, the AAE and the largest difference of the joint coordi-
+nate (◦, cm for the drawer), and the RMSE of the generalized force
+(N·m, N for the drawer) between them. Both force columns cover
+the frames before the part closes.
+Peak force (N)
+Joint coord. diff.
+Force diff.
+Object
+wf
+Ours
+Newton
+AAE↓
+Max↓
+RMSE↓
+Microwave
+10
+6.23
+6.09
+0.07
+0.20
+0.03
+1
+6.26
+6.14
+0.10
+0.29
+0.03
+0.1
+5.94
+5.68
+0.02
+0.12
+0.05
+Laptop
+10
+3.02
+3.03
+0.27
+1.62
+0.01
+1
+2.91
+2.91
+0.48
+3.82
+0.01
+0.1
+2.77
+2.71
+0.18
+2.05
+0.02
+Oven
+10
+3.12
+3.12
+0.46
+2.06
+0.03
+1
+3.10
+3.10
+1.26
+3.38
+0.04
+0.1
+3.11
+3.11
+0.60
+1.36
+0.09
+Drawer
+10
+6.70
+6.76
+0.06
+0.15
+0.20
+1
+10.01
+9.84
+0.06
+0.20
+0.28
+0.1
+15.70
+15.09
+0.07
+0.30
+0.51
+the planned force. The cost sums four terms, each averaged
+over its frames: the squared error to the closed position in
+the 1 s without force and the squared coordinate past the
+closed position, both in degrees (cm for the drawer), the
+squared error to the closed position during the 4 s of the
+plan in units of the stroke, and wf times the squared force
+in units of 10 N. Every plan also has to close the part with
+90% of its force. A larger wf gives a slower plan: on the
+laptop, the peak planned force falls from 20 N to 7 N and the
+closing time rises from 1.2 s to 3.3 s, while the peak contact
+force stays at 2.8–3.0 N (Tab. 7). The microwave door and
+the laptop lid have no stop at the open position, the joint
+coordinate at the end of the interaction, and the oven door
+falls open under its own weight past 50◦. The arm therefore
+has to slow the part down and stop it at the open position,
+which it can only do with a grasp. An opening plan is thus
+the trajectory of the grasped contact point to the open posi-
+tion, given by nine values over the 4 s as for closing. The
+cost has the same four terms, and wf now weighs the force
+that the arm applies along this trajectory.
+Results. The transfer reported in Sec. 4.3 holds for each
+of the twelve plans (Tab. 7). The motion is the same up
+to a small time offset: the part reaches the closed position
+in the two simulators at most two frames of 1/30 s apart,
+which accounts for the largest differences of the joint coor-
+dinate, up to 3.8◦at 47–67◦/s. Before the part closes, the
+force RMSE between them is 1–3% of the largest gener-
+alized force of the plan on the microwave, the laptop, and
+the drawer and 4–13% on the oven, and the peak forces in
+Newton stay within 5% of those in our simulator, so the
+force-aware planning result of Sec. 4.3 holds in Newton as
+18
+
+
+Table 8. Cross-simulator comparison on the opening interac-
+tions. Each opening plan (force penalty weight wf) is executed
+in our simulator (Ours) and in Newton, and all 12 plans open the
+part in both simulators. We report the same quantities as in Tab. 7,
+and both force columns cover the frames before the part reaches
+the open position.
+Peak force (N)
+Joint coord. diff.
+Force diff.
+Object
+wf
+Ours
+Newton
+AAE↓
+Max↓
+RMSE↓
+Microwave
+10
+9.92
+9.93
+0.00
+0.07
+0.05
+1
+10.02
+10.04
+0.00
+0.05
+0.05
+0.1
+10.69
+10.69
+0.00
+0.00
+0.01
+Laptop
+10
+6.26
+6.28
+0.00
+0.03
+0.01
+1
+6.41
+6.43
+0.00
+0.03
+0.01
+0.1
+6.67
+6.67
+0.01
+0.04
+0.01
+Oven
+10
+2.78
+2.78
+0.03
+0.20
+0.09
+1
+2.82
+2.82
+0.07
+0.38
+0.28
+0.1
+3.71
+3.71
+0.03
+0.04
+0.00
+Drawer
+10
+16.97
+18.11
+0.02
+0.17
+0.69
+1
+22.07
+22.79
+0.02
+0.14
+0.55
+0.1
+29.68
+30.23
+0.01
+0.11
+0.55
+well. Without the arm, under the finger action of its take,
+the Newton joint follows the integration of Eq. (2) with a
+mean difference of at most 0.03◦on the hinged parts and
+0.17 cm on the drawer, so a standard joint reproduces the
+learned law itself.
+All twelve opening plans open the part and keep it open
+in both simulators, reaching the open position at most one
+frame apart, with peak forces within 0.02 N on the hinged
+parts and 7% on the drawer (Tab. 8). Before the part reaches
+its end position, the force RMSE between them is at most
+6% of the largest generalized force of the plan, against at
+most 13% for closing, except for the oven plan of wf = 1
+(18%), which holds the door at rest for about 1 s on its way.
+Both simulators also agree on how each mechanism shapes
+the force: the microwave door leaves its latch at 9.9–10.7 N
+at every wf, the arm brakes the oven door with 5.7–5.8 N
+past 50◦, and the peak force on the drawer falls from 30 N to
+17–18 N as wf rises from 0.1 to 10. The laws learned from
+the opening takes thus act as simulator-independent joint
+models as well, also under braking, and plans optimized on
+these twins transfer to Newton.
+E. Generalization to an Unseen Contact Point
+Setup. The CP1 interaction covers 58◦of door travel and
+the CP2 interaction the last 36◦of it, and we align the joint
+angles of the two at the closed stop, a shift of 22.0◦. In ev-
+ery test, the two twins share one joint model, with its iner-
+tia, gravity, joint limits, and lever arm, and differ only in the
+learned law, so each difference between them traces back
+to the law. This joint model is that of the replayed inter-
+action in the human replay and that of the CP2 interaction
+under the robot plans. Over the first 22◦of the replay at
+Table 9. Practical cost. Wall-clock time of the full pipeline on one
+interaction per object, from the recorded streams to the twin with
+its learned law, on one NVIDIA RTX 5090. Times in minutes,
+with the resistance law trained for 1000 steps on every object.
+Microwave Laptop Oven Drawer
+close 2
+open
+close
+close
+Mean
+Interaction (s)
+10.5
+7.8
+5.8
+8.0
+8.0
+Cameras
+3
+3
+3
+1
+Preprocessing
+27.0
+14.7
+13.7
+6.4
+15.4
+masks and point tracks
+21.3
+10.2
+10.2
+5.0
+11.6
+joint and part labels
+3.3
+1.9
+1.9
+0.5
+1.9
+hand fit
+2.4
+2.6
+1.6
+0.9
+1.9
+Initial twin
+42.4
+19.6
+23.6
+32.9
+29.6
+generated meshes
+30.6
+9.3
+13.8
+25.0
+19.6
+Gaussians and particles
+11.8
+10.4
+9.8
+8.0
+10.0
+Resistance law
+27.0
+26.4
+26.3
+23.4
+25.8
+Total
+96.4
+60.7
+63.6
+62.8
+70.9
+Peak GPU memory (GB)
+24.4
+19.3
+19.8
+22.2
+21.4
+CP1, which the CP2 interaction does not cover, the law of
+T2 keeps the friction at the end of its range and applies no
+conservative torque. The simulated arm, its controller, and
+the step-by-step co-simulation are those of Sec. D, with the
+planned force along the face normal of the door at CP1 or
+CP2, and we compare the force before the door reaches the
+stop.
+CEM planner. The CEM planner of Sec. D optimizes a
+force profile Fplan(t) over 4 s on one twin, and its cost is
+the angle error to the closed stop, at 36.5◦, at the end of the
+episode plus wf = 1 times the squared force.
+Results. Under the robot plans of Tab. 3, the two twins
+differ by 0.09–0.44◦in door angle and by 0.15–0.20 N·m
+in generalized force, the level at which they reproduce the
+measured interactions in the human replay (0.11–0.86◦and
+0.06–0.23 N·m), so either twin can plan at both contact
+points. The lowest force correlation of Tab. 3, r = 0.84,
+comes from a time offset at the latch. At CP2, the plan
+optimized on T1 carries the door through the latch at about
+55◦/s, and the door of T2 reaches the latch 27 ms later, while
+the two latch peaks differ by 10%. At the latch, the peak of
+T2 is 10–15% higher than that of T1 at both contact points,
+in line with the measured peaks of the two interactions,
+2.40 and 2.78 N·m, which the twins reproduce with 2.37
+and 2.69 N·m. Each law thus carries the latch torque of its
+own interaction to the unseen contact point, where the lever
+arm sets the contact force, which confirms that the learned
+joint dynamics are independent of the contact point.
+F. Practical Cost
+Table 9 lists the cost of Sec. 4.5 per object and per stage,
+timed on a workstation with one NVIDIA RTX 5090 and an
+AMD Ryzen 9 9950X that runs one job at a time. We cali-
+brate the cameras once per session with a ChArUco board,
+19
+
+
+and for each interaction the user provides a text prompt of
+the object for the segmentation, the joint type, the finger
+that carries the sensor, and the frame of each object state
+for the generated meshes. The reconstruction takes 71 min
+on average, between 61 and 96 min, and at most 24 GB of
+GPU memory. Preprocessing grows with the length of the
+interaction and the number of cameras, from 6 min for the
+drawer with one camera to 27 min for the longest interac-
+tion. The initial twin depends on the generated meshes,
+which take 9 to 14 min for one state of the object and 25 to
+31 min when we generate the open and the closed state and
+compose them. We time the resistance law at 1000 steps on
+every object, where it takes 23 to 27 min. For the action of
+one frame at 30 Hz, our particle simulator returns the mo-
+tion and the contact force of the microwave twin in 42 ms,
+with 19,283 particles at a step of 0.21 ms, and rendering the
+0.5 to 1.7 million Gaussians of a twin at 848 × 480 pixels
+takes 2 to 5 ms more. A single rollout of Eq. (2) takes 4 ms
+per frame on the CPU, and 1024 rollouts of 5 s run as one
+batch in 1.6 s. One plan of the CEM planner in Sec. D eval-
+uates 40,960 such rollouts, 40 iterations of 512 samples at
+two force scales, in 63 to 91 s.
+20

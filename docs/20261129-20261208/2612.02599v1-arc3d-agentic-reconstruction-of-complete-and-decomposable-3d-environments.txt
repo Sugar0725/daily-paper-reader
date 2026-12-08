@@ -1,0 +1,2305 @@
+ARC3D: Agentic Reconstruction of Complete and Decomposable 3D
+Environments
+Nicol´as Ugrinovic
+Xiaoxuan Ma
+Takaaki Shiratori
+Kris Kitani
+Carnegie Mellon University
+Real frame
+Reconstruction
+Mesh instances
+BEV
+Figure 1. Complete and decomposable driving scene reconstruction. From multi-view videos and LiDAR, ARC3D reconstructs every
+object as a distinct mesh with complete geometry. Our reconstruction aligns with the input frames across cameras and provides instance-
+level meshes. Visualization from BEV shows that our method leads to more complete geometry compared to prior work [15].
+Abstract
+Reconstructing an outdoor driving scene requires assem-
+bling partially observed buildings, vehicles, and street ob-
+jects into a coherent 3D world. We propose ARC3D, in
+which an LLM agent reconstructs such scenes from multi-
+view video and LiDAR as scene models that are complete,
+with geometry extending beyond the visible surfaces, and
+decomposable into separate object instances. Our key con-
+tribution is an agentic harness (i.e. a controller) that runs
+an LLM agent in a build–audit–fix loop, using a toolkit of
+predefined tools and a parametric scene representation, in
+which each object is described by a specification: a short
+list of values that determine its shape and placement. To
+build the scene, the agent measures each object with these
+tools (e.g. a vehicle’s height from LiDAR) and writes the
+values into its specification, which a deterministic builder
+converts into a separate mesh. Because each mesh is gen-
+erated in full from these values rather than fitted to the vis-
+ible surfaces, it includes unobserved parts (e.g. building’s
+roof and rear). The scene is then audited by explicit checks
+that detect physical errors, such as floating vehicles, and
+mismatches with the input frames. Finally, the agent fixes
+the failing objects by adjusting their specifications, and the
+loop repeats until all checks are passed or an iteration bud-
+get is exhausted. This results in scene models that are com-
+plete and decomposable. To evaluate completeness despite
+the lack of complete geometric ground truth, we augment
+nuScenes and KITTI-360 with building layouts from open
+map data. Experiments on these datasets and SS3DM show
+that ARC3D recovers more complete geometry than exist-
+ing reconstruction methods and, compared to a general-
+purpose coding agent, places objects more plausibly and
+aligns better with the input frames. Project page: https:
+//nicolasugrinovic.github.io/ARC3D/
+1. Introduction
+Reconstructing an outdoor driving scene requires assem-
+bling partially observed buildings, vehicles, and street ob-
+1
+arXiv:2612.02599v1  [cs.CV]  1 Dec 2026
+
+
+jects into a coherent 3D world. Given calibrated multi-view
+video, LiDAR, and camera poses, we aim to reconstruct a
+scene that is complete, with geometry beyond the visible
+surfaces, and decomposable into separate object instances,
+while agreeing with the observations and satisfying physi-
+cal constraints, such as vehicles resting on the road. To this
+end, we introduce ARC3D, in which an LLM agent coor-
+dinates specialized vision and geometry tools to build and
+refine the scene object by object (Fig. 1).
+A complete scene model must include plausible ge-
+ometry for the parts of objects that the observations do
+not reveal (i.e. amodal reconstruction [50]).
+In driving
+scenes, images and LiDAR may densely cover a build-
+ing’s facade, while its roof and rear remain unseen. Ex-
+isting driving-scene methods fit the scene to these mea-
+surements [9, 15, 33, 35, 63, 67], recovering accurate ge-
+ometry where observed but leaving hidden regions empty
+(Fig. 1). Completing these regions requires knowledge of
+object structure beyond the measurements, and the result is
+a plausible estimate rather than the true hidden shape. Gen-
+erative 3D models learn such knowledge [7, 52, 53], but
+are trained mostly on small, isolated objects and transfer
+poorly to large, partially observed structures such as build-
+ings. ARC3D instead completes each object from its mea-
+sured parts and the agent’s knowledge of how such objects
+are built, e.g. adding a roof and rear to an observed facade.
+A decomposable scene represents buildings, vehicles,
+and street elements as individual objects whose geometry
+and placement can be refined separately.
+Objects are a
+natural unit for describing the world and convenient vari-
+ables for optimization: a vehicle has a position, orientation,
+and dimensions that can be checked against the road and
+nearby objects. Some driving-scene methods reconstruct a
+single fused surface [15, 33, 35], which offers no such vari-
+ables. Others separate moving actors from a static back-
+ground [9, 63, 67], but buildings and street elements remain
+fused, and actors are represented by 3D Gaussians that lack
+a well-defined surface for checking contact or intersection.
+ARC3D instead reconstructs every object, including static
+ones such as buildings and street elements, as a separate
+mesh with a well-defined surface and an explicit position,
+orientation, and dimensions, making such checks possible.
+Building such a scene from sparse observations involves
+deciding what objects are present, which measurements to
+obtain, and how to resolve inconsistencies between them.
+For example, one must recognize a partially occluded shape
+as a parked car, measure the street height from LiDAR, and
+lower a car that floats above the road. Such a sequence
+of decisions draw on common-sense knowledge about ob-
+jects in 3D space, which LLM agents have shown to pos-
+sess [21, 30, 51, 55, 61, 65]. Prior methods target individ-
+ual objects, bounded indoor scenes, or single images, and
+often compose scenes from retrieved assets that match the
+observations. In contrast, our agent makes a sequence of de-
+cisions for reconstructing large outdoor scenes captured in
+multi-view video, using specialized tools to measure and fit
+geometry, grounding its process in observations (e.g., video,
+LIDAR).
+Given a set of observations, ARC3D first identifies the
+scene objects (e.g., cars, bulding, trees, etc.) and estimates
+their geometry and placement using a toolkit of specialized
+perception, measurement, and modeling operations (Fig. 2).
+The agent then writes a specification for each object: a short
+list of values that determine its shape and placement. For a
+building, for example, these are its footprint, height, and fa-
+cade appearance; for a vehicle, its position, orientation, and
+size. A deterministic builder converts the specifications into
+separate object meshes, so the agent only estimates these
+values and never writes the code that creates the meshes.
+The assembled scene is audited by checks on geometry and
+placement, such as road contact and object overlap, and by
+comparing rendered previews with the input frames. The
+agent then fixes each object that fails a check by adjusting
+the values in its specification, e.g. reducing the footprint of
+a building that overlaps its neighbor. A harness, i.e. a con-
+troller that runs the agent and its tools, repeats this build–
+audit–fix loop until all checks pass or the iteration budget is
+exhausted.
+We evaluate on nuScenes, KITTI-360, and SS3DM in
+terms of building layout coverage, physical plausibility, and
+agreement with the input images. Since these datasets pro-
+vide no ground truth for the unobserved parts of buildings,
+we augment nuScenes and KITTI-360 with footprints and
+heights from open map data [10, 27]. Across all datasets,
+ARC3D achieves the best F-Score and Chamfer distance,
+with height errors close to the lowest.
+Methods that fit
+the observations directly attain higher precision on ob-
+served surfaces and better background alignment, but re-
+cover less of the scene. Compared to a general-purpose
+coding agent [39] without our toolkit and harness, ARC3D
+places objects more accurately, produces more detailed ge-
+ometry, and aligns better with the input frames. Ablations
+show that the toolkit grounds object dimensions in measure-
+ments, whereas the refinement loop mainly reduces physi-
+cal errors and improves image alignment. In summary, our
+contributions are:
+• A hybrid reconstruction framework in which an LLM
+agent coordinates specialized vision and geometry tools
+through structured object specifications, yielding com-
+plete and decomposable driving scenes.
+• A build–audit–fix procedure that refines object geome-
+try and placement using measurements, explicit physical
+checks, and comparison with the input frames.
+• Building-layout references for nuScenes and KITTI-360
+derived from open map data, which enable evaluating
+building extents beyond the observed surfaces.
+2
+
+
+2. Related works
+3D reconstruction of driving scenes. Driving-scene recon-
+struction methods fall into three families. Neural rendering
+methods [12, 15, 40, 42, 45–47, 49, 54, 57, 59] model the
+scene as an implicit field, yielding smooth surfaces but a
+single mesh without separate instances. Gaussian splatting
+methods [6, 8, 9, 14, 16, 19, 24, 35, 41, 56, 58, 63, 67]
+achieve photorealistic novel views and can separate ob-
+ject instances, but optimize for appearance, so clean sur-
+faces are hard to recover. Surface-oriented Gaussian meth-
+ods [22, 33] recover more accurate meshes, yet still as a
+single surface.
+All three recover only what is observed,
+leaving unseen regions incomplete. In contrast, our LLM
+agent reconstructs each object as a complete, separate mesh
+grounded in image and LiDAR measurements, including re-
+gions never observed.
+Amodal reconstruction Amodal scene reconstruction aims
+to recover the complete geometry of every object, in-
+cluding its occluded or unobserved parts, as separate in-
+stances that together compose the scene. Methods in this
+line [2, 20, 28, 37, 38, 50, 60, 64] complete partially ob-
+served objects by leveraging 3D generative priors such as
+[7, 29, 31, 52, 53, 62], but mostly target individual objects or
+indoor scenes. Mira-Scene [44] improves layout estimation,
+enabling the reconstruction of entire scenes, but is limited
+to a single view. Inspired by these works, we aim to bring
+amodal reconstruction to large outdoor driving scenes, fully
+recovering each object from multi-view videos and LiDAR.
+Agentic systems. Recent 3D modeling methods use LLM-
+or VLM-based agents that write and iteratively refine pro-
+grams executed in a graphics engine or simulator, building
+either individual objects [65] or entire scenes [21, 55, 61].
+Since their output is an explicit program, the resulting
+scenes are compact, instance-level, and editable. However,
+these methods are limited to objects, single images [30], or
+bounded indoor scenes, and often compose scenes from re-
+trieved or procedural assets that only loosely match the ob-
+servations. In contrast, our agent is grounded in multi-view
+images and LiDAR and iteratively refines them against the
+observations, extending agentic reconstruction to large out-
+door driving scenes.
+3. Method
+Given a multi-view RGB video V of a large urban scene, Li-
+DAR scans L, and on-device logs G (ego poses and camera
+calibration), our goal is to reconstruct the scene S as a set of
+distinct object instances O = {Oi} (e.g. buildings, vehicles,
+street objects), each with complete geometry, rather than
+a single monolithic mesh or point cloud. Fig. 2 illustrates
+our agentic framework, which consists of three components.
+First, a parametric scene representation (Sec. 3.1) lets the
+agent specify each object’s layout, geometry, and appear-
+ance without handling how the meshes are built. Second,
+a toolkit (Sec. 3.2) provides the agent with tools to per-
+ceive, create assets, and refine the scene. Third, a harness
+(Sec. 3.3) that drives the agent through a build–audit–fix
+loop resulting in a scene with complete and decomposable
+geometry while preserving visual consistency.
+3.1. Scene Representation
+Building on the observation that the complete geometry of
+many driving-scene objects can be largely determined by a
+small set of measurable parameters, we represent the scene
+through such parameters rather than through raw geome-
+try. This also decouples what the scene contains from how
+it is built: the scene is represented by per-object specifica-
+tion files (specs) and a recipe file (recipe) (see Fig. 2).
+Each spec si describes an object Oi by its parameters, i.e.
+geometry, size, orientation, texture, and placement in the
+world frame, or by a reference to a complete mesh for ob-
+jects that are hard to parametrize, such as vehicles. Since
+the builder generates each object in full from its spec, un-
+observed parts are completed as well, which yields amodal
+reconstruction by design. Specs are versioned: rather than
+overwriting a spec, every edit creates a new version s(v)
+i
+,
+so earlier states can be compared or restored. The recipe
+R selects one version per object, defining the scene assem-
+bled in a given iteration. The agent only edits specs and
+recipe; a deterministic builder then converts them into a
+Blender scene, and the agent never writes Blender code di-
+rectly. Mathematically, the recipe R(k) selects one version
+v(k)
+i
+per object at iteration k, and a deterministic builder B
+assembles the corresponding scene:
+S(k) = B
+ R(k)
+,
+R(k) =
+
+s
+(v(k)
+i
+)
+i
+ Oi ∈O
+	
+.
+(1)
+This keeps the agent’s reasoning at the level of scene se-
+mantics and restricts edits to a validated schema, on which
+the toolkit (Sec. 3.2) and harness (Sec. 3.3) operate.
+3.2. Toolkit
+An LLM agent can decide what a scene contains, but it
+struggles to read dense 3D data such as LiDAR directly
+and must rely on ad-hoc code, which is brittle (Tab. 2). We
+therefore provide the agent expert tools (see (a) in Fig. 2) for
+perception, asset creation, and refinement. Perception and
+asset creation are backed by locally deployed feed-forward
+models [5, 7, 23] invoked as tools.
+Perception.
+Perception tools turn the video V and LiDAR
+L into measurements that the agent writes into the specs.
+General tools answer questions about any part of the scene:
+the agent can view the relevant frames, measure a height or
+slope from the LiDAR points in a region, or lift an image
+3
+
+
+(a) Toolkit
+(b) Harness
+Scene Perception
+Build - Audit - Fix loop
+Delivery
+build( )
+Create scene with 
+Blender scripts
+audit( )
+Pass/fail checks and 
+reports
+render( )
+Video from .blend file using Blender.
+.blend
+fix( )
+Create new spec version
+fails
+list_objects( )
+Specs
+Audit preview
+Rendered video
+passes
+Scene mesh S
+Outputs
+create_objects( )
+Scene Representation
+Specs si
+Recipe R
+1
+2
+3
+Inputs
+LiDAR L  +  Logs G
+Multi-view video V
++
+Asset Creation
+● vehicle_mesh()
+●road_mesh()
+●textures()
+Perception – General
+●look(frames)
+●lidar(profile | ground)
+●triangulate(pixels)
+●buildings
+●street and road
+●vehicles
+Perception – Specialized
+Local Models
+●SAM3(frames)
+●MapAnything(frames)
+●SAM3D(object mask)
+problems.md,
+previews.jpg
+List all objects in the scene
+Objects into specs files
+finalize( )
+Completed scene reconstruction
+{"id": "building_001",
+"front_xy":[101.0, -64.6],
+"w_d_h_m":[15.1, 29, 24.4],
+"floors": 6, "bays": 4,
+"style": "ornate",
+"evidence":"LiDAR+photos"}
+objects.json (O)
+Refinement
+● align()
+●street_align()
+●support_fit()
+si(0)
+S(k)
+si(v), R(k+1)
+Figure 2. Method overview. (a) The toolkit (Sec. 3.2) provides reusable functions for perception, asset creation, and refinement, backed
+by local models. (b) The harness (Sec. 3.3) takes video V , LiDAR L, and logs G as input. In scene perception, the agent lists all objects
+O and writes their initial specs (Sec. 3.1). In the build–audit–fix loop, the specs and recipe R are built into a Blender scene and audited; on
+failure, the agent fixes the specs using the reports and previews. Once all checks pass, delivery renders and packages the final scene.
+pixel to 3D. Specialized tools return category-specific mea-
+surements for buildings, vehicles, and the street and ground,
+e.g. building footprints and heights. Additional tools esti-
+mate the sky appearance and sun position so that rendered
+shadows are consistent.
+Asset Creation. The builder generates most objects pro-
+cedurally from their specs; asset creation tools cover
+what procedural generation cannot.
+Vehicles are recon-
+structed from the input frames with SAM3D [7], then sim-
+plified, textured, and scaled to their measured dimensions,
+which yields more realistic vehicles than procedural mod-
+els (Fig. 5). The road and ground surface is meshed directly
+from the LiDAR, and later also serves as the support surface
+for refinement. For procedural assets, mainly buildings, a
+texture tool generates small tileable images referenced in
+the specs.
+Refinement. Unlike perception tools, refinement tools op-
+erate on the existing specs and the built scene. These are
+meant to improve both an object’s alignment with the input
+video frames and its physical plausibility when placed on
+the scene. They fit an object’s pose and size to its image
+masks and the reconstructed ground, constrained by the Li-
+DAR points, for instance to align vehicles and street objects
+with their masks or rest a vehicle on the road. The agent
+writes the corrected values as a new specs version and
+reruns these tools whenever the audit flags a related error
+(Sec. 3.3). Please refer to Supp. Sec. A.1 for the complete
+list of tools and their description.
+Local Models. Perception and asset creation tools are as-
+sisted by locally deployed feed-forward models. Some op-
+erations require special information or functionality that ex-
+isting models can readily provide, and thus do not need to
+be carried out by the agent. The agent invokes these mod-
+els through toolkit commands, only on the frames and/or
+objects it needs. For example, a segmentation model seg-
+ments anything the agent can name, such as sidewalks, me-
+dians, or traffic signs, which LiDAR does not separate. We
+refer to these models as local models. Specifically, we use
+three models: SAM3 [5] for segmentation; SAM3D [7] re-
+constructs a textured vehicle mesh from a single view; and
+MapAnything [23] predicts metric depth where LiDAR has
+no returns.
+3.3. Harness
+Given the inputs V , L, and G, the harness drives the agent
+from raw data to a delivered scene S (see (b) in Fig. 2).
+It consists of three stages: (i) scene perception, (ii) the
+build–audit–fix loop, and (iii) delivery. The harness lever-
+ages the agent’s capabilities where nuanced judgment is
+needed, namely perceiving, authoring, and fixing objects
+in the scene (list objects, create objects, and
+fix), and frees it from repetitive, deterministic tasks, i.e.
+building the Blender scene, running the audit checks, and
+rendering the final output. At its core, the build–audit–fix
+4
+
+
+loop iteratively corrects the scene until it passes the audit.
+Scene Perception.
+This stage turns the inputs into
+the initial scene description, i.e. the object specs s(0)
+i
+(Sec. 3.1), through two consecutive agent steps.
+First,
+list objects inspects all frames of the input video and
+lists every observed object in O. Then, create objects
+launches three sub-agents in parallel, one per object cat-
+egory: buildings, vehicles, and street (sidewalks, poles,
+signs, vegetation, etc.) and road. Each sub-agent uses the
+specialized perception tools (Sec. 3.2) to measure the posi-
+tion, size, shape, style, and color of its objects, and writes
+them into their initial specs. To keep its context focused,
+each sub-agent receives only a short core guide with the
+rules shared by all stages, plus specific instructions for its
+own category. These specs are then corrected as needed
+in the build–audit–fix loop.
+Build–Audit–Fix Loop. The loop is meant to ensure phys-
+ical validity and metric accuracy (height), while promot-
+ing alignment with image evidence. Each iteration k of the
+loop builds a scene version S(k) from the current specs s(k)
+i
+and recipe R(k), audits it, and fixes the flagged errors, until
+the audit passes and the previews match the input frames.
+First, the build step first validates that the specs are well-
+formed, then expands the recipe into a fixed, ordered list of
+Blender modules, each reading its attached specs to gener-
+ate shapes from parameters, load precomputed meshes, or
+apply texture tiles. The result is saved as a .blend file.
+Then, the audit step runs a set of automatic checks
+on S(k). Some are hard pass/fail tests that perform phys-
+ical checks and gate delivery (e.g. vehicles resting on the
+road, no intersecting objects), while others are informative
+and provide alignment feedback to the agent to improve
+the reconstruction alignment with input frames (e.g. re-
+port IoU w.r.t. estimated segmentation masks). Flagged is-
+sues are compiled into a structured report (problems.md)
+that lists the failing checks per object, worst first, to-
+gether with each error’s typical cause and usual fix. Since
+some errors cannot be measured automatically, such as
+building appearance, materials, or missing and misclas-
+sified objects, the audit also renders low-resolution pre-
+views (previews.jpg) of keyframes from each camera
+beside the corresponding input frames (see Fig. 2(b) and
+Supp. Sec. A.2).
+Finally, in the fix step, the agent works through
+problems.md and previews.jpg, traces each prob-
+lem back to the spec values that caused it, and corrects
+them, either with a toolkit tool (e.g. the refinement tools in
+Sec. 3.2) or from its own judgment. Each correction is writ-
+ten as a new spec version (Sec. 3.1), and the agent updates
+the recipe to R(k+1) for the next build until all checks are
+successfully passed or an iteration budget has been reached.
+Delivery. Finally, render renders S(K) from the input
+cameras, and finalize packages the scene and video.
+4. Experimental results
+4.1. Setup
+Baselines. We compare against SOTA methods [9, 15, 33,
+43] for driving scene reconstruction. All methods are eval-
+uated using their publicly available code. Since no prior
+agentic method addresses outdoor driving scenes, we com-
+pare with a general-purpose harness, Codex [39]. It receives
+a single fixed prompt (see Supp. Sec. A.3) and access to
+Blender through MCP. All baselines are provided the same
+inputs as our method: video frames at 2Hz for nuScenes
+and KITTI-360 and 2.5Hz for SS3DM, LiDAR points and
+on-device logs. Some newer methods are not included as
+baselines due to a lack of available public code.
+Datasets. We evaluate on three driving datasets: the real-
+world nuScenes [4], KITTI-360 [32] and SS3DM [17],
+which is based on CARLA [13]. We use three scenes for
+each and only the front cameras in all cases. For the exact
+scenes and setup used, refer to Supp. Sec. E. Among these
+datasets, only SS3DM provides complete ground-truth ge-
+ometry. Thus, to measure the accuracy of the layout in real-
+world datasets, we augment nuScenes and KITTI-360 with
+external public data [10, 25, 27, 48] which provide building
+footprints and heights (Supp Sec. E).
+Metrics.
+We evaluate layout, physical plausibility, and
+pixel alignment. Layout: after aligning the reference layout
+to the sequence’s LiDAR points with ICP [3], we measure
+building placement and coverage via height absolute error,
+Chamfer distance (CD, in meters), precision (Rec→GT), re-
+call (GT→Rec), and F-Score. Physical plausibility metrics:
+we measure the percentage of invalid contacts of vehicles
+(Veh.) and other objects (Object) with the reconstructed
+ground, i.e. within 0.1 m above or below it, and ground
+penetration (Gnd pen.), i.e. objects sunk deeper than 0.1 m.
+Pixel alignment: we compute the IoU between reference
+masks and masks obtained by reprojecting the reconstructed
+3D points of each class: vehicles (Veh.), all other objects
+(All obj.), and background (Backgr.). For methods without
+instances, we report background IoU only; for nuScenes,
+which lacks GT masks, we use estimated reference masks.
+Please refer to Supp. Sec. B.1 for detailed definitions
+4.2. Implementation details.
+All agents run in the Codex CLI with GPT-6-Astra includ-
+ing the Codex baseline. Each run executes inside a sand-
+box that exposes only the scene’s data, the toolkit and the
+run’s own folder, so an agent can neither reuse earlier re-
+constructions nor modify the input data. The toolkit builds,
+audits and renders every scene in headless Blender 5.2, uses
+SAM3 [5] for segmentation and SAM3D [7] for vehicle
+5
+
+
+Table 1. Comparison with SOTA methods on nuScenes, SS3DM, and KITTI. We report layout accuracy, physical metrics and pixel
+alignment against baselines. “–” denotes not applicable due to the method not producing fully decomposable geometry.
+Method
+Layout
+Physical Metrics (%)
+Pixel Alignment (%)
+Height↓
+CD↓
+F-Score↑Recall↑Prec.↑Veh.↓Object↓Gnd pen.↓Veh.↑All obj.↑Backgr.↑
+nuScenes
+StreetSurf [15]
+7.49
+6.51
+44.2
+32.9
+67.2
+–
+–
+–
+–
+–
+89.7
+OmniRe [9]
+9.78
+7.71
+37.2
+27.2
+59.3
+–
+–
+–
+–
+–
+95.9
+GS-SDF [33]
+12.10
+5.96
+47.3
+35.0
+73.5
+–
+–
+–
+–
+–
+83.2
+GVKF [43]
+8.95
+6.67
+39.5
+34.7
+45.9
+–
+–
+–
+–
+–
+83.7
+Codex (GPT-6 Astra)
+5.25
+5.57
+41.1
+41.2
+41.6
+54.1
+50.2
+37.3
+53.3
+73.0
+89.5
+Ours
+5.60
+3.79
+48.0
+49.7
+47.2
+0.0
+1.0
+0.3
+70.1
+78.6
+94.3
+SS3DM
+StreetSurf [15]
+13.60
+4.98
+46.5
+34.9
+71.6
+–
+–
+–
+–
+–
+96.5
+OmniRe [9]
+11.82
+5.71
+43.0
+30.8
+74.0
+–
+–
+–
+–
+–
+99.3
+GS-SDF [33]
+16.25
+5.09
+46.7
+34.3
+73.7
+–
+–
+–
+–
+–
+87.5
+GVKF [43]
+12.20
+5.10
+47.9
+37.9
+66.3
+–
+–
+–
+–
+–
+83.7
+Codex (GPT-6 Astra)
+15.04
+5.14
+42.2
+35.1
+55.1
+66.7
+70.7
+14.9
+49.0
+54.5
+93.8
+Ours
+7.58
+4.82
+52.4
+44.8
+67.7
+0.0
+1.0
+0.9
+58.5
+54.9
+94.2
+KITTI
+StreetSurf [15]
+4.43
+10.03
+33.3
+20.6
+91.6
+–
+–
+–
+–
+–
+99.1
+OmniRe [9]
+5.70
+10.47
+31.0
+19.6
+82.3
+–
+–
+–
+–
+–
+99.7
+GS-SDF [33]
+8.48
+10.71
+27.5
+16.5
+96.0
+–
+–
+–
+–
+–
+78.8
+GVKF [43]
+6.25
+12.86
+26.9
+18.6
+69.7
+–
+–
+–
+–
+–
+94.6
+Codex (GPT-6 Astra)
+7.57
+8.39
+38.0
+31.2
+62.8
+58.4
+33.3
+28.2
+50.6
+58.4
+97.0
+Ours
+5.31
+7.11
+54.2
+44.9
+70.3
+0.0
+0.0
+0.0
+78.2
+69.7
+96.4
+Table 2. Ablation across main components on nuScenes dataset. Best results are in bold, second best are underlined.
+Method
+Layout
+Physical Metrics (%)
+Pixel Alignment (%)
+Height↓CD↓F-Score↑Recall↑Prec.↑Veh.↓Object↓Gnd. pen.↓Veh↑All obj.↑Backgr.↑
+w/o toolkit
+8.32
+5.08
+40.8
+40.5
+42.2
+0.0
+4.5
+2.9
+66.0
+73.5
+92.0
+w/o loop
+8.05
+4.12
+48.5
+48.8
+48.4
+11.2
+11.3
+7.7
+70.6
+75.2
+92.0
+w/o phys. checks
+6.12
+3.98
+43.9
+43.1
+44.9
+29.2
+15.6
+26.1
+69.2
+77.6
+93.1
+w/o align. feedback
+6.48
+4.38
+46.9
+46.4
+47.7
+0.0
+1.1
+0.3
+68.3
+76.6
+93.0
+Ours
+5.60
+3.79
+48.0
+49.7
+47.2
+0.0
+1.0
+0.3
+70.1
+78.6
+94.3
+meshes. See Supp. Sec. B.2 for more implementation de-
+tails.
+4.3. Comparison with SOTA
+Quantitative Results. Tab. 1 compares our method with
+the baselines. Our method achieves the best overall lay-
+out estimation (F-Score), physical plausibility, and object
+alignment. While StreetSurf, OmniRe, and GS-SDF, attain
+higher precision and background IoU, they fit only the ob-
+served surfaces of each scene, which yields precise but in-
+complete geometry, as reflected in their low recall. In con-
+trast, both Codex and our method successfully reconstruct
+complete geometry, including unobserved regions, by lever-
+aging the agent’s reasoning capabilities. Precision favors
+conservative, partial reconstructions and does not capture
+object completeness. We provide a detailed qualitative anal-
+ysis in Supp. Sec. C.
+The baselines [9, 15, 33, 43] recover a single scene-
+level surface rather than decomposable object geometry, so
+physical metrics cannot be evaluated for them, and only
+OmniRe models moving vehicles as distinct instances, but
+treats static ones as background. Codex produces instance-
+level objects but exhibits wrong contacts and high ground
+penetration. In contrast, our method eliminates vehicle col-
+lisions on all three datasets, substantially reduces object and
+ground penetration, and yields better object alignment (see
+Veh. and All obj. IoU) by benefiting from our harness’s
+build-audit-fix loop and the specific checks in place.
+Qualitative Results Fig. 3 compares our method with
+StreetSurf [15], OmniRe [9], and Codex. For each method,
+we render RGB images and surface normals from the front
+cameras (input views) and from the back cameras, which
+are held out (novel views).
+From input views, Street-
+Surf and OmniRe reproduce the input frames closely in
+RGB, but their normals reveal that geometry is noisy and
+not clearly distinguishable from the background (see cyan
+6
+
+
+Front-view
+Back-view (novel)
+Input
+Ref.
+RGB
+StreetSurf
+Normals
+RGB
+OmniRe
+Normals
+RGB
+Codex
+Normals
+RGB
+Ours
+Normals
+Front left
+Front
+Front right
+Back right
+Back
+Back left
+Figure 3. Comparison of reconstructions. We visualize the reconstructed geometry by different methods, showing both RGB renders and
+the normals for the input view 3 frontal cameras (front-view) and a extreme novel view held out back cameras (back-view). StreetSurf and
+OmniRe produce noisy geometry while Codex produces clean but coarse reconstruction that lacks details. Seq: scene-0230 nuScenes [4].
+boxes). In the novel views, this also becomes visible in
+RGB, where both produce blurry renderings that lose the
+structure of the scene caused by view-dependency nature
+of these reconstruction methods. Codex, in contrast, pro-
+duces complete geometry, but without dedicated tools and
+audit checks, it approximates objects with coarse primitives
+e.g. the pickup truck and buildings. Moreover, it directly
+pastes pixels on top of the geometry without producing real
+texture or details. Our method, with a toolkit that grounds
+object measurements in LiDAR and images and a build–
+audit–fix loop that corrects placement errors, reconstructs
+planar building facades, and detailed vehicle meshes, which
+remain consistent in the novel views. Although our render-
+ings are less photorealistic than those of optimization-based
+methods, our geometry is complete and decomposable into
+instances. Codex results can also look more photorealis-
+tic; however, this results from producing coarse geometry
+and directly projecting input pixels onto it. Fig. 4 shows a
+reconstruction from the input and BEV views showcasing
+the resulting complete geometry: building roofs, vehicles,
+trees, and road markings are reconstructed even though the
+cameras never observe them from above. Please refer to
+Supp. Sec. D and the videos for additional qualitative re-
+sults and comparison with other baseline models.
+4.4. Ablation Study
+We ablate the two main components of our method, the
+toolkit and the build–audit–fix loop as well as the main au-
+dit tools, physical checks and alignment feedback. All ab-
+7
+
+
+Input-view (front)
+Input
+Ours
+RGB
+Normals
+Ours
+BEV (RGB)
+Comp. w/ SOTA
+BEV (Normals)
+Ours
+StreetSurf
+OmniRe
+Figure 4. Comparison of complete geometry. Our method recon-
+struct complete objects which can be seen from BEV while SOTA
+methods only reconstruct visible parts and partial geometry.
+w/o tool
+w/o loop
+Ours
+Input
+RGB
+Normals
+Figure 5. Qualitative ablation. Red boxes highlight difference in
+reconstruction details; green box, difference in collisions.
+lations are run once on each of the three nuScenes scenes
+with the same LLM agent and prompt (see Supp. Sec. A.3).
+Tab. 2 reports their means.
+Toolkit. To ablate the toolkit, we disable the agent’s ac-
+cess to it, while keeping the build–audit–fix loop and the
+audit’s geometric checks and outputs. The agent must there-
+fore perceive and model every object with its own scripts.
+Without the toolkit, performance on all metrics drop. While
+physical metrics drop, it is not substantial as the audit step
+still forces the agent to pass the physical checks before de-
+livering the result. This shows that the toolkit mainly con-
+tributes to produce more accurate layout geometry: without
+its tools, the agent cannot reliably recover building extents
+and heights from raw LiDAR and images alone. Further-
+more, as Fig. 5 shows that the lack of access to SAM3D for
+generating vehicles leads to a less realistic reconstruction.
+Build–Audit–Fix Loop. To ablate the loop, the agent builds
+and audits the scene only once and then delivers it regard-
+less of the audit’s verdict, without previews or fix rounds.
+A single pass already achieves a layout recall and Chamfer
+distance comparable to the full method, since most of the
+layout is determined when the specs are written. However,
+without the loop height error, precision, physical plausibil-
+ity, and all objects (All obj.) IoU all degrade. The loop thus
+mainly corrects the physical and geometric errors that the
+audit detects, such as vehicle contact and building heights.
+Fig. 5 shows that without the loop, objects are not correctly
+placed, e.g., vehicles tend to collide with other objects or
+float in the air, details or objects are missing or not well
+aligned w.r.t. input video.
+Audit Tools.
+To ablate the audit tools, we disable the
+agent’s access to each group of tools meant for physical
+checks and alignment feedback. The ablation shows that
+tools that perform physical checks substantially help to im-
+prove correct vehicle and object contacts and reduce ground
+penetration, while alignment feedback fosters better align-
+ment with the input video frames.
+5. Conclusion
+We presented ARC3D, an agentic harness that reconstructs
+complete and decomposable driving scenes from multi-view
+video and LiDAR. An LLM agent measures each object
+with predefined tools and writes its specification, which
+a builder converts into a separate mesh, while a build–
+audit–fix loop corrects physical errors and improves align-
+ment with the input frames. Experiments on three driving
+datasets show that ARC3D recovers more complete geome-
+try than methods that fit the observations and places objects
+more plausibly than a general-purpose coding agent. We see
+this as a step towards obtaining instance-level digital twins
+of driving scenes.
+Limitations
+Our method relies on a frontier LLM we do
+not control, so reconstructions may vary across runs, al-
+though every accepted scene passes the same audit checks.
+Since most objects are generated procedurally from parame-
+ters, the assets are complete and detailed but simplified, and
+their fine geometry and appearance may deviate from the
+8
+
+
+real scene. Finally, we focus on static structures and tracked
+vehicles, leaving other dynamic actors, such as pedestrians,
+for future work.
+6. Acknowledgment
+The authors would like to thank Yuan Li, Bardienus Duis-
+terhof, Hanz Cuevas Velasquez, and Yehonathan Litman for
+their insightful discussions.
+References
+[1] Anthropic.
+Claude Code.
+https://claude.com/
+claude-code, 2025. Version 2.1.323 with Claude Fable
+5.2 (claude-fable-5-2), effort max. Accessed Novem-
+ber 2026. 12, 14, 15, 17, 20, 21
+[2] Andreea Ardelean,
+Mert
+¨Ozer,
+and Bernhard Egger.
+Gen3DSR: Generalizable 3D scene reconstruction via divide
+and conquer from a single view. In International Conference
+on 3D Vision (3DV), 2025. 3
+[3] Paul J. Besl and Neil D. McKay. A method for registration of
+3-D shapes. Transactions on Pattern Analysis and Machine
+Intelligence (TPAMI), 1992. 5
+[4] Holger Caesar, Varun Bankiti, Alex H. Lang, Sourabh Vora,
+Venice Erin Liong, Qiang Xu, Anush Krishnan, Yu Pan, Gi-
+ancarlo Baldan, and Oscar Beijbom.
+nuScenes: A multi-
+modal dataset for autonomous driving.
+In Conference on
+Computer Vision and Pattern Recognition (CVPR), 2020. 5,
+7, 12, 15, 16, 17, 18, 19, 20, 21, 26
+[5] Nicolas Carion, Laura Gustafson, Yuan-Ting Hu, Shoub-
+hik Debnath, Ronghang Hu, Didac Suris, Chaitanya Ryali,
+Kalyan Vasudev Alwala, Haitham Khedr, Andrew Huang,
+Jie Lei, Tengyu Ma, Baishan Guo, Arpit Kalla, Markus
+Marks, Joseph Greer, Meng Wang, Peize Sun, Roman
+R¨adle, Triantafyllos Afouras, Effrosyni Mavroudi, Kather-
+ine Xu, Tsung-Han Wu, Yu Zhou, Liliane Momeni, Rishi
+Hazra, Shuangrui Ding, Sagar Vaze, Francois Porcher, Feng
+Li, Siyuan Li, Aishwarya Kamath, Ho Kei Cheng, Piotr
+Doll´ar, Nikhila Ravi, Kate Saenko, Pengchuan Zhang, and
+Christoph Feichtenhofer. SAM 3: Segment anything with
+concepts. In International Conference on Learning Repre-
+sentations (ICLR), 2026. 3, 4, 5
+[6] Xiaoxue Chen, Ziyi Xiong, Yuantao Chen, Gen Li, Nan
+Wang, Hongcheng Luo, Long Chen, Haiyang Sun, Bing
+Wang, Guang Chen, Hangjun Ye, Hongyang Li, Ya-Qin
+Zhang, and Hao Zhao.
+DGGT: Feedforward 4D recon-
+struction of dynamic driving scenes using unposed images.
+In Conference on Computer Vision and Pattern Recognition
+(CVPR), 2026. 3
+[7] Xingyu Chen et al.
+SAM 3D: 3Dfy anything in images.
+In Conference on Computer Vision and Pattern Recognition
+(CVPR), 2026. 2, 3, 4, 5
+[8] Yurui Chen, Chun Gu, Junzhe Jiang, Xiatian Zhu, and Li
+Zhang. Periodic vibration Gaussian: Dynamic urban scene
+reconstruction and real-time rendering. International Jour-
+nal of Computer Vision (IJCV), 2026. 3
+[9] Ziyu Chen, Jiawei Yang, Jiahui Huang, Riccardo de Lutio,
+Janick Martinez Esturo, Boris Ivanovic, Or Litany, Zan Go-
+jcic, Sanja Fidler, Marco Pavone, Li Song, and Yue Wang.
+OmniRe: Omni urban scene reconstruction. In International
+Conference on Learning Representations (ICLR), 2025. 2, 3,
+5, 6, 12, 16, 18, 19, 20, 21
+[10] City of Boston.
+Boston buildings (DOIT.buildings).
+https : / / gis . boston . gov / arcgis / rest /
+services / Assessing / DOIT _ buildings /
+MapServer/2, 2026.
+City of Boston GIS open data.
+Accessed August 2026. 2, 5, 17
+[11] Brian Curless and Marc Levoy. A volumetric method for
+building complex models from range images. In Proceedings
+of the 23rd Annual Conference on Computer Graphics and
+Interactive Techniques (SIGGRAPH), pages 303–312, 1996.
+16
+[12] Hala Djeghim, Nathan Piasco, Moussab Bennehar, Luis
+Roldao, Dzmitry Tsishkou, and D´esir´e Sidib´e. ViiNeuS: Vol-
+umetric initialization for implicit neural surface reconstruc-
+tion of urban scenes with limited image overlap. In Confer-
+ence on Computer Vision and Pattern Recognition (CVPR),
+2025. 3
+[13] Alexey Dosovitskiy, German Ros, Felipe Codevilla, Antonio
+Lopez, and Vladlen Koltun. CARLA: An open urban driving
+simulator. In Conference on Robot Learning (CoRL), 2017.
+5
+[14] Tobias Fischer, Jonas Kulhanek, Samuel Rota Bul`o, Lorenzo
+Porzi, Marc Pollefeys, and Peter Kontschieder. Dynamic 3D
+Gaussian fields for urban areas. In Advances in Neural In-
+formation Processing Systems (NeurIPS), 2024. 3
+[15] Jianfei Guo, Nianchen Deng, Xinyang Li, Yeqi Bai, Bo-
+tian Shi, Chiyu Wang, Chenjing Ding, Dongliang Wang,
+and Yikang Li.
+StreetSurf:
+Extending multi-view im-
+plicit surface reconstruction to street views. arXiv preprint
+arXiv:2306.04988, 2023. 1, 2, 3, 5, 6, 12, 20, 21
+[16] Georg Hess, Carl Lindstr¨om, Maryam Fatemi, Christoffer
+Petersson, and Lennart Svensson.
+SplatAD: Real-time li-
+dar and camera rendering with 3D Gaussian splatting for au-
+tonomous driving. In Conference on Computer Vision and
+Pattern Recognition (CVPR), 2025. 3
+[17] Yubin Hu, Kairui Wen, Heng Zhou, Xiaoyang Guo, and
+Yong-Jin Liu.
+SS3DM: Benchmarking street-view sur-
+face reconstruction with a synthetic 3D mesh dataset.
+In
+Proceedings of the Neural Information Processing Systems
+(NeurIPS) Track on Datasets and Benchmarks, 2024. 5, 12,
+24, 25
+[18] Jiahui Huang, Zan Gojcic, Matan Atzmon, Or Litany, Sanja
+Fidler, and Francis Williams. Neural kernel surface recon-
+struction. In Conference on Computer Vision and Pattern
+Recognition (CVPR), 2023. 16, 18, 19
+[19] Nan Huang, Xiaobao Wei, Wenzhao Zheng, Pengju An,
+Ming Lu, Wei Zhan, Masayoshi Tomizuka, Kurt Keutzer,
+and Shanghang Zhang. S3Gaussian: Self-supervised street
+Gaussians for autonomous driving. In International Confer-
+ence on Robotics and Automation (ICRA), 2026. 3
+[20] Zehuan Huang, Yuan-Chen Guo, Xingqiao An, Yunhan
+Yang, Yangguang Li, Zi-Xin Zou, Ding Liang, Xihui Liu,
+Yan-Pei Cao, and Lu Sheng. MIDI: Multi-instance diffusion
+for single image to 3D scene generation. In Conference on
+Computer Vision and Pattern Recognition (CVPR), 2025. 3
+9
+
+
+[21] Zhening Huang, Yueyan Li, Johnathan Chiu, Xiaoyang Lyu,
+Matt Zhou, Yuxin Yao, Joan Lasenby, and Shangzhe Wu.
+LiteReality-Agent: An agentic system for interactable 3D in-
+door scene reconstruction. arXiv preprint arXiv:2610.01863,
+2026. 2, 3
+[22] Changjian Jiang, Ruilan Gao, Kele Shao, Yue Wang, Rong
+Xiong, and Yu Zhang. LI-GS: Gaussian splatting with Li-
+DAR incorporated for accurate large-scale reconstruction.
+IEEE Robotics and Automation Letters (RA-L), 2025. 3
+[23] Nikhil Keetha, Norman M¨uller, Johannes Sch¨onberger,
+Lorenzo Porzi,
+Yuchen Zhang,
+Tobias Fischer,
+Arno
+Knapitsch,
+Duncan Zauss,
+Ethan Weber,
+Nelson An-
+tunes, Jonathon Luiten, Manuel Lopez-Antequera, Samuel
+Rota Bul`o, Christian Richardt, Deva Ramanan, Sebastian
+Scherer, and Peter Kontschieder.
+MapAnything: Univer-
+sal feed-forward metric 3D reconstruction. In International
+Conference on 3D Vision (3DV), 2026. 3, 4
+[24] Mustafa Khan, Hamidreza Fazlali, Dhruv Sharma, Tong-
+tong Cao, Dongfeng Bai, Yuan Ren, and Bingbing Liu.
+AutoSplat: Constrained Gaussian splatting for autonomous
+driving scene reconstruction.
+In International Conference
+on Robotics and Automation (ICRA), 2025. 3
+[25] Landesamt
+f¨ur
+Geoinformation
+und
+Landentwicklung
+Baden-W¨urttemberg (LGL). Digital surface model DOM1
+and digital terrain model DGM1 of Baden-W¨urttemberg.
+https://opengeodata.lgl-bw.de/, 2022. Open
+GeoData, dl-de/by-2-0. Accessed October 2026. 5, 17
+[26] Landesamt
+f¨ur
+Geoinformation
+und
+Landentwicklung
+Baden-W¨urttemberg (LGL). Digital orthophotos DOP20 of
+Baden-W¨urttemberg.
+https://opengeodata.lgl-
+bw.de/, 2024.
+Open GeoData, dl-de/by-2-0. Accessed
+October 2026. 17
+[27] Landesamt
+f¨ur
+Geoinformation
+und
+Landentwicklung
+Baden-W¨urttemberg (LGL). LoD2 3D building models of
+Baden-W¨urttemberg.
+https://opengeodata.lgl-
+bw.de/, 2025.
+Open GeoData, dl-de/by-2-0. Accessed
+October 2026. 2, 5, 17
+[28] Baicheng Li, Dong Wu, Jun Li, Shunkai Zhou, Zecui Zeng,
+Lusong Li, and Hongbin Zha. MV-SAM3D: Adaptive multi-
+view fusion for layout-aware 3D generation. arXiv preprint
+arXiv:2603.11633, 2026. 3
+[29] Dong-Yang Li, Wang Zhao, Yuxin Chen, Wenbo Hu, Meng-
+Hao Guo, Fang-Lue Zhang, Ying Shan, and Shi-Min Hu.
+Pixal3D: Pixel-aligned 3D generation from images. In ACM
+SIGGRAPH Conference Papers (SIGGRAPH), 2026. 3
+[30] Xirui Li, Peng Shi, Mingwen Dong, Sheng Zhang, Zhuoyan
+Xu, Dongkyu Lee, Shuaichen Chang, Yi Xiang, Lin Pan, and
+Jiarong Jiang. LEGO-Anything: Coding agents for 3D scene
+reconstruction. arXiv preprint arXiv:2609.36380, 2026. 2, 3
+[31] Yangguang Li, Zi-Xin Zou, Zexiang Liu, Dehu Wang, Yuan
+Liang, Zhipeng Yu, Xingchao Liu, Yuan-Chen Guo, Ding
+Liang, Wanli Ouyang, and Yan-Pei Cao.
+TripoSG: High-
+fidelity 3D shape synthesis using large-scale rectified flow
+models. Transactions on Pattern Analysis and Machine In-
+telligence (TPAMI), 2025. 3
+[32] Yiyi Liao, Jun Xie, and Andreas Geiger. KITTI-360: A novel
+dataset and benchmarks for urban scene understanding in 2D
+and 3D. Transactions on Pattern Analysis and Machine In-
+telligence (TPAMI), 2023. 5, 12, 17, 22, 23
+[33] Jianheng Liu, Yunfei Wan, Bowen Wang, Chunran Zheng,
+Jiarong Lin, and Fu Zhang.
+GS-SDF: LiDAR-augmented
+Gaussian splatting and neural SDF for geometrically consis-
+tent rendering and reconstruction. In International Confer-
+ence on Intelligent Robots and Systems (IROS), 2025. 2, 3,
+5, 6, 12, 16, 18, 19, 20, 21
+[34] William E. Lorensen and Harvey E. Cline. Marching cubes:
+A high resolution 3D surface construction algorithm.
+In
+Proceedings of the 14th Annual Conference on Computer
+Graphics and Interactive Techniques (SIGGRAPH), pages
+163–169, 1987. 16
+[35] Zipei Ma, Junzhe Jiang, Yurui Chen, and Li Zhang.
+B´ezierGS: Dynamic urban scene reconstruction with B´ezier
+curve Gaussian splatting.
+In International Conference on
+Computer Vision (ICCV), 2025. 2, 3
+[36] MassGIS (Bureau of Geographic Information).
+MassGIS
+2023 aerial imagery.
+https://www.mass.gov/
+info- details/massgis- data- 2023- aerial-
+imagery, 2023. Accessed 2026. 17
+[37] Junfeng Ni, Yu Liu, Ruijie Lu, Zirui Zhou, Song-Chun
+Zhu, Yixin Chen, and Siyuan Huang. Decompositional neu-
+ral scene reconstruction with generative diffusion prior. In
+Conference on Computer Vision and Pattern Recognition
+(CVPR), 2025. 3
+[38] Yinyu Nie, Xiaoguang Han, Shihui Guo, Yujian Zheng,
+Jian Chang, and Jian Jun Zhang.
+Total3DUnderstanding:
+Joint layout, object pose and mesh reconstruction for indoor
+scenes from a single image. In Conference on Computer Vi-
+sion and Pattern Recognition (CVPR), 2020. 3
+[39] OpenAI. GPT-6 Astra: A new generation of intelligence.
+https://openai.com/index/gpt- 6- astra/,
+2026.
+Model ID: gpt-6-astra. Accessed November
+2026. 2, 5, 12, 14, 15, 16, 17, 20, 21
+[40] Julian Ost, Fahim Mannan, Nils Thuerey, Julian Knodt, and
+Felix Heide. Neural scene graphs for dynamic scenes. In
+Conference on Computer Vision and Pattern Recognition
+(CVPR), 2021. 3
+[41] Chensheng Peng, Chengwei Zhang, Yixiao Wang, Chenfeng
+Xu, Yichen Xie, Wenzhao Zheng, Kurt Keutzer, Masayoshi
+Tomizuka, and Wei Zhan. DeSiRe-GS: 4D street Gaussians
+for static-dynamic decomposition and surface reconstruction
+for urban driving scenes. In Conference on Computer Vision
+and Pattern Recognition (CVPR), 2025. 3
+[42] Konstantinos Rematas,
+Andrew Liu,
+Pratul P. Srini-
+vasan, Jonathan T. Barron, Andrea Tagliasacchi, Thomas
+Funkhouser, and Vittorio Ferrari.
+Urban radiance fields.
+In Conference on Computer Vision and Pattern Recognition
+(CVPR), 2022. 3
+[43] Gaochao Song, Chong Cheng, and Hao Wang. GVKF: Gaus-
+sian voxel kernel functions for highly efficient surface recon-
+struction in open scenes. In Advances in Neural Information
+Processing Systems (NeurIPS), 2024. 5, 6, 12, 16, 18, 19
+[44] Yang-Tian Sun, Tianjia Liu, Zehuan Huang, Yi-Hua Huang,
+Xiaoyang Lyu, Ziyi Yang, Zi-Xin Zou, Yuan-Chen Guo,
+Yan-Pei Cao, and Xiaojuan Qi. Mira-Scene: Pixel-aligned
+10
+
+
+layouts for generative 3D scene reconstruction.
+arXiv
+preprint arXiv:2609.23796, 2026. 3
+[45] Matthew Tancik, Vincent Casser, Xinchen Yan, Sabeek Prad-
+han, Ben Mildenhall, Pratul P. Srinivasan, Jonathan T. Bar-
+ron, and Henrik Kretzschmar. Block-NeRF: Scalable large
+scene neural view synthesis. In Conference on Computer Vi-
+sion and Pattern Recognition (CVPR), 2022. 3
+[46] Adam Tonderski, Carl Lindstr¨om, Georg Hess, William
+Ljungbergh, Lennart Svensson, and Christoffer Petersson.
+NeuRAD: Neural rendering for autonomous driving.
+In
+Conference on Computer Vision and Pattern Recognition
+(CVPR), 2024.
+[47] Haithem Turki, Jason Y. Zhang, Francesco Ferroni, and
+Deva Ramanan.
+SUDS: Scalable urban dynamic scenes.
+In Conference on Computer Vision and Pattern Recognition
+(CVPR), 2023. 3
+[48] U.S. Geological Survey. 3D elevation program lidar point
+cloud:
+MA CentralEastern 1 2021.
+https://www.
+usgs.gov/3d- elevation- program, 2021.
+Ac-
+cessed 2026. 5, 17
+[49] Fusang Wang, Hala Djeghim, Nathan Piasco, Moussab Ben-
+nehar, Luis Roldao, Yizhe Wu, Fabien Moutarde, D´esir´e
+Sidib´e, and Dzmitry Tsishkou. J-NeuS: Joint field optimiza-
+tion for neural surface reconstruction in urban scenes with
+limited image overlap. In International Conference on 3D
+Vision (3DV), 2026. 3
+[50] Tianhao Wu, Chuanxia Zheng, Frank Guan, Andrea Vedaldi,
+and Tat-Jen Cham. Amodal3R: Amodal 3D reconstruction
+from occluded 2D images. In International Conference on
+Computer Vision (ICCV), 2025. 2, 3
+[51] Hongchi Xia, Xuan Li, Zhaoshuo Li, Qianli Ma, Jiashu Xu,
+Ming-Yu Liu, Yin Cui, Tsung-Yi Lin, Wei-Chiu Ma, Shen-
+long Wang, Shuran Song, and Fangyin Wei. SAGE: Scalable
+agentic 3D scene generation for embodied AI. In Conference
+on Computer Vision and Pattern Recognition (CVPR), 2026.
+2
+[52] Jianfeng Xiang, Zelong Lv, Sicheng Xu, Yu Deng, Ruicheng
+Wang, Bowen Zhang, Dong Chen, Xin Tong, and Jiaolong
+Yang. Structured 3D latents for scalable and versatile 3D
+generation. In Conference on Computer Vision and Pattern
+Recognition (CVPR), 2025. 2, 3
+[53] Jianfeng Xiang, Xiaoxue Chen, Sicheng Xu, Ruicheng
+Wang, Zelong Lv, Yu Deng, Hongyuan Zhu, Yue Dong, Hao
+Zhao, Nicholas Jing Yuan, and Jiaolong Yang. Native and
+compact structured latents for 3D generation. In Conference
+on Computer Vision and Pattern Recognition (CVPR), 2026.
+2, 3
+[54] Ziyang Xie, Junge Zhang, Wenye Li, Feihu Zhang, and Li
+Zhang.
+S-NeRF: Neural radiance fields for street views.
+In International Conference on Learning Representations
+(ICLR), 2023. 3
+[55] Kevin Xu.
+AHa-3D: Agentic tool use for Real2Sim with
+GPT-6 Astra.
+https://github.com/KevinXu02/
+aha-3d, 2026. GitHub repository. 2, 3
+[56] Yunzhi Yan, Haotong Lin, Chenxu Zhou, Weijie Wang,
+Haiyang Sun, Kun Zhan, Xianpeng Lang, Xiaowei Zhou,
+and Sida Peng. Street Gaussians: Modeling dynamic urban
+scenes with Gaussian splatting. In European Conference on
+Computer Vision (ECCV), 2024. 3
+[57] Jiawei Yang, Boris Ivanovic, Or Litany, Xinshuo Weng, Se-
+ung Wook Kim, Boyi Li, Tong Che, Danfei Xu, Sanja Fi-
+dler, Marco Pavone, and Yue Wang. EmerNeRF: Emergent
+spatial-temporal scene decomposition via self-supervision.
+In International Conference on Learning Representations
+(ICLR), 2024. 3
+[58] Jiawei Yang, Jiahui Huang, Boris Ivanovic, Yuxiao Chen,
+Yan Wang, Boyi Li, Yurong You, Apoorva Sharma, Maxi-
+milian Igl, Peter Karkus, Danfei Xu, Yue Wang, and Marco
+Pavone. STORM: Spatio-temporal reconstruction model for
+large-scale outdoor scenes. In International Conference on
+Learning Representations (ICLR), 2025. 3
+[59] Ze Yang, Yun Chen, Jingkang Wang, Sivabalan Mani-
+vasagam, Wei-Chiu Ma, Anqi Joyce Yang, and Raquel Ur-
+tasun. UniSim: A neural closed-loop sensor simulator. In
+Conference on Computer Vision and Pattern Recognition
+(CVPR), 2023. 3
+[60] Kaixin Yao, Longwen Zhang, Xinhao Yan, Yan Zeng, Qix-
+uan Zhang, Wei Yang, Lan Xu, Jiayuan Gu, and Jingyi Yu.
+CAST: Component-aligned 3D scene reconstruction from an
+RGB image. In ACM SIGGRAPH Conference Papers (SIG-
+GRAPH), 2025. 3
+[61] Shaofeng Yin, Jiaxin Ge, Zora Zhiruo Wang, Chenyang
+Wang, Xiuyu Li, Michael J. Black, Trevor Darrell, Angjoo
+Kanazawa, and Haiwen Feng.
+Vision-as-inverse-graphics
+agent via interleaved multimodal reasoning.
+In European
+Conference on Computer Vision (ECCV), 2026. 2, 3
+[62] Zibo Zhao, Zeqiang Lai, Qingxiang Lin, Yunfei Zhao,
+Haolin Liu, Shuhui Yang, et al. Hunyuan3D 2.0: Scaling
+diffusion models for high resolution textured 3D assets gen-
+eration. arXiv preprint arXiv:2501.12202, 2025. 3
+[63] Hongyu Zhou, Jiahao Shao, Lu Xu, Dongfeng Bai, Weichao
+Qiu, Bingbing Liu, Yue Wang, Andreas Geiger, and Yiyi
+Liao.
+HUGS: Holistic urban 3D scene understanding via
+Gaussian splatting. In Conference on Computer Vision and
+Pattern Recognition (CVPR), 2024. 2, 3
+[64] Junsheng Zhou, Yu-Shen Liu, and Zhizhong Han. Zero-shot
+scene reconstruction from single images with deep prior as-
+sembly. In Advances in Neural Information Processing Sys-
+tems (NeurIPS), 2024. 3
+[65] Matt Zhou, Ruining Li, Xiaoyang Lyu, Zhaomou Song,
+Zhening Huang, Chuanxia Zheng, Christian Rupprecht, An-
+drea Vedaldi, and Shangzhe Wu. Articraft: An agentic sys-
+tem for scalable articulated 3D asset generation. In Advances
+in Neural Information Processing Systems (NeurIPS), 2026.
+2, 3
+[66] Qian-Yi Zhou, Jaesik Park, and Vladlen Koltun. Open3D:
+A modern library for 3D data processing.
+arXiv preprint
+arXiv:1801.09847, 2018. 16
+[67] Xiaoyu Zhou, Zhiwei Lin, Xiaojun Shan, Yongtao Wang,
+Deqing Sun, and Ming-Hsuan Yang.
+DrivingGaussian:
+Composite Gaussian splatting for surrounding dynamic au-
+tonomous driving scenes. In Conference on Computer Vision
+and Pattern Recognition (CVPR), 2024. 2, 3
+11
+
+
+ARC3D: Agentic Reconstruction of Complete and Decomposable 3D
+Environments
+Supplementary Material
+This supplementary material provides additional details
+on the method (Sec. A) and experimental setup (Sec. B),
+along with further experimental results (Sec. C) and ex-
+tended visualizations (Sec. D). Finally, we detail how we
+obtain the benchmark that complements nuScenes [4] and
+KITTI-360 [32] datasets (Sec. E).
+A. Method Details
+A.1. List of Tools in the Toolkit
+We group the tools in our toolkit by the three stages in our
+harness: Scene Perception, Build-Audit-Fix Loop, and De-
+livery. The tools are for perception, asset creation, and re-
+finement. The tools under Tab. 4 contain the Builder (i.e.,
+build tool plus blender).
+A.2. Harness
+As we mention in the main text, numerical checks alone
+cannot capture every aspect of a scene, such as the shape of
+a building, the color of a vehicle, or a missing street object.
+For this reason, the harness renders the current scene from
+the dataset cameras and places each render, which we call
+a preview, next to the corresponding source photo (Fig. 6).
+The agent inspects these image pairs and uses them to find
+and correct details that the metrics do not reveal. In this
+way, visual inspection complements the quantitative checks
+and guides the refinement of the scene toward the input im-
+ages.
+A.3. Prompts
+In Listing 1, we show the simple prompt we use for both
+the general-purpose harness baselines (i.e., Codex [39] and
+Claude Code [1]) and our method. In Listing 2, we show
+the detailed prompt we use for ablating the efficiency of our
+method, see Tab. 8.
+B. Experimental Setup
+B.1. Evaluation Setup
+Baselines.
+We compare against three types of baselines.
+The first type is optimization-based reconstruction meth-
+ods designed for driving scenes: StreetSurf [15] and Om-
+niRe [9]. They are the strongest methods in this setting
+with public code; later methods have no code available. The
+second type is surface-oriented Gaussian splatting meth-
+ods, GS-SDF [33] and GVKF [43], which are known to re-
+cover more accurate surfaces and therefore are also strong
+baselines. The third type is general-purpose coding agents,
+Codex and Claude Code, which build the scene in Blender
+through the MCP interface and are used without our har-
+ness.
+Datasets.
+We evaluate on three scenes from each of
+three datasets.
+From nuScenes [4], we use scene-0076,
+scene-0103 and scene-0230. From SS3DM [17], we use
+Town01 150, Town05 150 and Town10 200. From KITTI-
+360 [32], we use three clips: frames 2890–2996 and frames
+980–1092 of sequence 2013 05 28 drive 0009 sync, and
+frames 112–166 of sequence 2013 05 28 drive 0010 sync.
+Metrics.
+Layout:
+We measure the city layout as the
+bird’s-eye view (xy) outlines (i.e., building’s footprint seen
+from above) of the reconstructed buildings, compared with
+reference building footprints. We use the Boston city model
+on nuScenes, the town’s building meshes on SS3DM, and
+the LoD2 footprints on KITTI-360 (refer to Sec. E for more
+detail on how we obtain these). Only reference buildings
+observed (i.e., touched) by the LiDAR are scored. For meth-
+ods that export separate objects (Ours, Codex, and Claude
+Code), each building is represented by its footprint outline.
+Render-only baselines (StreetSurf, OmniRe, GS-SDF and
+GVKF) have no building objects, so we back-project their
+rendered depth at the pixels segmented as building, keep
+only the surface that several views agree on (in 0.25 m vox-
+els), and take its vertical wall columns as the outline. Out-
+lines are sampled every 0.25 m, and the reconstruction side
+keeps only buildings matched to a reference building. The
+precision, recall, and F-Score are computed using a 2 m
+threshold.
+Physical metrics: These metrics measure whether the
+scene is physically plausible, and they apply only to meth-
+ods that produce separate objects. All three use the same
+ground surface: the road, sidewalk and ground meshes.
+Pixel alignment: We check how well each 3D recon-
+struction lines up with the input images by projecting it into
+the input video frames using each dataset’s provided cam-
+era poses. For this, we project the 3D geometry into the
+images via rasterization, except for OmniRe [9] for which
+we use Gaussian splatting. For methods that recover sep-
+arate objects (i.e., Ours, Codex, Claude Code), we know
+the semantics of each by design and can compute Veh. and
+All obj. metrics. For the rest of the methods, we can only
+compute Backgr. alignment. OmniRe [9] recovers dynamic
+actors (e.g., moving vehicles and pedestrians), we exclude
+12
+
+
+Table 3. Scene Perception tools.
+Tool
+Description
+Perception – General
+look
+Creates image sheets for the agent to
+look at
+lidar
+LiDAR measurements (e.g., profiles,
+ground planes, radii of round
+objects)
+triangulate
+Unproject pixels to 3D points
+segment
+Generate SAM3 masks
+Perception – Specialized
+Buildings
+facade-planes
+Finds the building fronts along the
+street as vertical planes in the
+LiDAR points
+footprint
+Footprint polygons where a wall
+clearly isn’t square
+skyline
+Estimate the skyline
+colors
+Facade colours, measured in the
+images
+Street and Road
+ground
+The ground’s height at any point
+street-candidates
+Finds poles, posts and trunks in the
+LiDAR
+sidewalks
+Raised ground from the images,
+edges at the LiDAR curbs
+bridge
+Bridge railings and barriers
+Vehicles
+sam3d-frames
+Matched SAM3D assets and best
+views
+sam3d-generate
+Generates SAM3D meshes
+vehicle-mesh
+Decimates, bakes the texture and
+scales to real size
+vehicle-fit
+Measures mesh height from the
+images
+align
+Position, heading and scale from the
+images
+alignment
+Each vehicle against its masks
+World
+ingest
+Turns the dataset scene into one
+metric world (fused LiDAR,
+cameras, render schedule)
+sun
+The sun’s direction and strength,
+from the images’ shadows
+sky
+Sky colour and clouds, measured
+from the images
+camera-gains
+Each image’s exposure and white
+balance
+those from the Backgr. metric.
+Table 4. Build-Audit-Fix Loop tools.
+Tool
+Description
+specs
+Specs check
+ground-mesh
+The ground around the street as a mesh
+textures
+Brick and asphalt tiles
+build
+Recipe to .blend and GLB
+audit
+Checks the built scene
+problems
+The worst-first problem list
+outline-jobs
+The audit’s vehicle outline jobs
+occlusion
+Which object hides an outline
+buildings
+Buildings against the photos’ masks
+support-fit
+Puts vehicles and street objects onto the
+built surfaces
+review
+Accepts or corrects far context, the bridge or
+the sun
+blender
+Runs the agent’s Blender scripts headless
+Table 5. Delivery tools.
+Tool
+Description
+render
+Renders frames at the source cameras
+Figure 6. Previews for visual inspection. Each source photo (left)
+is shown next to a preview render of the reconstructed scene from
+the same camera (right). The agent compares these pairs to find
+and correct details that the numerical checks do not capture.
+B.2. Implementation Details
+Our harness runs the Codex command-line agent with the
+GPT-6 Astra model at its highest reasoning effort. Each
+scene is reconstructed in a single run with a limit of 5 iter-
+ations (build–audit–fix loop) and time limit of at most 200
+minutes. The run requires at least one GPU for running lo-
+cal models and rendering the final output video. Every run
+is isolated in a file-system sandbox (bubblewrap): the agent
+sees only the input data of its scene, its own project folder
+and the tools of the harness, while the rest of the file system,
+including other scenes, earlier runs and evaluation data, is
+hidden. This prevents the agent from using any information
+beyond the input we provide.
+13
+
+
+Please reconstruct <scene> from the data in <path>.
+Reconstruct the provided real street scene from the synchronized multi-view camera
+videos/images, LiDAR scans, camera calibration, ego poses, and object annotations.
+Reconsruct realistic 3D geometry and create complete objects.
+Listing 1. Our prompt. <scene> and <path> are replaced with the scene name and its data folder.
+Reconstruct <scene> from the data in <path> in Blender as a complete, metric 3D scene,
+and refine it to high fidelity in a single run.
+[Goal]
+- Use the camera calibration and ego poses to place all observations in one world frame.
+Use LiDAR as the main constraint for geometry and scale, and the images for boundaries,
+appearance and details.
+- Build roads, sidewalks, buildings and street objects as real 3D geometry, not image
+planes.
+Model buildings with procedural generators whose parameters are fitted to LiDAR
+and multi-view evidence.
+- For vehicles and bicycles, run the provided SAM3D tool to generate them, and place each
+one with correct orientation, location and scale.
+Do not use other pretrained models.
+- Do not reconstruct pedestrians or cyclists.
+- Preserve the calibrated cameras and the source timeline so the scene can be replayed
+from the original viewpoints.
+[Considerations for objects]
+- Complex objects should not look naive when built procedurally.
+- Double-check for missing or wrongly classified objects.
+- For objects and facades with little or no LiDAR, triangulate features across frames and
+cameras (rooflines, building corners, object bases), and use ground contact, known object
+sizes and vanishing lines as extra constraints.
+- Record the evidence source and confidence of each object (LiDAR / triangulated /
+ground-contact / assumed).
+- Check building heights and positions, and add detail to complex buildings, landmarks and
+signs.
+- Model signage as real geometry or self-generated textures; never bake camera photos onto
+surfaces.
+- For buildings the generator cannot express, extend the generator or compose the building
+from parts.
+[Checks and deliverables]
+- Report building reprojection error, per-object outline IoU, object inventory, ground
+contact (target:
+no object more than 0.10 m off the ground) and camera reprojection
+error.
+Fix any problem found before finishing.
+- Deliver the .blend and .glb files, renders from the original cameras, a side-by-side
+comparison with the input video.
+Listing 2. Detailed-prompt baseline prompt. <scene> and <path> are replaced with the scene name and its data folder.
+C. Additional Experimental Results
+We provide more experimental results to complement the
+main text.
+We first provide a comparison with general-
+purpose harnesses (Sec. C.1), then provide an experiment
+that studies the reproducibility of the results (Sec. C.2),
+then show a comparison on the efficiency of our method
+in terms of token usage and time it takes to compute the re-
+sults (Sec. C.3). Finally, we present a qualitative study that
+shows that the precision metric favors conservative, par-
+tial reconstructions without capturing object completeness
+(Sec. C.4).
+C.1. Comparison with General-Purpose Harnesses
+To complement the main results, in Tab. 6, we present a
+comparison of our method to two general-purpose har-
+nesses: OpenAI’s Codex (GPT6-Astra [39]), which is in-
+cluded in the main text, and Anthropic’s Claude Code (Fa-
+ble5.2 [1]). To make sure that the runs are reproducible
+during experimentation and development, we freeze the ver-
+sions of both harnesses to the following. For Codex we use
+14
+
+
+Table 6. Comparison with general-purpose harnesses. We compare our method with coding agent baselines (Codex and Claude Code).
+We report, means over three nuScenes [4] scenes with the three front cameras. Best results are in bold, second best are underlined.
+Method
+Layout
+Physical Metrics (%)
+Pixel Alignment (%)
+Cost
+Height↓CD↓F-Score↑Recall↑Prec.↑Veh↓Object↓Gnd pen.↓Veh.↑All obj.↑Backgr.↑Tokens (M)↓
+Claude Code [1]
+4.33
+4.79
+37.2
+36.3
+38.2
+5.4
+43.7
+15.9
+20.5
+69.4
+87.7
+118.7
+Codex [39]
+5.25
+5.57
+41.1
+41.2
+41.6 54.1
+50.2
+37.3
+53.3
+72.3
+89.5
+48.1
+Ours
+5.60
+3.79
+48.0
+49.7
+47.2
+0.0
+1.0
+0.3
+70.1
+78.6
+94.3
+48.2
+version Codex 0.164.0-alpha.11.1 and for Claude Code we
+use Claude Code 2.1.323. Our results use Codex as the
+agent and use the same version. To make the comparison
+fair, all methods use the same prompt to start the recon-
+struction. For details on the prompts refer to Sec. A.
+Tab. 6 shows that our method has the best layout met-
+rics whereas the height is comparable to that for Codex and
+Claude Code recovers a height closer to the ground truth.
+However, for the rest of the layout metrics, Claude Code
+presents the lowest score in F-Score (and thus, precision and
+recall) and worse CD than our method. For physical met-
+rics, Claude Code is better than Codex and our method is
+the best. For pixel alignment metrics, Codex is better than
+Claude Code and our method is better than both. Finally,
+Claude Code is the most costly to run, requiring 118.7M to-
+kens, whereas our method uses almost the same amount of
+tokens as the Codex baseline and yields better reconstruc-
+tions, both use less than half tokens than Claude Code. For
+qualitative results, please refer to the supplementary video.
+C.2. Ablation on Reproducibility
+To assess reproducibility, we ran each method five times on
+each of the three nuScenes scenes with an identical configu-
+ration (same input prompt and harness, model, and inputs),
+so that run-to-run variation stems only from the stochas-
+ticity of the agent. Each group of runs covering the three
+scenes forms one round of runs. For each metric, we first
+average the three per-scene values within a round, which
+yields one score per round, comparable to a single entry of
+our main tables. We then report the mean of the five round
+scores together with their sample standard deviation (with
+Bessel’s correction, n −1). This standard deviation there-
+fore quantifies how much a reported table entry would vary
+had the full experiment been repeated, rather than the vari-
+ation across scenes.
+Table 7 reports the mean and standard deviation of each
+metric over five independent runs on each scene.
+Our
+method achieves the best mean score in all metrics. At the
+same time, its spread across runs is lower than that of the
+Codex baseline in ten of the eleven metrics, and compara-
+ble in F-Score (±2.2 vs. ±2.1). The difference is most
+pronounced for the physical and pixel-alignment metrics.
+For the baseline, the share of vehicles without ground con-
+tact varies by ±11.6 points across runs, ground penetration
+by ±14.6 points, and vehicle IoU by ±10.3 points. For our
+method, the corresponding values are ±0.0, ±0.3 and ±0.3.
+A similar trend holds for layout, where the building height
+error is 6.33±0.97m for our method and 10.44±7.57m for
+the baseline. We attribute the low spread in physical and
+pixel-alignment metrics to the audit components of our har-
+ness, which explicitly check object–ground contact, inter-
+penetration and alignment with the input images before a
+reconstruction is delivered, so that every run must satisfy
+the same criteria. These results indicate that our harness
+yields reproducible reconstructions, whereas the baseline,
+which relies on the agent alone, varies considerably from
+run to run and is therefore less reproducible.
+C.3. Ablation on Efficiency
+To evaluate efficiency, we compare our method with two
+baselines that use the same agent (Codex with GPT-6 Astra)
+on the three nuScenes scenes with the three front cameras.
+All methods reconstruct the scene from the camera images,
+LiDAR scans, calibration, ego poses and on-device logs.
+The two baselines differ mainly in their prompt. The Codex
+Simple baseline receives a short prompt, see Listing 1. In
+contrast, the Codex Detailed baseline receives a prompt that
+specifies how the reconstruction should be done, see List-
+ing 2. We report the layout, physical and pixel-alignment
+metrics, together with their cost: the number of tokens con-
+sumed by the agent and the wall-clock time of a run, both
+averaged over the three scenes.
+In Tab. 8, we show that our method is substantially more
+efficient than prompting Codex with detailed instructions,
+while producing better reconstructions than either Codex
+baseline. Our method achieves the best physical metrics
+by a large margin. All vehicles and nearly all static objects
+are in contact with the ground, and ground penetration is
+almost eliminated, whereas both baselines leave many ob-
+jects floating above or sinking into the ground. In pixel
+alignment, our method obtains the highest IoU for vehi-
+cles, all objects and background, with the largest gain on
+vehicles.
+Among the baselines, the detailed prompt im-
+proves all physical and pixel-alignment metrics over the
+simple prompt, which shows that explicit instructions help
+the agent but do not close the gap to our harness. For layout,
+15
+
+
+Table 7. Study on Reproducibility. We report results on nuScenes [4] dataset. Each method is run five times on each scene; we report the
+mean ± standard deviation over the five rounds, a round being the mean over the scenes. Best results are in bold.
+Method
+Layout
+Physical Metrics (%)
+Pixel Alignment (%)
+Height↓
+CD↓
+F-Score↑
+Recall↑
+Prec.↑
+Veh.↓
+Object↓Gnd. pen.↓
+Veh↑
+All obj.↑Backgr.↑
+Codex [39] 10.44±7.57 5.02±0.52 42.6±2.1 42.4±2.6 44.0±6.2 54.8±11.6 49.2±4.9
+38.9±14.6
+46.1±10.3 71.1±2.4
+89.4±1.4
+Ours
+6.33±0.97
+3.76±0.24 50.3±2.2 50.0±0.8 51.1±4.1
+0.0±0.0
+1.2±0.4
+0.5±0.3
+69.8±0.3
+78.5±0.4
+94.1±0.2
+Table 8. Ablation on efficiency. We report results on nuScenes [4] scenes with the three front cameras. Codex Simple and our method use
+a simple prompt (Listing 1) and Codex Detailed uses a detailed prompt (Listing 2). Best results are in bold, second best are underlined.
+Method
+Layout
+Physical Metrics (%)
+Pixel Alignment (%)
+Cost
+Height↓CD↓F-Score↑Recall↑Prec.↑Veh↓Object↓Gnd pen.↓Veh.↑All obj.↑Backgr.↑Tokens (M)↓Time (min)↓
+Codex Simple [39]
+5.25
+5.57
+41.1
+41.2
+41.6 54.1
+50.2
+37.3
+53.3
+72.3
+89.5
+48.1
+42.3
+Codex Detailed [39]
+8.30
+3.48
+55.0
+54.6
+55.8 10.0
+45.0
+14.8
+58.9
+77.0
+94.0
+169.6
+168.2
+Ours
+5.60
+3.79
+48.0
+49.7
+47.2
+0.0
+1.0
+0.3
+70.1
+78.6
+94.3
+48.2
+65.6
+Reconstructed 
+ GT
+(a) Precision 86.2%
+GT 
+ Reconstructed
+(b) Recall 40.1%
+GS-SDF reconstructed walls
+measured points
+reference building footprints
+ego path
+GS-SDF mesh, top view
+Figure 7. Visualization of precision and recall metrics. Bird’s-
+eye view of GS-SDF [33] on nuScenes [4] scene-0230. Precision
+metric favors reconstruction accuracy for visible parts only. Recall
+instead, penalized reconstructions that are incomplete, (i.e., that
+extend beyond the visible surfaces).
+our method has a comparable CD with the detailed prompt.
+While F-Score, recall and precision are behind the detailed
+prompt, its height error is the largest. While the detailed
+prompt achieves competitive results, it does this at a large
+token cost (169.6M) and takes much longer to reconstruct
+the scene (168.2 minutes per scene). In contrast, our token
+consumption matches that of the simple prompt (48.2M)
+and our runtime is closer to that of simple prompt’s base-
+line. This efficiency comes from the design of the harness.
+C.4. Analysis on Precision Metric
+In Fig. 7, we show a bird’s-eye view of GS-SDF [33] on
+nuScenes scene-0230 (its mesh from above), with the ref-
+erence building footprints aligned on top. This illustrates
+that precision favors methods that optimize to recover ge-
+ometry for the visible surface. In contrast, recall measures
+how complete the reconstruction is and penalizes miss-
+ing geometry, this results in the optimization-based meth-
+ods having lower recall than precision. In Fig. 7 we see
+(a) Reconstructed→GT: GS-SDF’s reconstructed walls that
+lie within the threshold of a reference wall (blue); 86.2% of
+its walls do. (b) GT→Reconstructed: the reference walls
+that GS-SDF reconstructed within the threshold (blue) and
+those it missed (orange); only 40.1% are recovered. The
+side and back walls, which the cameras and LiDAR along
+the ego path (dashed) never observe, are missing.
+D. Additional Qualitative Results
+Here, we show more qualitative result.
+First, we show
+the same baselines included in Fig. 3 with additional ones
+that are reported in Tab. 1, namely, GS-SDF [33] and
+GVKF [43] which use surface-oriented Gaussians. We also
+present qualitative results that show results from a birds-eye
+view (BEV) to showcase that our method can build scenes
+with complete geometry. Finally, we show additional results
+for the KITT-360 and the SS3DM results. For more results,
+please refer to the supplementary videos.
+More baselines.
+In Figs. 8 and 9, we show a compari-
+son of our method with baselines that are known to recover
+better surfaces: GS-SDF [33] and GVKF [43]. For the Om-
+niRe [9] baseline, we use another variant to obtain a surface
+mesh from the estimated 3DGS, namely NKSR [18] from
+the points of its rendered background depth, as opposed
+to TSDF [11]. For the results in the main text, OmniRe’s
+surface is obtained by TSDF fusion [11] of its rendered
+background depth (Open3D [66], 0.1 m voxels), followed
+by marching cubes [34]. In Fig. 9, we show comparison
+with baselines that use general-purpose harnesses to drive
+16
+
+
+LLM agents, i.e., Codex [39] and Claude Code [1].
+BEV.
+In Figs. 10 and 11, we show a comparison of our
+method with several baselines from the input views as well
+as the BEV to showcase that our method is capable of recon-
+structing scenes with complete geometry that extends from
+those surfaces that are only visible from the input video
+frames. As shown here, optimization-based baselines strug-
+gle to recover complete geometry because the mainly fo-
+cus on visible surfaces, whereas methods that are based on
+LLM agents can recover complete geometry. Notably, our
+method can also recover better geometry details (e.g., build-
+ings, vehicles).
+Results on KITT-360 and SS3DM
+In Figs. 12 to 15, we
+show qualitative results for KITT-360 and SS3DM datasets.
+E. Layout Benchmark
+Neither nuScenes [4] nor KITTI-360 [32] provides ground
+truth for building geometry. We augment both with build-
+ings derived from open government geodata. Each building
+is an official footprint extruded to a height measured by air-
+borne laser scanning (ALS). The height of each building is
+the difference between its roof and the surrounding ground,
+both measured by ALS, and buildings with too few or in-
+consistent measurements are discarded. The buildings are
+then placed in the dataset’s coordinate frame, which only re-
+quires a horizontal registration (i.e., in the XY plane parallel
+to the ground). The two datasets differ in the data sources
+and in how this registration is obtained.
+nuScenes (Boston Seaport).
+Footprints come from the
+City of Boston building layer [10].
+Heights come from
+the USGS 3D Elevation Program point cloud [48], whose
+points are classified as ground or building. nuScenes poses
+are expressed in a local map frame of reference without a
+geolocalization, so we register it to the projected map coor-
+dinates through manually annotated correspondences. In a
+browser tool, an annotator clicks the same physical feature
+(building corners, silos, ramps) in a bird’s-eye view of the
+scene’s fused nuScenes LiDAR, colored by its semantic la-
+bels, and in the MassGIS 2023 orthophoto [36]. From these
+correspondences we fit a 2D rigid transform with RANSAC,
+and accept it only if the fit and held-out residuals are below
+fixed thresholds. For the reference scene, correspondences
+(for fitting and held out) give a fit RMSE of 1.15 m and
+a held-out RMSE of 1.26 m. All Boston scenes share the
+same map frame, so this transform is reused for the other
+scenes. Figure 16 shows the interface we use to annotate
+correspondences.
+KITTI-360 (Karlsruhe).
+Footprints and building mod-
+els come from the LoD2 3D building models of Baden-
+W¨urttemberg [27].
+Heights come from the state’s ALS-
+derived digital surface and terrain models (DOM1/DGM1,
+1 m grids) [25]. Unlike nuScenes, KITTI-360 requires no
+manual annotation. Its world frame is defined from the ve-
+hicle’s GPS/IMU (OXTS) measurements through a fixed,
+documented projection. We invert this projection exactly,
+mapping every pose to latitude and longitude and from
+there to the geodata. The correspondences are therefore ob-
+tained automatically, and no transform has to be estimated.
+This mapping also preserves the small scale distortion of
+the dataset’s projection (0.1–0.2%), which a rigid transform
+could not capture. As a check, the recorded GPS fixes agree
+with the mapped poses to within 0.04 m to 0.28 m RMS per
+clip, and the footprints overlaid on the DOP20 orthopho-
+tos [26] were inspected visually.
+Accuracy.
+We measure the registration against each
+dataset’s own LiDAR, as the median horizontal distance
+from the footprint walls to the nearest LiDAR wall points.
+This distance is 1.2 m to 3.3 m on nuScenes and 0.30 m to
+0.80 m on KITTI-360. In both datasets, roofs are flat at the
+measured roof elevation and walls are vertical extrusions.
+ALS measures roofs and terrain, not facades.
+17
+
+
+Front-view
+Back-view (novel)
+Input
+Ref.
+RGB
+OmniRe (NKSR)
+Normals
+RGB
+GS-SDF
+Normals
+RGB
+GVKF
+Normals
+RGB
+Claude baseline
+Normals
+RGB
+Codex
+Normals
+RGB
+Ours
+Normals
+Front left
+Front
+Front right
+Back right
+Back
+Back left
+Figure 8. Comparison of reconstructions. We visualize the reconstructed geometry by different methods, showing both RGB renders
+and the normals for the input view 3 frontal cameras (front-view) and a extreme novel view held out back cameras (back-view). We show
+OmniRe’s [9] result that uses NKSR [18] to produce surface mesh from 3D Gaussians along with surface-oriented Gaussians methods
+(GS-SDF [33] and GVKF [43]), these produce noisy geometry while Codex and Claude Code produce clean but coarse reconstructions
+that lack details. Seq: scene-0103 nuScenes [4].
+18
+
+
+Front-view
+Back-view (novel)
+Input
+Ref.
+RGB
+OmniRe (NKSR)
+Normals
+RGB
+GS-SDF
+Normals
+RGB
+GVKF
+Normals
+RGB
+Claude baseline
+Normals
+RGB
+Codex
+Normals
+RGB
+Ours
+Normals
+Front left
+Front
+Front right
+Back right
+Back
+Back left
+Figure 9. Comparison of reconstructions. We visualize the reconstructed geometry by different methods, showing both RGB renders
+and the normals for the input view 3 frontal cameras (front-view) and a extreme novel view held out back cameras (back-view). We show
+OmniRe’s [9] result that uses NKSR [18] to produce surface mesh from 3D Gaussians along with surface-oriented Gaussians methods
+(GS-SDF [33] and GVKF [43]), these produce noisy geometry while Codex and Claude Code produce clean but coarse reconstructions
+that lack details. Seq: scene-0230 nuScenes [4].
+19
+
+
+RGB
+Normals
+BEV
+RGB
+Normals
+BEV
+RGB
+Normals
+BEV
+Input-view
+Input-view
+StreetSurf
+OmniRe
+GS-SDF
+Codex
+Ours
+Claude Code
+Figure 10. Comparison of complete geometry from BEV. Our method reconstruct complete objects which can be seen from BEV while
+optimization-based SoTA methods [9, 15, 33] only reconstruct visible parts and partial geometry. Methods based on general-purpose
+harnesses [1, 39] can recover complete geometry but in most cases it is coarse.Seq: scene-0103 nuScenes [4].
+20
+
+
+RGB
+Normals
+BEV
+RGB
+Normals
+BEV
+RGB
+Normals
+BEV
+Input-view
+Input-view
+StreetSurf
+OmniRe
+GS-SDF
+Codex
+Ours
+Claude Code
+Figure 11. Comparison of complete geometry from BEV. Our method reconstruct complete objects which can be seen from BEV while
+optimization-based SoTA methods [9, 15, 33] only reconstruct visible parts and partial geometry. Methods based on general-purpose
+harnesses [1, 39] can recover complete geometry but in most cases it is coarse. Seq: scene-0230 nuScenes [4].
+21
+
+
+Front-view
+Back-view (novel)
+Input
+Ref.
+RGB
+StreetSurf
+Normals
+RGB
+OmniRe
+Normals
+RGB
+GS-SDF
+Normals
+RGB
+GVKF
+Normals
+RGB
+Codex
+Normals
+RGB
+Ours
+Normals
+Front
+Back
+No back image in the dataset
+Figure 12. Comparison of reconstructions on KITTI-360. Seq: 0009 00980 01092 KITTI-360 [32].
+22
+
+
+Front-view
+Back-view (novel)
+Input
+Ref.
+RGB
+StreetSurf
+Normals
+RGB
+OmniRe
+Normals
+RGB
+GS-SDF
+Normals
+RGB
+GVKF
+Normals
+RGB
+Codex
+Normals
+RGB
+Ours
+Normals
+Front
+Back
+No back image in the dataset
+Figure 13. Comparison of reconstructions on KITTI-360. Seq: 0010 00112 00166 KITTI-360 [32].
+23
+
+
+Front-view
+Back-view (novel)
+Input
+Ref.
+RGB
+StreetSurf
+Normals
+RGB
+OmniRe
+Normals
+RGB
+GS-SDF
+Normals
+RGB
+GVKF
+Normals
+RGB
+Codex
+Normals
+RGB
+Ours
+Normals
+Front left
+Front
+Front right
+Back right
+Back
+Back left
+Figure 14. Comparison of reconstructions on SS3DM. Seq: Town10 200 SS3DM [17].
+24
+
+
+Front-view
+Back-view (novel)
+Input
+Ref.
+RGB
+StreetSurf
+Normals
+RGB
+OmniRe
+Normals
+RGB
+GS-SDF
+Normals
+RGB
+GVKF
+Normals
+RGB
+Codex
+Normals
+RGB
+Ours
+Normals
+Front left
+Front
+Front right
+Back right
+Back
+Back left
+Figure 15. Comparison of reconstructions on SS3DM. Seq: Town05 150 SS3DM [17].
+25
+
+
+Figure 16. User interface for aligning benchmark data. We visualize the annotation tool to obtain the data to augment nuScenes [4]
+dataset for layout benchmarking.
+26

@@ -1,0 +1,3627 @@
+SUPERDYN: Preserving Thin Structures in Superquadric Decompositions of
+Deforming Objects
+Nir Tevet1
+Yoni Kasten1,2
+1Technion
+2NVIDIA Research
+Input Dynamic Geometries
+SuperDyn
+Application
+SuperDyn
+Safe passage
+SuperFlex
+Collision
+T1
+T2
+T3
+Figure 1. SUPERDYN decomposes a deforming mesh sequence into superquadric primitives that keep their identities over time (consistent
+colors across T1–T3) and preserve thin parts such as tusks, tails, and limbs. When used as a collision proxy for motion planning (robot
+rendered for illustration), SUPERDYN yields a path that avoids the true geometry, whereas SuperFlex misses the elephant’s tusk (red, inset)
+and the planned path collides with it.
+Abstract
+Simulation and robot navigation around deforming objects,
+such as animals and humans, require collision proxies that
+are compact, fast to build, and faithful to thin parts like
+limbs and tails, which often move fastest and sweep the
+most free space. Learned superquadric decompositions are
+a fast, compact alternative to approximate convex decom-
+position, but they tend to miss thin parts, a failure that vol-
+umetric IoU barely registers. We show that this failure mat-
+ters: most collisions of invalid planned paths occur in thin
+regions, which cover only a fifth of the object surface. We
+present SUPERDYN, a general approach that adapts feed-
+forward superquadric decomposition networks to deform-
+ing objects without adding network components. Interior-
+weighted occupancy supervision makes the network cover
+thin parts, and region-balanced input sampling keeps them
+covered under test-time refinement.
+Decomposing a sin-
+gle keyframe and moving each primitive rigidly through
+the sequence makes the decomposition temporally consis-
+tent.
+To measure thin-part coverage, we also introduce
+Thin-Structure Recall (TSR), which predicts planning suc-
+cess much better than IoU. On DeformingThings4D and
+Objaverse, SUPERDYN roughly doubles TSR relative to Su-
+perFlex. In motion planning around deforming obstacles,
+it reaches about 95% success, compared with 83.7% for
+1
+arXiv:2611.39972v1  [cs.CV]  29 Nov 2026
+
+
+the best primitive-based baseline and 87.1% for rig-driven
+capsules, and is comparable to convex decomposition at 8–
+56× less storage. Applied to SuperDec, the same approach
+raises its planning success from 70.6% to 93.8%. We will
+release our code and a planning-based mini-benchmark for
+evaluating collision proxies of deforming obstacles. See our
+project page.
+1. Introduction
+Physics simulation, games, and robot navigation increas-
+ingly involve deforming objects such as animals and hu-
+mans. Each of these applications needs a collision proxy: a
+simplified volumetric representation that supports fast prox-
+imity queries. For deforming objects, a useful proxy must
+be compact enough to store for every frame, fast enough
+to build for many assets, and consistent over time. It must
+also cover thin parts such as limbs, tails, ears, and tusks.
+These parts move quickly and sweep through free space, so
+a proxy that misses them lets a planner route a path through
+occupied space (Fig. 1).
+Existing proxies trade these requirements against each
+other. Approximate convex decomposition (ACD) [22, 30,
+34] covers thin parts well, but it is slow to construct and
+produces large representations, since each frame or part is
+stored as a set of convex hulls. Rig-based capsules, the
+common practice in game engines, require a skeleton and
+skinning weights and still miss many thin parts. Learned
+superquadric decompositions [8, 27] predict a compact set
+of primitives in a single forward pass, but they decompose
+each frame independently and, as we show, systematically
+miss thin parts (Fig. 3a).
+This failure has received little attention, in part because
+standard reconstruction metrics barely register it: a missing
+tail or tusk changes volumetric IoU only slightly. We show
+that it nonetheless has a direct cost in planning. Across all
+methods we evaluate, 54–86% of the collisions of invalid
+paths occur in thin regions, although these regions cover
+only about a fifth of the object surface. To measure thin-
+part coverage directly, we introduce Thin-Structure Recall
+(TSR), the fraction of an object’s thin parts that a proxy
+covers, which we report alongside excess volume. Across
+methods, TSR is strongly correlated with planning success
+(Pearson r = 0.96), whereas IoU is only moderately corre-
+lated with it (r = 0.49; Fig. 3b).
+We present SUPERDYN, a general approach that adapts
+feed-forward superquadric decomposition networks to de-
+forming objects without adding network components. Thin
+parts are missed because they receive few occupancy
+queries, few input points, and few primitives, and SUPER-
+DYN addresses each cause. Interior-weighted occupancy
+supervision draws more volumetric loss queries from in-
+side the object, which makes the network cover thin parts.
+Region-balanced sampling partitions the object into regions
+around farthest-point anchors and draws an equal number
+of input points from each region, so that thin parts stay cov-
+ered when the prediction is refined by test-time optimiza-
+tion (TTO). A larger primitive budget, without the sparsity
+term that favors few primitives, keeps primitives available
+for thin parts. To represent a whole sequence, the network
+decomposes a single keyframe, and each primitive is prop-
+agated through the sequence with a per-frame rigid trans-
+formation estimated from known point correspondences, so
+that primitive identities and shapes remain fixed over time.
+We apply SUPERDYN to SuperFlex [27] and SuperDec [8].
+We provide a fast feed-forward variant and a slower variant
+that refines the keyframe with TTO.
+On animated characters from DeformingThings4D [18]
+and Objaverse [6], SUPERDYN roughly doubles TSR rela-
+tive to SuperFlex, also at the same primitive budget, and re-
+mains clearly ahead when SuperFlex is dilated to the same
+excess volume. In motion planning around deforming ob-
+stacles, our feed-forward and TTO variants reach success
+rates of 94.8% and 95.1%, respectively, compared with at
+most 83.7% for primitive-based baselines, and reduce col-
+lisions in thin regions by a factor of four. Both variants
+reach a success rate comparable to convex decomposition
+while requiring 8–56× less storage and constructing prox-
+ies more than 5× faster. Applied to SuperDec, SUPERDYN
+raises planning success from 70.6% to 93.8%.
+In summary, our contributions are:
+• We show that omitting thin parts, a failure that stan-
+dard metrics overlook, causes most invalid planned
+paths around deforming obstacles, and introduce Thin-
+Structure Recall (TSR) to measure it.
+• We introduce a planning-based mini-benchmark for eval-
+uating collision proxies of deforming obstacles, which we
+will release together with our code.
+• We
+present
+SUPERDYN,
+a
+general
+approach
+that
+makes feed-forward superquadric decomposition net-
+works cover thin parts and stay temporally consistent,
+without adding network components.
+• Applied to SuperFlex and SuperDec, SUPERDYN out-
+performs all primitive-based baselines in planning and
+reaches a success rate comparable to convex decompo-
+sition at a fraction of its storage and construction cost.
+2. Related Work
+Primitive-based decomposition.
+Superquadrics [2] de-
+scribe a wide range of shapes with few parameters, and
+early work fitted them, with tapering and bending, to range
+data [25].
+Optimization-based methods fit primitives di-
+rectly to the input geometry, for example by probabilis-
+tic fitting to point clouds (EMS [20]), from signed dis-
+tance fields (Marching-Primitives [21]), or to generated
+meshes [33].
+Learning-based methods predict cuboids
+2
+
+
+(CSA [35]) or superquadrics (SQ [23]) without part anno-
+tations. SuperDec [8] predicts superquadrics and point-to-
+primitive assignments in a feed-forward pass, and Super-
+Flex [27] adds tapering and bending. These learned mod-
+els sample the input surface without regard to part size and
+are trained to favor few primitives, so thin parts are under-
+represented in both the input and the output. We address
+this imbalance for both SuperDec and SuperFlex.
+Temporally consistent decomposition.
+Skinning meth-
+ods keep part identities across poses through shared motion:
+SSDR [16] fits rigid bone transformations and shared vertex
+weights to multiple poses of a mesh, and later work extracts
+a full skeletal rig from a mesh sequence [17]. D-Prism [36]
+reconstructs dynamic objects from monocular video with
+moving superquadrics that carry 3D Gaussians. Closer to
+our goal, Thul et al. [30] select mesh cuts across multiple
+poses and use the resulting partition to construct convex
+hulls for corresponding parts throughout the sequence. Ani-
+mated sphere-meshes [29] approximate an animated surface
+with temporally coherent spheres for approximate collision
+detection. Both rely on per-sequence optimization, whereas
+we decompose a single keyframe in a feed-forward pass and
+move each primitive rigidly through the sequence.
+Collision proxies.
+Approximate convex decomposition
+(ACD) [19] represents a mesh by the convex hulls of nearly
+convex parts, which supports fast collision queries in games
+and physics simulation. V-HACD [22] partitions a voxeliza-
+tion of the mesh, and CoACD [34] cuts the mesh guided
+by a collision-aware concavity metric. Sphere-trees [4] and
+sphere-meshes [28] trade fidelity for fast proximity queries
+on static shapes, and medial-axis methods such as Cover-
+age Axis [7] explicitly target thin structures. For rigged
+characters, game engines attach a capsule to each bone,
+which we include as a baseline (Sec. 6). A proxy can also
+close a passage that exists in the original geometry, which
+Navigation-Driven ACD [1] prevents, or miss a thin part
+that a planned path crosses, which is the failure we tar-
+get. Superquadric proxies have been used for grasping and
+motion planning [8, 32] and for reactive obstacle avoid-
+ance [9, 37]. We compare proxies of the same deforming
+obstacle under a shared planner.
+3. Preliminaries
+3.1. Superquadric Primitives
+A superquadric is a simple shape that can look like a box,
+a cylinder, an ellipsoid, or something in between [2]. In its
+local frame, it is the solid F(x) ≤1 [2, 20], where
+F(x) =
+ 
+x
+sx
+
+2/ϵ2
++
+
+y
+sy
+
+2/ϵ2!ϵ2/ϵ1
++
+
+z
+sz
+
+2/ϵ1
+.
+(1)
+The scales s set its size along each axis, and the exponents
+ϵ set how round it is: small values give boxy shapes, and
+values near 1 give round ones.
+Many object parts are not straight or evenly thick: a tail
+narrows toward its tip, and an elephant’s trunk curves. Su-
+perFlex [27] therefore adds two deformations [3]. Taper-
+ing, with parameters τ, makes a primitive thicker at one end
+than at the other, like a cone. Bending, with parameters β,
+curves its axis along a circular arc, like a curved tail. Both
+are applied in the primitive’s local coordinate system, and a
+rotation R and a translation t then place it in the object. We
+refer to [27] for the exact form of the deformations. In total,
+primitive k is described by
+θk =
+ sk, ϵk, τ k, βk, Rk, tk, ek
+
+,
+(2)
+where ek is an existence score that indicates whether the
+primitive is used. SuperDec [8] uses undeformed primi-
+tives, which corresponds to τ k = βk = 0.
+3.2. Feed-Forward Superquadric Decomposition
+SuperDec and SuperFlex decompose a shape in a single for-
+ward pass. From points X ∈RN×3 sampled on the surface
+by global farthest point sampling (FPS) [24], a transformer
+predicts K = 16 candidate primitives, one per part token,
+and a soft assignment matrix A ∈RN×K that says how
+strongly each point belongs to each primitive. The existence
+scores switch off unneeded candidates.
+SuperFlex is trained with
+L = λIoULIoU + λSDFLSDF + λoverlapLoverlap
++ λexistLexist + λSPSLSPS.
+(3)
+LIoU makes the primitives fill the object’s volume, using oc-
+cupancy queries drawn uniformly from the unit cube around
+the object. LSDF pulls the primitive surfaces toward the
+input points, Loverlap discourages overlapping primitives,
+Lexist supervises the existence scores, and LSPS favors few
+primitives. A thin part fills only a tiny share of the cube,
+so few queries land inside it, and LIoU gives little signal
+to cover it (Sec. 4.1). SuperDec does not use occupancy
+queries. It is trained to bring the primitive surfaces close to
+the input points, and it also supervises existence and favors
+few primitives [8].
+At test time, SuperFlex can refine the predicted primi-
+tive parameters of a single shape by test-time optimization
+3
+
+
+Mesh
+sequence
+Keyframe
+32 FPS
+Anchors
+Region-Balanced Sampling (Sec. 4.1)
+Point-to-part
+Assignments
+Keyframe
+primitives
+Training Supervision
+Outside
+Inside
+near
+surface
+Interior
+Keyframe i
+Target 
+frame j
+Primitive sequence
+Fixed shape, scale, tapering and bending
+Keyframe
+decom.
+model
+Kabsch
+Alignment
+Apply Rigid
+Transforms
+R, t
+Sec. 4.1
+Sec. 4.2
+Sec. 4.2
+Correspondences
+Equal Samples 
+Per Region
+Figure 2. Pipeline overview. Top: we decompose a keyframe of the mesh sequence (Sec. 4.1). Region-balanced sampling selects 32
+anchors by FPS and draws an equal number of input points from each anchor’s region (top left). The decomposition network predicts
+the keyframe primitives and point-to-part assignments (top center). During training, its occupancy loss uses queries outside the object,
+inside it near the surface, and in its interior (top right). Bottom: for each primitive, Kabsch alignment of its assigned points with their
+correspondences in a target frame gives a rigid transform (R, t) (bottom left), which moves the primitive while its shape, scale, tapering,
+and bending stay fixed (bottom right; Sec. 4.2).
+(TTO) with the same loss while the network weights are
+fixed. On a sequence, both models decompose each frame
+separately, so the result is not temporally consistent. The
+same primitive may cover the tail in one frame and a leg in
+the next, and the number and shapes of the primitives can
+change between frames.
+4. Method
+SUPERDYN adapts any feed-forward network that maps a
+surface point cloud X to K primitives θk and point-to-
+part assignments A (Sec. 3.2) and changes only its number
+of part tokens. In the top row of Fig. 2, region-balanced
+sampling selects the input points of a keyframe, and the
+network, trained with interior-weighted occupancy super-
+vision, predicts its primitives and assignments (Sec. 4.1). In
+the bottom row, each primitive moves rigidly to every other
+frame by aligning its points with their correspondences,
+which yields a temporally consistent sequence (Sec. 4.2).
+4.1. Covering Thin Parts
+Thin parts are easy to miss for three reasons: they receive
+few input points, few occupancy queries, and few primi-
+tives. We address each with one change.
+Region-balanced input sampling.
+Global FPS spreads
+the input points evenly over the surface, so a thin part, which
+has little surface area, receives few of them. We instead
+divide the surface into L regions and give each region the
+same number of points (Fig. 2, top left). We select L an-
+chor vertices of the keyframe mesh by FPS, which spreads
+them roughly evenly over the surface, assign every vertex to
+its nearest anchor, and sample N/L vertices uniformly from
+each region. A region on a thin part has much less surface
+than a region on the body, so it receives more points per unit
+area. We use the same sampling during training and infer-
+ence. As our ablations show (Sec. 6.4), this mainly keeps
+thin parts covered during TTO.
+Interior-weighted occupancy supervision.
+The occu-
+pancy loss LIoU checks at query points whether the prim-
+itives cover the object. SuperFlex draws these queries uni-
+formly from the unit cube, but a character fills only a small
+part of the cube, and its thin parts an even smaller one, so
+few queries land inside them. We instead draw 75% of the
+queries outside the object, 12.5% inside it near the surface,
+and 12.5% throughout its interior (Fig. 2, top right). A fixed
+share of the queries now lands inside the object, including
+its thin parts, which pushes the network to cover them. For
+a network trained without an occupancy loss, such as Su-
+perDec, we fine-tune with the SuperFlex loss (Eq. (3)) using
+4
+
+
+these queries.
+Primitive budget.
+With few primitives, the network tends
+to spend them on the large parts of the body. We double
+the number of part tokens from 16 to 32 and remove the
+sparsity term LSPS, which pushes the network toward few
+primitives. The existence scores still switch off unneeded
+primitives.
+4.2. Temporally Consistent Propagation
+We make the decomposition temporally consistent by com-
+puting it once, on a keyframe, and then moving each primi-
+tive rigidly through the sequence. Every primitive thus cov-
+ers the same part and keeps its shape in all frames, and only
+its pose changes.
+Keyframe decomposition.
+We run the network on the
+keyframe (Fig. 2, top center) and optionally refine its pre-
+diction with TTO (Sec. 3.2), using the occupancy queries
+described above. Since only the keyframe is refined, TTO
+runs once per sequence rather than once per frame.
+Rigid propagation.
+To move a primitive, we first use the
+point-to-part assignments to find the points it covers: we
+assign each keyframe point n to the primitive with the high-
+est assignment score, ˆkn = arg maxk Ank, and denote the
+points of primitive k by Ik = {n : ˆkn = k}. After TTO, we
+keep the assignments of the feed-forward prediction. The
+input meshes share their vertices across frames, so we know
+where each keyframe point x(i)
+n
+lies in every target frame
+j, at x(j)
+n . For each primitive and target frame, we find the
+rotation and translation that best align its points (Fig. 2, bot-
+tom left),
+(∆Ri→j
+k
+, ∆ti→j
+k
+)
+=
+arg min
+R∈SO(3), t∈R3
+X
+n∈Ik
+Rx(i)
+n + t −x(j)
+n
+2
+2,
+(4)
+which the Kabsch algorithm solves in closed form [14]. Ap-
+plying this rigid transform to the keyframe pose of the prim-
+itive gives its pose in frame j (Fig. 2, bottom right),
+R(j)
+k
+= ∆Ri→j
+k
+R(i)
+k ,
+t(j)
+k
+= ∆Ri→j
+k
+t(i)
+k + ∆ti→j
+k
+,
+(5)
+while its shape, scale, tapering, and bending stay fixed.
+We compute each frame directly from the keyframe, so
+errors do not accumulate along the sequence.
+When
+point correspondences are noisy or unavailable, a Huber-
+weighted solver [13] or per-primitive ICP can be used in-
+stead (Sec. S15).
+5. Thin-Structure Recall
+Thin parts are critical for collision checking. A planner
+treats the proxy as the obstacle, so if the proxy missed a tail
+or a leg, a planned path can pass through it. Thin parts also
+tend to move fastest, so this risk is highest for deforming
+objects. Volumetric IoU hardly reflects such misses, since a
+tail holds only a small fraction of the object’s volume. We
+therefore introduce Thin-Structure Recall (TSR), the frac-
+tion of an object’s thin parts that a proxy covers.
+Definition.
+Let G be the voxelized solid of the full ge-
+ometry, and let P be the voxelized union of the predicted
+primitives, that is, the space the proxy occupies. Let Br be
+a ball of radius r = 0.01D, where D is the diagonal of the
+bounding box of G. The morphological opening G ◦Br is
+the union of all balls of radius r that fit inside G. A point
+of G outside this union lies in a part too narrow to contain
+such a ball, such as a tail or a tusk. We therefore define the
+thin parts and TSR as
+Tr = G \ (G ◦Br),
+TSRr = |Tr ∩P|
+|Tr|
+.
+(6)
+With this radius, Tr contains the parts thinner than about
+2% of the object’s size. We use 256 voxels along the longest
+side of the bounding box and set TSRr = 1 when the object
+has no thin parts.
+Excess volume.
+TSR alone can be raised by covering
+more space: a single box around the whole object reaches
+TSRr = 1. We therefore always report it together with
+the volume the proxy adds outside the object, relative to the
+object’s volume,
+ExcessVol./GT = |P \ G|
+|G|
+.
+(7)
+TSR predicts planning success.
+In our planning experi-
+ments, methods with higher TSR achieve higher planning
+success (Pearson r = 0.96), whereas IoU is only moder-
+ately correlated with it (r = 0.49; Sec. 6.3 and Fig. 3b).
+TSR is therefore a much better indicator of planning relia-
+bility than IoU.
+6. Experiments
+6.1. Experimental Setup
+Datasets
+and
+splits.
+We
+train
+on
+DeformingTh-
+ings4D [18] (DT4D) and evaluate on DT4D and Ob-
+javerse [6].
+We split DT4D by character, so all 44 test
+characters (200 clips) are unseen during training; Sec. S1
+lists the full splits. For DT4D evaluation, we retain up to
+5
+
+
+Tusks
+Tail
+Tusks
+Tail
+Arm
+Part gap
+Arm
+Part gap
+SuperDyn
+SuperFlex
+SuperDyn
+SuperFlex
+Thin parts ignored
+Inaccurate representation
+(a) Thin-part preservation.
+0.2
+0.6
+1.0
+TSR0.01 ↑
+65
+70
+75
+80
+85
+90
+95
+100
+Success (%) ↑
+r = 0.96
+0.4
+0.6
+0.8
+IoU ↑
+r = 0.49
+SuperDyn
+Primitive
+Convex
+Rig-based
+32 tok., w/o SPS
+SuperDyn (16 tok.)
+(b) Planning success vs. TSR and IoU.
+Figure 3. Thin-part coverage predicts planning success. (a) Decompositions with the ground-truth mesh overlaid in translucent blue;
+red boxes mark the enlarged regions. SUPERDYN captures the elephant’s tusks and tail and the character’s arm, which SuperFlex misses
+or leaves with gaps. (b) Planning success rate plotted against thin-structure recall (left) and volumetric IoU (right) on DT4D. Each point
+is one method; hollow markers show ablation variants (Table 3). TSR is strongly correlated with planning success (Pearson r = 0.96),
+whereas IoU is only moderately correlated (r = 0.49).
+64 frames per test clip, yielding 9,981 frames. We use Ob-
+javerse only for evaluation, with 100 animated characters
+and 64 frames per character. For SUPERDYN, SUPERDYN
+(SuperDec), and SuperFlex+Kabsch, the keyframe is the
+first retained frame of each sequence.
+Baselines.
+We compare with the primitive-based meth-
+ods CSA [35], SQ [23], SuperDec [8], SuperFlex [27],
+EMS [20], and Marching Primitives [21], the convex meth-
+ods V-HACD [22], CoACD [34], and Thul et al. [30], and a
+rig-driven capsule baseline. For EMS and the convex meth-
+ods, K denotes the maximum number of parts. We use
+the project implementation of the sequence-aware method
+of Thul et al., which fits a shared partition using multiple
+keyframes and constructs corresponding deforming hulls.
+V-HACD and CoACD decompose frames independently, as
+do the primitive baselines unless explicitly marked +Kab-
+sch.
+SuperFlex+Kabsch predicts a keyframe decomposi-
+tion and propagates it with the same per-primitive rigid
+alignment as our method.
+SuperFlex+TTO refines each
+frame independently, whereas SuperFlex+Kabsch+TTO re-
+fines only the keyframe and propagates that result. All re-
+ported SuperFlex variants use weights fine-tuned on DT4D,
+and CSA and SuperDec are trained from scratch on DT4D.
+Skinning Capsules follows the game-engine practice of
+attaching a capsule to each bone and moving it with the
+bone, using K = 32 capsules to match our primitive bud-
+get. It is fitted to 8 frames of the evaluated sequence and
+thus sees more of the motion than SUPERDYN, which ob-
+serves only the keyframe; details are in Sec. S5. We do not
+compare with animated sphere-meshes [29], which have no
+public implementation.
+Evaluation protocol.
+We average frame-level metrics
+within each sequence and weight all sequences equally.
+Within each dataset, all methods use the same reference ge-
+ometry, normalization, and metric definitions. On DT4D,
+all methods are evaluated on the same 200 sequences. We
+use Objaverse to evaluate cross-dataset generalization after
+training on DT4D. Some methods fail on a few Objaverse
+characters, so we average each method over its valid se-
+quences. Table S5 lists these counts, and Sec. S2 gives our
+implementation details.
+6.2. Geometric Reconstruction and Thin-Part Cov-
+erage
+Metrics.
+We measure thin-structure coverage with TSR
+and excess volume (Sec. 5). To capture large geometric
+misses, such as missing extremities, we also report the di-
+rected Hausdorff distance from the reference surface to the
+predicted surface, HDGT→Pred, and the symmetric HD,
+which captures large errors in either direction.
+Surface
+distances are normalized by D. Volumetric IoU, F-score,
+Chamfer distance, and the number of connected compo-
+nents are reported in Sec. S7.
+Coverage and reconstruction trade-off.
+On DT4D, SU-
+PERDYN roughly doubles TSR relative to SuperFlex (0.90
+vs. 0.44; Table 1). Qualitative examples appear in Figs. 1
+and 3a, with further comparisons over full sequences in
+Fig. S3.
+The higher coverage comes at the cost of a
+larger proxy with higher excess volume. The added volume
+alone, however, does not explain the gain. When Super-
+Flex+Kabsch+TTO is dilated to the excess volume of SU-
+PERDYN, it reaches a TSR of only about 0.72, and at the
+6
+
+
+0
+50
+100
+150
+200
+250
+Excess volume (% of GT)
+0.4
+0.6
+0.8
+1.0
+TSR
+SuperFlex + Kabsch + TTO
+SuperFlex + TTO
+Matched-excess budgets
+SuperDyn
+SuperDyn + TTO
+Figure 4.
+TSR at matched excess volume on DT4D. Super-
+Flex predictions are progressively dilated, while ours are not. At
+matched excess volume, SUPERDYN reaches higher TSR both
+with and without TTO.
+excess volume of SUPERDYN +TTO about 0.52, compared
+with 0.90 and 0.89 for our variants (Fig. 4). TTO largely
+closes the excess-volume gap: SUPERDYN +TTO retains
+its TSR while reaching an excess volume comparable to
+SuperFlex+Kabsch+TTO. The same trend holds on Obja-
+verse (Sec. S8), where SUPERDYN reaches a TSR of 0.91
+compared with 0.43 for SuperFlex, and SUPERDYN +TTO
+improves over SuperFlex+TTO in both TSR (0.84 vs. 0.54)
+and excess volume (65% vs. 70%).
+SUPERDYN
+also
+achieves
+the
+lowest
+HD
+and
+HDGT→pred among primitive-based methods on DT4D,
+both with and without TTO, and the lowest among all
+methods on Objaverse after TTO, indicating fewer missing
+extremities.
+Temporal stability.
+Since every frame is computed from
+the keyframe, we test whether accuracy degrades over time
+(Sec. S10). The TSR of SUPERDYN stays within about 0.04
+of its keyframe value, and its excess volume grows by about
+7%, as for SuperFlex+Kabsch. The TSR gain of TTO fades
+within the first frames, so the overall TSR is similar with
+and without TTO (Table 1).
+Comparison
+with
+convex
+and
+rig-based
+proxies.
+CoACD and Thul et al. reach higher TSR, covering nearly
+all thin regions, but at a substantially higher storage and
+construction cost.
+Skinning Capsules reaches a TSR of
+only 0.63 on DT4D (Table 1), even though it relies on a
+rig, uses a similar number of parts, and is fitted to multiple
+frames of the evaluated sequence.
+6.3. Motion Planning around Deforming Obstacles
+Setup and metrics.
+We evaluate planning in four syn-
+thetic rooms containing one or two deforming obstacles
+(Fig. S2 shows the room layouts).
+We plan with ST-
+Table 1.
+Geometric reconstruction on DT4D. Top: primitive-
+based methods; bottom: TTO variants, convex decompositions,
+and Skinning Capsules. SUPERDYNSuperDec applies our method
+to SuperDec, +Kabsch denotes per-primitive Kabsch propagation,
+and numbers in parentheses give K. HD is in units of 10−2D; size
+(amortized over the clip) and time are per frame. Bold, underline,
+and italics mark the first, second, and third place within each part.
+Method
+TSR0.01
+Excess
+HD HDGT→p
+Parts
+Size
+Time
+↑
+(%) ↓
+↓
+↓
+(KiB) ↓
+(ms) ↓
+Primitive-based
+SUPERDYN
+0.90
+54.29
+7.03
+6.35 31.25
+1.55
+1.76
+SUPERDYNSuperDec
+0.87
+65.39
+7.24
+6.63 31.79
+1.52
+1.79
+SuperFlex
+0.44
+30.87
+8.82
+8.81
+8.91
+1.77 803.30
+SuperFlex+Kabsch
+0.44
+33.18
+9.54
+9.07
+9.11
+0.96
+19.89
+SuperDec
+0.29
+23.83
+9.34
+8.66 12.78
+1.77
+11.00
+SQ
+0.53 126.31 12.90
+9.03
+10.0
+2.21
+2.48
+CSA
+0.23
+16.43 10.61
+10.13 10.82
+2.67
+7.58
+EMS (8)
+0.32
+72.95 13.52
+11.29
+6.39
+0.76 231.61
+EMS (32)
+0.32
+72.97 13.46
+11.19
+6.50
+0.85 225.51
+Marching Prim.
+0.28
+8.89 11.52
+11.51 17.05
+1.68
+76.9e3
+With TTO, convex, and rig-based
+SUPERDYN+TTO
+0.89
+24.18
+6.65
+5.02 31.25
+1.55 203.61
+SUPERDYNSuperDec+TTO
+0.87
+28.61
+6.67
+5.35 31.79
+1.52
+76.5
+SuperFlex+TTO
+0.51
+14.71
+8.10
+7.86
+8.91
+1.77
+3.66e3
+SuperFlex+Kabsch+TTO
+0.48
+20.68
+9.59
+8.38
+9.11
+0.96
+87.80
+Thul et al. (8)
+0.99
+64.61
+9.30
+7.06
+8.0
+86.34
+4.51e3
+Thul et al. (16)
+0.99
+39.68
+7.55
+5.67
+16.0
+125.61
+5.11e3
+Thul et al. (32)
+0.99
+27.27
+6.60
+4.91 31.98
+164.66
+6.59e3
+V-HACD (8)
+0.88
+38.70
+7.32
+6.79
+8.0
+14.24
+1.29e3
+V-HACD (16)
+0.86
+23.26
+7.04
+5.42
+16.0
+24.67
+1.58e3
+V-HACD (32)
+0.84
+15.38
+7.64
+4.32
+32.0
+37.97
+1.43e3
+CoACD (8)
+0.99
+59.30
+8.20
+6.12
+7.89
+128.87
+64.4e3
+CoACD (16)
+0.99
+37.99
+7.98
+4.51 15.77
+187.58
+99.3e3
+Skinning Capsules
+0.63
+44.93 11.25
+6.97 30.98
+2.95
+23.4e3
+RRT* [10] for a spherical robot of radius 0.25 m that moves
+in the horizontal plane at up to 3 m/s. We keep only room–
+sequence pairs for which the planner finds a collision-free
+path around the original mesh, yielding 737 pairs and, with
+three planner seeds each, 2,211 scenarios per method. A run
+fails if the planner returns no path (e.g., the proxy blocks ev-
+ery passage or the search times out) or if the returned path
+collides with the original mesh sequence; Invalid GT counts
+only the latter. We also report the mean search time of suc-
+cessful runs and the representation size.
+Results.
+Table 2 summarizes the results.
+Among
+primitive-based methods, SUPERDYN raises the success
+rate from 83.7% for the strongest baseline to 95.1%, and re-
+turns about four times fewer paths that collide with the true
+geometry. Applied to SuperDec, our method raises its suc-
+cess rate from 70.6% to 93.8% without TTO and reduces
+its invalid paths from 633 to 86. Skinning Capsules also
+falls short (87.1%). A uniform safety margin does not close
+this gap: with the best margin, SuperFlex+TTO reaches
+only 91.5% (Sec. S14). Compared with convex decompo-
+sitions, SUPERDYN reaches a similar success rate while re-
+quiring 8–56× less storage. CoACD still returns fewer in-
+valid paths.
+7
+
+
+Table 2. Robot path planning over 2,211 scenarios per method.
+Top: feed-forward variants of our method and of fast primitive-
+based methods; bottom: TTO variants, convex decompositions,
+and Skinning Capsules.
+Notation and ranking follow Table 1.
+Time is the mean search time of successful runs, which rises for
+methods that also solve harder scenarios. Invalid GT counts re-
+turned paths that are collision-free for the proxy but collide with
+the reference geometry, and Thin cont. counts those whose first
+contact lies in Tr. Ablation rows refer to Table 3 (Abl. #5 uses 16
+part tokens) and are not ranked.
+Method
+Succ. rate
+Time
+Size Invalid
+Thin
+(%) ↑
+(s) ↓
+(KiB) ↓
+GT ↓cont. ↓
+Feed-forward
+SUPERDYN
+94.80 24.93
+54.06
+84
+69
+SUPERDYNSuperDec
+93.80 20.47
+53.91
+86
+72
+SuperDec
+70.60 18.41
+34.25
+633
+356
+SQ
+78.38 20.15
+26.93
+399
+273
+CSA
+67.98 17.72
+54.48
+681
+428
+EMS (32)
+66.21 17.77
+17.79
+736
+426
+Marching Prim.
+75.31 17.43
+45.60
+542
+448
+Abl. #1
+87.02 25.00
+54.25
+272
+205
+Abl. #5
+91.90 22.83
+27.90
+129
+106
+With TTO, convex, and rig-based
+SUPERDYN+TTO
+95.07 23.96
+54.06
+84
+66
+SUPERDYNSuperDec+TTO
+94.93 21.09
+53.91
+86
+63
+SuperFlex+TTO
+83.72 19.56
+38.45
+355
+284
+SuperFlex+Kabsch+TTO
+79.33 20.00
+16.27
+431
+321
+V-HACD (16)
+93.08 17.80
+425.86
+149
+81
+V-HACD (32)
+93.08 17.71
+659.13
+149
+83
+Thul et al. (16)
+95.30 18.16 1803.10
+83
+58
+Thul et al. (32)
+95.34 18.02 2633.95
+87
+60
+CoACD (8)
+97.38 18.54 2069.57
+35
+30
+CoACD (16)
+97.47 18.28 3037.18
+44
+33
+Skinning Capsules
+87.06 19.41
+145.24
+262
+194
+Abl. #1+TTO
+86.48 25.34
+54.25
+293
+200
+Abl. #5+TTO
+94.08 22.32
+27.90
+95
+75
+Where do invalid paths fail?
+For each invalid path, we
+locate its first contact with the reference geometry and
+test whether it lies in the thin-structure mask Tr (Eq. (6)).
+Across all methods, 54–86% of these contacts lie in thin re-
+gions, which cover only about 19% of the reference surface,
+a 3–4.5× over-representation.
+SUPERDYN reduces such
+contacts from 284 for SuperFlex+TTO to 69, comparable
+to convex decompositions (Thin cont., Table 2).
+6.4. Ablation Studies
+Table 3 starts from SuperFlex and adds one component at a
+time. All variants share the same training schedule and are
+propagated with per-primitive rigid alignment.
+Table 3. Cumulative ablation on DT4D. Rows 0–3 each add one
+change to the row above; rows 4–5 are separate variants. +TTO
+uses 400 keyframe refinement steps; Exc. is the excess volume in
+%.
+Feed-forward
++TTO
+# Variant
+TSR0.01 ↑Exc. ↓TSR0.01 ↑Exc. ↓
+Parts
+0 SuperFlex+Kabsch
+0.44
+33.18
+0.48
+20.68
+9.11
+1 +32 tok., w/o LSPS
+0.70
+27.29
+0.52
+7.20
+31.39
+2 +our occ. queries
+0.90
+53.92
+0.80
+15.65
+31.39
+3 +region-bal. sampling
+0.90
+54.29
+0.89
+24.18
+31.25
+(SUPERDYN)
+4 row 1 + region-bal.
+0.69
+25.21
+0.56
+7.31
+31.50
+5 SUPERDYN, 16 tok.
+0.84
+64.35
+0.87
+34.61
+15.93
+Capacity.
+Increasing the number of part tokens to 32 and
+removing LSPS (row 1) lets the model use about 31 prim-
+itives and raises the feed-forward TSR from 0.44 to 0.70.
+Most of this gain, however, is lost during TTO, which fa-
+vors a tight fit over thin-part coverage. After refinement,
+row 1 attains the lowest excess volume of all variants and a
+higher IoU than our method (Table S3), yet its TSR drops
+to 0.52 and it succeeds in only 86.5% of planning scenar-
+ios, compared with 95.1% for SUPERDYN +TTO (Table 2).
+A tight volumetric fit is therefore not sufficient for reliable
+planning.
+Occupancy queries.
+Interior-weighted occupancy super-
+vision (row 2) raises the feed-forward TSR to 0.90, at the
+cost of higher excess volume.
+Without region-balanced
+sampling, however, TTO still reduces TSR to 0.80.
+Region-balanced
+sampling.
+Adding
+region-balanced
+sampling (row 3) leaves the feed-forward result nearly
+unchanged but preserves thin-structure coverage through
+refinement: TSR after TTO increases from 0.80 to 0.89.
+Region-balanced sampling alone, without our occupancy
+queries (row 4), has little effect. The two components are
+therefore complementary:
+the occupancy queries make
+the network cover thin parts, and the balanced input keeps
+them represented when the keyframe is refined.
+Primitive budget.
+With 16 part tokens, the budget of Su-
+perFlex, SUPERDYN still nearly doubles TSR relative to
+SuperFlex (0.87 vs. 0.48 after TTO; row 5), showing that
+the gain does not stem from additional capacity alone. In
+planning, this variant reaches 94.1% success at half the
+storage of the 32-token model (Table 2), showing that the
+method remains effective under a tight primitive budget.
+With fewer primitives, however, each must cover a larger
+region, which increases excess volume; we therefore use 32
+tokens in all other experiments.
+8
+
+
+7. Conclusion
+We presented SUPERDYN, a general approach that makes
+feed-forward superquadric decomposition networks cover
+thin parts and stay temporally consistent.
+Missing thin
+parts, which IoU barely registers, cause most invalid paths
+around deforming obstacles, and TSR captures them. With
+both SuperFlex and SuperDec, SUPERDYN reaches plan-
+ning success comparable to convex decomposition at a frac-
+tion of the storage. Future work could aggregate informa-
+tion from multiple frames instead of one keyframe. We dis-
+cuss limitations, including the dependence on the keyframe
+pose and on point correspondences, in Sec. S16.
+Acknowledgments
+This research is supported by the Israel Science Foundation
+through a personal grant (ISF 1425/26) and an equipment
+grant (ISF 4024/26). Yoni Kasten is a Dr. Natalie Shaffer
+Faculty Fellow.
+References
+[1] James Andrews. Navigation-driven approximate con-
+vex decomposition. In ACM SIGGRAPH 2024 Con-
+ference Papers, pages 1–9, 2024. 3
+[2] Alan H Barr.
+Superquadrics and angle-preserving
+transformations. IEEE Computer graphics and Appli-
+cations, 1(01):11–23, 1981. 2, 3
+[3] Alan H Barr. Global and local deformations of solid
+primitives. ACM Siggraph Computer Graphics, 18(3):
+21–30, 1984. 3, 11
+[4] Gareth Bradshaw and Carol O’Sullivan.
+Adaptive
+medial-axis approximation for sphere-tree construc-
+tion. ACM Transactions on Graphics (TOG), 23(1):
+1–26, 2004. 3
+[5] Angel X Chang,
+Thomas Funkhouser,
+Leonidas
+Guibas, Pat Hanrahan, Qixing Huang, Zimo Li, Sil-
+vio Savarese, Manolis Savva, Shuran Song, Hao Su,
+et al. Shapenet: An information-rich 3d model repos-
+itory. arXiv preprint arXiv:1512.03012, 2015. 11
+[6] Matt Deitke, Dustin Schwenk, Jordi Salvador, Luca
+Weihs,
+Oscar
+Michel,
+Eli
+VanderBilt,
+Ludwig
+Schmidt, Kiana Ehsani, Aniruddha Kembhavi, and Ali
+Farhadi. Objaverse: A universe of annotated 3d ob-
+jects.
+In Proceedings of the IEEE/CVF conference
+on computer vision and pattern recognition, pages
+13142–13153, 2023. 2, 5, 11, 14
+[7] Zhiyang Dou, Cheng Lin, Rui Xu, Lei Yang, Shiqing
+Xin, Taku Komura, and Wenping Wang.
+Coverage
+axis: Inner point selection for 3d shape skeletoniza-
+tion. In Computer Graphics Forum, pages 419–432.
+Wiley Online Library, 2022. 3
+[8] Elisabetta Fedele, Boyang Sun, Leonidas Guibas,
+Marc Pollefeys, and Francis Engelmann. Superdec:
+3d scene decomposition with superquadric primi-
+tives. In 2025 IEEE/CVF International Conference on
+Computer Vision (ICCV), pages 24625–24635. IEEE,
+2025. 2, 3, 6, 11
+[9] Michele Ginesi, Daniele Meli, Andrea Roberti, Nicola
+Sansonetto, and Paolo Fiorini. Dynamic movement
+primitives: Volumetric obstacle avoidance using dy-
+namic potential functions.
+Journal of Intelligent &
+Robotic Systems, 101(4):79, 2021. 3
+[10] Francesco Grothe, Valentin N Hartmann, Andreas Or-
+they, and Marc Toussaint.
+St-rrt*: Asymptotically-
+optimal bidirectional motion planning through space-
+time. In 2022 International Conference on Robotics
+and Automation (ICRA), pages 3314–3320. IEEE,
+2022. 7, 13
+[11] Paul W Holland and Roy E Welsch. Robust regression
+using iteratively reweighted least-squares.
+Commu-
+nications in Statistics-theory and Methods, 6(9):813–
+827, 1977. 22
+[12] Sture Holm.
+A simple sequentially rejective multi-
+ple test procedure. Scandinavian journal of statistics,
+pages 65–70, 1979. 17
+[13] Peter J Huber. Robust estimation of a location param-
+eter. In Breakthroughs in statistics: Methodology and
+distribution, pages 492–518. Springer, 1992. 5, 22
+[14] Wolfgang Kabsch. A solution for the best rotation to
+relate two sets of vectors. Foundations of Crystallog-
+raphy, 32(5):922–923, 1976. 5, 22
+[15] Diederik P Kingma and Jimmy Ba.
+Adam:
+A
+method for stochastic optimization.
+arXiv preprint
+arXiv:1412.6980, 2014. 11, 12
+[16] Binh Huy Le and Zhigang Deng. Smooth skinning
+decomposition with rigid bones. ACM Transactions
+on Graphics (TOG), 31(6):1–10, 2012. 3, 12
+[17] Binh Huy Le and Zhigang Deng. Robust and accurate
+skeletal rigging from mesh sequences. ACM Transac-
+tions on Graphics (TOG), 33(4):1–10, 2014. 3
+[18] Yang Li, Hikari Takehara, Takafumi Taketomi, Bo
+Zheng, and Matthias Nießner.
+4dcomplete: Non-
+rigid motion estimation beyond the observable sur-
+face. In 2021 IEEE/CVF International Conference on
+Computer Vision (ICCV), pages 12686–12696. IEEE,
+2021. 2, 5, 11
+[19] Jyh-Ming Lien and Nancy M Amato. Approximate
+convex decomposition of polyhedra. In Proceedings
+of the 2007 ACM symposium on Solid and physical
+modeling, pages 121–131, 2007. 3
+[20] Weixiao Liu, Yuwei Wu, Sipu Ruan, and Gregory S
+Chirikjian. Robust and accurate superquadric recov-
+ery: A probabilistic approach.
+In 2022 IEEE/CVF
+Conference on Computer Vision and Pattern Recog-
+nition (CVPR), pages 2666–2675. IEEE, 2022. 2, 3, 6,
+14
+9
+
+
+[21] Weixiao Liu, Yuwei Wu, Sipu Ruan, and Gregory S
+Chirikjian.
+Marching-primitives: Shape abstraction
+from signed distance function.
+In 2023 IEEE/CVF
+Conference on Computer Vision and Pattern Recog-
+nition (CVPR), pages 8771–8780. IEEE, 2023. 2, 6
+[22] Khaled Mamou, E Lengyel, and A Peters. Volumet-
+ric hierarchical approximate convex decomposition.
+Game engine gems, 3:141–158, 2016. 2, 3, 6, 14
+[23] Despoina Paschalidou, Ali Osman Ulusoy, and An-
+dreas Geiger. Superquadrics revisited: Learning 3d
+shape parsing beyond cuboids.
+In 2019 IEEE/CVF
+Conference on Computer Vision and Pattern Recog-
+nition (CVPR), pages 10336–10345. IEEE, 2019. 3,
+6
+[24] Charles Ruizhongtai Qi, Li Yi, Hao Su, and Leonidas
+Guibas. Pointnet++: Deep hierarchical feature learn-
+ing on point sets in a metric space. Advances in neural
+information processing systems, 30, 2017. 3, 17
+[25] Franc Solina and Ruzena Bajcsy. Recovery of para-
+metric models from range images: The case for su-
+perquadrics with global deformations. IEEE transac-
+tions on pattern analysis and machine intelligence, 12
+(2):131–147, 1990. 2
+[26] Ioan A Sucan, Mark Moll, and Lydia E Kavraki. The
+open motion planning library. IEEE Robotics & Au-
+tomation Magazine, 19(4):72–82, 2012. 13
+[27] Gabriel Tavernini, Elisabetta Fedele, Tiago Novello,
+Leonidas Guibas, Marc Pollefeys, and Francis Engel-
+mann. Superflex: Deformable superquadrics for point
+cloud decomposition.
+In European Conference on
+Computer Vision, pages 457–474. Springer, 2026. 2,
+3, 6, 11
+[28] Jean-Marc Thiery, ´Emilie Guy, and Tamy Boubekeur.
+Sphere-meshes: Shape approximation using spherical
+quadric error metrics. ACM Transactions on Graphics
+(TOG), 32(6):1–12, 2013. 3
+[29] Jean-Marc Thiery, ´Emilie Guy, Tamy Boubekeur, and
+Elmar Eisemann.
+Animated mesh approximation
+with sphere-meshes. ACM Transactions on Graphics
+(TOG), 35(3):1–13, 2016. 3, 6
+[30] Daniel Thul, Lubor Ladicky, Sohyeon Jeong, and
+Marc Pollefeys.
+Approximate convex decomposi-
+tion and transfer for animated meshes. ACM Trans.
+Graph., 37(6):226, 2018. 2, 3, 6, 14
+[31] Robert J Tibshirani and Bradley Efron. An introduc-
+tion to the bootstrap. Monographs on statistics and
+applied probability, 57(1):1–436, 1993. 17
+[32] Giulia Vezzani, Ugo Pattacini, and Lorenzo Natale. A
+grasping approach based on superquadric models. In
+2017 IEEE International Conference on Robotics and
+Automation (ICRA), pages 1579–1586. IEEE, 2017. 3
+[33] Yuhan Wang, Weikai Chen, Zeyu Hu, Runze Zhang,
+Yingda Yin, Ruoyu Wu, Keyang Luo, Shengju Qian,
+Yiyan Ma, Hongyi Li, et al.
+Light-sq: Structure-
+aware shape abstraction with superquadrics for gener-
+ated meshes. In Proceedings of the SIGGRAPH Asia
+2025 Conference Papers, pages 1–11, 2025. 2
+[34] Xinyue Wei, Minghua Liu, Zhan Ling, and Hao Su.
+Approximate convex decomposition for 3d meshes
+with collision-aware concavity and tree search. ACM
+Transactions on Graphics (TOG), 41(4):1–18, 2022.
+2, 3, 6, 14
+[35] Kaizhi Yang and Xuejin Chen. Unsupervised learn-
+ing for cuboid shape abstraction via joint segmentation
+from point clouds. ACM Transactions On Graphics
+(TOG), 40(4):1–11, 2021. 3, 6
+[36] Xingyuan Yu, Yijin Li, Chong Zeng, Yuhang Ming,
+Hujun Bao, and Guofeng Zhang.
+D-prism: Differ-
+entiable primitives for structured dynamic modeling.
+In Proceedings of the IEEE/CVF Conference on Com-
+puter Vision and Pattern Recognition, pages 7556–
+7566, 2026. 3
+[37] Haocheng Zhao, Lukas Brunke, Oliver Lagerquist,
+Siqi Zhou,
+and Angela P Schoellig.
+Sq-cbf:
+Signed distance functions for numerically stable
+superquadric-based safety filtering.
+arXiv preprint
+arXiv:2602.11049, 2026. 3
+10
+
+
+Supplementary Material
+Overview
+This supplementary material complements the main paper
+with implementation details, additional results, and further
+analyses. Sections S1–S7 describe the data splits, imple-
+mentation, baselines, planning setup, and evaluation met-
+rics. Sections S8–S16 report additional experiments:
+• Sec. S8: results on Objaverse [6] without fine-tuning.
+• Sec. S9: TSR at different radii and its relation to colli-
+sions within each method.
+• Secs. S10 and S11: accuracy over time and the choice of
+keyframe.
+• Sec. S15:
+robustness to jitter, outliers, and indepen-
+dent and correlated drift in the correspondences, a ro-
+bust solver that tolerates 40% wrong correspondences,
+and propagation without correspondences via ICP.
+• Sec. S16: limitations.
+S1. Dataset Splits
+Table S1 lists the DT4D [18] splits.
+Test characters are
+disjoint from the training characters. The validation split
+shares characters, but no clips, with the test split, which is
+why the character counts of the splits sum to more than the
+total. We train for a fixed schedule and evaluate the final
+checkpoint, without checkpoint selection on validation data.
+We used 20 validation clips to select the number of TTO it-
+erations and fixed this budget at 400 for all SuperDyn test
+runs with TTO (Sec. S4).
+Table S1. DT4D splits. Frame counts are before subsampling.
+Split
+Characters
+Clips
+Frames
+Train
+56
+1,660
+91,580
+Val
+27
+93
+8,282
+Test
+44
+200
+21,744
+Total
+103
+1,953
+121,606
+S2. Implementation Details
+Training.
+SUPERDYN uses N = 4,096 input points from
+L = 32 regions with 128 points each, and predicts K =
+32 candidate primitives.
+We initialize the network from
+ShapeNet-pretrained [5] SuperFlex [27] weights.
+Since
+the part queries are zero vectors combined with sinusoidal
+positional encodings, we extend them from 16 to 32 by
+adding positional encodings for the new indices, which
+distinguishes the new queries without changing any pre-
+trained weights. We then fine-tune on DT4D for 350,000
+Adam [15] updates with batch size 16. The initial learning
+rate is 3 × 10−5 and is halved after 230,000 and 270,000
+updates. We disable dropout and apply random yaw aug-
+mentation. Each training example uses 4,096 occupancy
+queries: 3,072 outside the object, 512 inside it near the sur-
+face, and 512 throughout its interior (Sec. 4.1).
+SUPERDYN (SuperDec).
+We implement SUPERDYN
+(SuperDec) [8] in the same way. We train SUPERDYN (Su-
+perDec) using the same fine-tuning protocol, initializing it
+from the final checkpoint of the SuperDec baseline trained
+from scratch on DT4D with its original training objective.
+We expand its part queries from 16 to 32 using the same
+positional-encoding extension described above, preserving
+all learned weights, and fine-tune for an additional 350,000
+updates with a fresh Adam optimizer.
+Test-time optimization.
+SUPERDYN +TTO runs 400
+Adam steps on the keyframe with the per-parameter-group
+learning rates of SuperFlex (see Table S2) and 100,000 fixed
+occupancy queries in the same proportions, while keep-
+ing the network weights and the point-to-part assignments
+fixed. SuperFlex+TTO follows the original procedure [27]
+with 1,000 steps per frame. We treat primitives with exis-
+tence scores greater than 0.5 as active.
+Point correspondences.
+The meshes of each sequence
+share their vertices across frames. Since the input points
+are sampled on the surface rather than at vertices, we
+track each sampled point through its triangle and barycen-
+tric coordinates, which stay fixed throughout the sequence.
+These point correspondences are used for rigid propagation
+(Sec. 4.2). In real captures, correspondences would have to
+be estimated and would contain errors. Section S15 evalu-
+ates propagation under jitter, outliers, and drift, and shows
+that it also works without any correspondences, by register-
+ing each primitive to independently sampled point clouds
+with ICP.
+Timing.
+Creation times are wall-clock per frame. GPU
+methods run on a single RTX PRO 6000 Blackwell, and
+CPU methods run on 16 CPU cores with exclusive access.
+S3. Superquadric Deformations
+Tapering and bending [3] are applied in the local coordinate
+system of a primitive, with bending applied after tapering.
+Tapering scales the cross-section linearly along the z-axis,
+Tτ(x, y, z) =
+ x (1 + τxz/sz), y (1 + τyz/sz), z
+
+. (S1)
+A bend along the z-axis has a curvature κ and a direction
+angle α. With r = x cos α + y sin α, ρ = κ−1 −r, and
+11
+
+
+Table S2. Adam learning rates for test-time optimization. Rates
+apply to the optimization variables of each parameter group. Ta-
+pering and bending are omitted in SUPERDYN (SuperDec).
+Parameter group
+Learning rate
+Scale
+2 × 10−2
+Shape exponents
+1 × 10−2
+Rotation
+2 × 10−3
+Translation
+2 × 10−3
+Tapering
+7 × 10−3
+Bending
+6 × 10−3
+γ = κz, the bending map is
+Bκ,α(x, y, z) = (x + δ cos α, y + δ sin α, ρ sin γ) , (S2)
+where δ = ρ(1 −cos γ). The map reduces to the identity
+as κ →0. Bends along the other two axes are defined by
+permuting the local coordinates. Following SuperFlex, we
+apply the three bends sequentially along the y-, x-, and z-
+axes after tapering, which yields the local deformation
+D = B(z)
+κz,αz ◦B(x)
+κx,αx ◦B(y)
+κy,αy ◦Tτ.
+(S3)
+S4. Number of TTO Iterations
+We select the number of TTO iterations on 20 validation
+clips (Fig. S1). For SUPERDYN, most of the gain occurs
+within the first 200 updates: CD-L1 and excess volume
+on the reference frame reach a plateau, and IoU rises from
+0.73 to 0.88. At 400 updates, SUPERDYN achieves 95.4%
+of the reference-frame IoU gain obtained at 1,000 updates,
+and its clip-averaged IoU with Kabsch propagation already
+matches the value at 1,000 updates. Further updates there-
+fore refine only the keyframe, and this refinement does not
+carry over to the propagated frames. Each TTO update of
+SUPERDYN is also more expensive than an update of Super-
+Flex, partly because it optimizes 32 rather than 16 candidate
+primitives. Even with fewer updates, SUPERDYN+TTO re-
+quires 204 ms per frame on DT4D, compared with 88 ms
+for SuperFlex+Kabsch+TTO with 1,000 updates (Table 1).
+We therefore use 400 updates, which captures nearly all of
+the useful gain while keeping the cost of TTO bounded. For
+SuperFlex+TTO, we keep the 1,000 updates of the original
+procedure.
+S5. Skinning Capsules Baseline
+Rig estimation.
+DT4D sequences do not provide skele-
+tons, so we estimate a rig from each sequence with Smooth
+Skinning Decomposition with Rigid Bones (SSDR) [16],
+using the Dem Bones implementation. With the first frame
+as the reference pose, SSDR fits a single set of skinning
+weights, with at most four bones per vertex, and a rigid
+transformation for each bone in every retained frame. We
+request up to 32 bones and fit one capsule per bone, match-
+ing the primitive budget of SUPERDYN. The rig is esti-
+mated from all frames of the evaluated sequence, while the
+capsule shapes are fitted on eight of them (Sec. 6.1). This
+baseline therefore observes more of the motion than SU-
+PERDYN, which uses only the keyframe.
+Capsule fitting.
+Each capsule is initialized from the
+reference-pose vertices of its bone: its axis is the leading
+eigenvector of their skinning-weighted covariance, and its
+length and radius are set from robust percentiles of the ver-
+tex positions along and around this axis. We then refine
+the capsule centers, lengths, and radii, with the axes kept
+fixed relative to their bones, on eight evenly spaced frames
+of the sequence. In each frame, we transform the capsules
+by their bone transformations and compare their union with
+the occupancy of the original mesh, using queries sampled
+inside, outside, and around the object and labeled by the
+generalized winding number. We minimize a binary cross-
+entropy loss on a soft union of the capsules, which penalizes
+both missing and excess volume, using Adam [15] for 1,200
+steps with a small penalty on center displacement.
+Evaluation.
+In every frame, each capsule follows the
+rigid transformation of its bone, and the proxy is the union
+of the transformed capsules. The capsule shapes are fitted
+once per sequence and are not refitted per frame.
+S6. Planning Details
+Environments.
+We use four synthetic rooms (Fig. S2),
+each containing one or two deforming obstacles between
+the robot’s start and goal. Each obstacle replays the retained
+frames of a DT4D test sequence at 11.2 frames/s, reversing
+playback at the sequence endpoints (ping-pong playback).
+Obstacles have fixed world placements, and their deforma-
+tion comes from the original animation. Scaling and place-
+ment are computed from the original mesh sequence, in-
+dependently of the evaluated proxy, and are shared by all
+methods. In rooms A and B, each sequence is uniformly
+scaled so that its median largest extent is about 2.42 m for
+elephant, cattle, and deer sequences and 2.66 m for all oth-
+ers, subject to a cap on its longitudinal extent over the se-
+quence. In rooms C and D, an additional uniform scale
+fits the sequence within the room width with at least 1 cm
+clearance on either side; the obstacle orientation in C differs
+from that in D by 90◦. We retain only room–sequence pairs
+for which a collision-free path around the original mesh
+sequence exists, as verified by our planner and validation.
+This yields 196, 175, 175, and 191 pairs in rooms A–D (737
+in total) and, with three planner seeds per pair, 2,211 sce-
+narios per method.
+12
+
+
+0
+200
+400
+600
+800
+1000
+0.6
+0.7
+0.8
+0.9
+Fraction
+IoU
+0
+200
+400
+600
+800
+1000
+0.5
+0.6
+0.7
+0.8
+0.9
+Fraction
+TSR0.01
+0
+200
+400
+600
+800
+1000
+0.008
+0.010
+0.012
+0.014
+Distance / GT diagonal
+CD-L1
+0
+200
+400
+600
+800
+1000
+TTO updates
+0.75
+0.80
+0.85
+0.90
+0.95
+1.00
+Fraction
+Volume coverage
+0
+200
+400
+600
+800
+1000
+TTO updates
+0.0
+0.1
+0.2
+0.3
+0.4
+0.5
+Volume ratio
+Excess volume / GT
+0
+200
+400
+600
+800
+1000
+TTO updates
+0.05
+0.06
+0.07
+0.08
+0.09
+Distance / GT diagonal
+HD
+SuperDyn · reference
+SuperDyn+Kabsch
+SuperFlex · reference
+SuperFlex+Kabsch
+Figure S1. Effect of TTO iterations on 20 validation clips. Solid curves show reference-frame results; dashed curves show clip averages
+with Kabsch propagation. At 400 iterations, SuperDyn achieves 95.4% of its reference-frame IoU gain and matches its clip-averaged IoU
+at 1,000 iterations.
+Planner.
+We use the OMPL 1.7.0 [26] implementation of
+ST-RRT* [10]. The robot is a sphere of radius 0.25 m whose
+center moves in the horizontal plane at a height of 0.5 m and
+a maximum speed of 3 m/s. During planning, each obstacle
+is represented only by the evaluated proxy, held constant be-
+tween retained frames (zero-order hold). Collision checks
+along each space–time edge are spaced by at most 2 cm of
+robot translation and 10 ms of simulation time, and edges
+are split at frame boundaries. A state is accepted only if the
+collision check is definitely clear. Each search stops at the
+first solution and has a time budget of 300 s. Planning time
+includes all collision queries but excludes geometry prepa-
+ration, which is performed once beforehand.
+Validation.
+Each returned path is validated offline against
+the original mesh sequence, whose vertices are linearly in-
+terpolated between retained frames. We sample the path
+in space and time at 1 cm and 5 ms and refine to 0.5 cm
+and 2.5 ms, and further to 0.25 cm and 1.25 ms if the re-
+sult has not stabilized. A sample collides if the robot center
+lies within 0.25 m of the reference surface (with a 10 µm
+tolerance) or inside the reference solid, as determined by
+the generalized winding number. A run succeeds only if
+its path passes this validation; runs whose validation re-
+mains ambiguous within the tolerance are counted as fail-
+ures (Sec. S13).
+S7. Additional Metrics
+Given the clean reference meshes in our evaluation, we use
+the maximum surface distance in the Hausdorff metrics to
+retain sensitivity to localized reconstruction failures. We
+additionally report volumetric IoU, F-score at a distance
+threshold of 1% of D, and symmetric Chamfer distance
+(CD). Surface distances are normalized by D, or by D2
+for squared CD. To assess whether gaps between primi-
+tives fragment the reconstruction, we report the number of
+connected components (NCC) in the predicted union. Each
+evaluation sequence contains a single character whose ge-
+ometry we assume to be connected, so a well-connected re-
+construction has an NCC of one. Tables S3 and S4 report
+these metrics for all methods on DT4D and Objaverse, re-
+spectively. SUPERDYN has a lower IoU and F-score than
+SuperFlex, since its larger excess volume adds geometry
+outside the object. Planning success is more closely related
+13
+
+
+1 m
+1 m
+1 m
+1 m
+A
+B
+C
+D
+Start
+Goal
+Dynamic Object
+Figure S2. Robot navigation environments. Top-down views of
+rooms A-D. Dynamic obstacles are shown using the ground-truth
+deer mesh at the initial simulation time. Blue and orange circles
+indicate the robot’s start and goal positions, respectively. Rooms
+are displayed at different scales for visual alignment; each scale
+bar represents 1 m.
+to TSR than to IoU (r = 0.96 vs. 0.49; Fig. 3b). Among the
+primitive-based methods with TTO, SUPERDYN produces
+the fewest connected components on both datasets. Fig. S3
+shows a full sequence compared with CSA, SQ, and Super-
+Flex+TTO.
+S8. Cross-Dataset Generalization
+We evaluate all models trained on DT4D, without fine-
+tuning, on 100 animated characters from Objaverse [6] with
+64 frames each.
+These characters differ from DT4D in
+topology, proportions, and level of detail. Some methods
+fail on a few characters; we average each method over its
+valid clips (Table S5). SUPERDYN could not process one
+character (Velociraptor) because an FPS-anchor neighbor-
+hood contained fewer than the 128 distinct points required
+by our input sampling procedure. The K = 8 variants of
+EMS [20], Thul et al. [30], V-HACD [22], and CoACD [34]
+were not evaluated on Objaverse. For the convex decompo-
+sition methods, meshes with many connected components
+incurred prohibitively long runtimes, preventing practical
+completion of the runs. Table S6 reports TSR, excess vol-
+ume, and Hausdorff distances, and Table S4 reports IoU,
+F-score, Chamfer distance, and connectivity.
+Thin-part coverage transfers.
+The gain in TSR carries
+over almost unchanged. Without TTO, SUPERDYN reaches
+a TSR of 0.91, compared with 0.43 for SuperFlex, nearly
+the same gap as on DT4D (0.90 vs. 0.44). Applied to Su-
+perDec, it reaches 0.89, compared with 0.33. With TTO,
+SUPERDYN reaches 0.84, compared with 0.54 for Super-
+Method
+IoU ↑
+F-score ↑
+CD-L1 ↓
+NCC ↓
+(%D)
+Primitive-based
+SUPERDYN
+0.65
+0.28
+1.55
+1.27
+SUPERDYNSuperDec
+0.61
+0.21
+1.75
+1.36
+SuperFlex
+0.70
+0.42
+1.39
+2.25
+SuperFlex+Kabsch
+0.68
+0.40
+1.51
+2.41
+SuperDec
+0.54
+0.31
+1.74
+6.56
+SQ
+0.42
+0.18
+2.86
+1.10
+CSA
+0.47
+0.28
+1.95
+7.22
+EMS (8)
+0.55
+0.37
+2.17
+4.25
+EMS (32)
+0.55
+0.37
+2.16
+4.28
+Marching Prim.
+0.86
+0.73
+0.99
+2.12
+With TTO, convex, and rig-based
+SUPERDYN+TTO
+0.79
+0.60
+1.05
+1.51
+SUPERDYNSuperDec+TTO
+0.76
+0.55
+1.13
+1.82
+SuperFlex+TTO
+0.82
+0.64
+1.01
+1.78
+SuperFlex+Kabsch+TTO
+0.75
+0.54
+1.26
+2.28
+Thul et al. (8)
+0.62
+0.41
+1.71
+1.00
+Thul et al. (16)
+0.73
+0.52
+1.30
+1.00
+Thul et al. (32)
+0.78
+0.60
+1.11
+1.00
+V-HACD (8)
+0.71
+0.50
+1.35
+1.04
+V-HACD (16)
+0.79
+0.60
+1.09
+1.06
+V-HACD (32)
+0.84
+0.65
+1.03
+1.10
+CoACD (8)
+0.64
+0.36
+1.62
+4.55
+CoACD (16)
+0.73
+0.45
+1.35
+7.97
+Skinning Capsules
+0.69
+0.41
+1.52
+4.49
+Ablations (not ranked)
+Abl. #1
+0.76
+0.54
+1.13
+2.07
+Abl. #1+TTO
+0.85
+0.72
+0.90
+2.94
+Abl. #2
+0.66
+0.28
+1.55
+1.19
+Abl. #2+TTO
+0.83
+0.67
+0.97
+1.71
+Abl. #4
+0.77
+0.56
+1.09
+2.42
+Abl. #4+TTO
+0.85
+0.72
+0.89
+3.09
+Abl. #5
+0.61
+0.23
+1.76
+1.31
+Abl. #5+TTO
+0.73
+0.48
+1.24
+1.45
+Table S3.
+DT4D reconstruction quality, averaged equally over
+clips.
+F-score uses a threshold of 0.01D; CD-L1 is the sym-
+metric mean unsquared surface distance, normalized by the GT
+bounding-box diagonal D and reported as a percentage. Bold and
+underline indicate the best and second-best values within each of
+the two groups. Ablation numbering follows Table 3; ablations 0
+and 3 are omitted, since they coincide with SuperFlex+Kabsch and
+SUPERDYN, respectively.
+Flex+TTO.
+Excess volume grows without TTO.
+On Objaverse, all
+primitive-based methods add more volume than on DT4D.
+Without TTO, the excess volume of SUPERDYN rises to
+201%, compared with 54% on DT4D, and that of Super-
+Flex to 116%, compared with 31%.
+Under this domain
+shift, the feed-forward prediction therefore over-covers the
+object, and TTO becomes important: it reduces the excess
+volume of SUPERDYN to 65%, below the 70% of Super-
+Flex+TTO, while keeping a TSR of 0.84. TTO also costs
+14
+
+
+GT Mesh
+CSA
+SQ
+SuperFlex
+SuperDyn
+Keyframe: t1
+t1
+t2
+t3
+t4
+t5
+t6
+TIME
+Figure S3. Qualitative comparison on a deforming elephant sequence. Columns show six selected frames in chronological order. Rows
+show the ground-truth mesh (blue), CSA, SQ, SuperFlex+TTO, and SuperDyn+TTO. All rows use the same source frames, camera view-
+point, and scale. Colors do not indicate correspondence between methods.
+more thin-part coverage than on DT4D, where TSR drops
+by only one point.
+Overall accuracy.
+After TTO, SUPERDYN achieves the
+lowest Hausdorff distance of all methods (5.78, in units of
+10−2D), including the convex decompositions, and a di-
+rected distance HDGT→p of 3.96, on par with Thul et al.
+(3.98) and CoACD (3.99). It also improves over Super-
+Flex+TTO in IoU (0.75 vs. 0.72), F-score (0.74 vs. 0.68),
+Chamfer distance (0.86 vs. 1.02), and connectivity (1.99 vs.
+2.41 components).
+Comparison
+with
+convex
+decompositions.
+As
+on
+DT4D, Thul et al. and CoACD cover all thin parts (TSR
+1.00), but with 96–141% excess volume, 59 to 101 times
+more storage per frame, and construction times of 20 to 93 s
+per frame, compared with 74 ms for SUPERDYN+TTO.
+Scope.
+We evaluate geometry only. Planning on Obja-
+verse would require placing each character in the rooms of
+Sec. S6, which we leave to future work.
+S9. Analysis of Thin-Structure Recall
+TSR depends on the radius r = ρD of the morphological
+opening (Eq. (6)), which sets how thin a part must be to en-
+ter the thin-structure mask Tr. Fig. S4 shows Tr on an ele-
+phant for ρ between 0.0025 and 0.04. At the smallest radii,
+the mask mainly contains thin sheets, such as the ears, and
+the tips of the tusks. At ρ = 0.01, it covers the tusks and the
+tail, and for ρ ≥0.03 it extends over the legs, the trunk, and
+large parts of the body, which are no longer thin. Very small
+radii also approach the voxel resolution: with 256 voxels
+along the longest side of the bounding box, r = 0.005D
+spans only one to two voxels, which makes the mask sensi-
+tive to discretization. We therefore use ρ = 0.01 in the main
+paper, which isolates the parts that primitive-based proxies
+tend to miss while staying well above the voxel size.
+The ranking of methods is consistent across radii. Ta-
+ble S7 reports TSR on DT4D for ρ ∈{0.005, 0.01, 0.02}.
+The first three places within each group are the same at ev-
+ery radius. SUPERDYN roughly doubles the TSR of Super-
+Flex at ρ = 0.005 (0.87 vs. 0.38) and remains clearly ahead
+at ρ = 0.02 (0.93 vs. 0.58). The gap narrows at larger
+radii because the mask then includes thicker parts, which
+the baselines also cover. CoACD and Thul et al. stay close
+to 0.99 at all radii. Fig. S5 plots planning success against
+TSR at the two additional radii. The correlation remains
+strong, with Pearson r = 0.95 for ρ = 0.005 and r = 0.99
+for ρ = 0.02, compared with r = 0.97 for ρ = 0.01 on the
+same set of methods. The value r = 0.96 in Fig. 3b also
+includes the ablation variants. TSR thus predicts planning
+15
+
+
+Method
+IoU ↑
+F-score ↑
+CD-L1 ↓
+NCC ↓
+(%D)
+Primitive-based
+SUPERDYN
+0.53
+0.29
+1.54
+1.50
+SUPERDYNSuperDec
+0.48
+0.21
+1.77
+1.55
+SuperFlex
+0.58
+0.45
+1.41
+2.94
+SuperFlex+Kabsch
+0.57
+0.44
+1.50
+3.12
+SuperDec
+0.42
+0.31
+1.83
+6.18
+SQ
+0.28
+0.14
+3.36
+1.17
+CSA
+0.35
+0.27
+2.14
+7.54
+EMS (8)
+–
+–
+–
+–
+EMS (32)
+0.43
+0.40
+2.58
+3.63
+Marching Prim.
+0.73
+0.65
+1.92
+1.51
+With TTO, convex, and rig-based
+SUPERDYN+TTO
+0.75
+0.74
+0.86
+1.99
+SUPERDYNSuperDec
++TTO
+0.70
+0.70
+0.92
+2.84
+SuperFlex+TTO
+0.72
+0.68
+1.02
+2.41
+SuperFlex+Kabsch
++TTO
+0.68
+0.63
+1.17
+2.64
+Thul et al. (8)
+–
+–
+–
+–
+Thul et al. (16)
+0.60
+0.57
+1.24
+1.04
+Thul et al. (32)
+0.61
+0.62
+1.10
+1.04
+V-HACD (8)
+–
+–
+–
+–
+V-HACD (16)
+0.71
+0.68
+0.95
+1.08
+V-HACD (32)
+0.76
+0.73
+0.89
+1.14
+CoACD (8)
+–
+–
+–
+–
+CoACD (16)
+0.62
+0.53
+1.22
+8.16
+Skinning
+Capsules
+0.50
+0.38
+1.98
+6.07
+Table S4. Objaverse reconstruction quality, averaged equally over
+clips. F-score uses a threshold of 0.01D; CD-L1 is the symmetric
+mean unsquared surface distance normalized by the GT bounding-
+box diagonal D, reported as a percentage. Bold and underline
+indicate the best and second-best values within each of the two
+groups. Unavailable runs are marked –. Methods that fail on some
+characters, including SUPERDYN, are averaged over their valid
+clips (Table S5).
+success at every radius we tested.
+TSR within methods.
+The correlation in Fig. 3b com-
+pares method averages. We also relate TSR to collisions
+within each method. We analyze the 24,095 returned paths
+in rooms A and C, which contain a single deforming obsta-
+cle, so that each path is associated with one clip; we exclude
+runs without a path, since they reflect over-coverage rather
+than missed parts. We fit a logistic model of GT collision
+on clip-level TSR, controlling for method, room, IoU, and
+excess volume, and obtain confidence intervals by resam-
+pling clips. Across all methods, a 10-point drop in TSR
+Table S5. Valid Objaverse clips per method. Each clip has 64
+frames.
+Method
+Clips
+Frames
+SUPERDYN, SUPERDYN +TTO
+99
+6,336
+SUPERDYN (SuperDec),
+SUPERDYN (SuperDec)+TTO
+99
+6,336
+Thul et al. (K = 16)
+87
+5,568
+Thul et al. (K = 32)
+86
+5,504
+Skinning Capsules
+98
+6,272
+EMS (K = 32)
+94
+6,016
+Marching Primitives
+90
+5,760
+All other methods
+100
+6,400
+Table S6. Geometric reconstruction on Objaverse. Top: primitive-
+based methods; bottom: TTO variants, convex decompositions,
+and Skinning Capsules. SUPERDYNSuperDec applies our method
+to SuperDec, +Kabsch denotes per-primitive Kabsch propagation,
+and numbers in parentheses give K. All SuperFlex variants use
+fine-tuned weights. HD is in units of 10−2D; size (amortized over
+the clip) and time are per frame. Unavailable runs are marked –.
+Bold, underline, and italics mark the first, second, and third place
+within each part.
+Method
+TSR0.01
+Excess
+HD HDGT→p
+Parts
+Size
+Time
+↑
+(%) ↓
+↓
+↓
+(KiB) ↓
+(ms) ↓
+Primitive-based
+SUPERDYN
+0.91 201.47
+6.81
+5.93 31.40
+1.53
+0.78
+SUPERDYNSuperDec
+0.89 236.03
+7.15
+6.10 31.84
+1.52
+1.03
+SuperFlex
+0.43 116.15 10.64
+10.62
+8.11
+1.77
+789.17
+SuperFlex+Kabsch
+0.42 117.05 10.68
+10.61
+8.16
+0.95
+12.89
+SuperDec
+0.33 106.85 10.27
+9.74 12.70
+1.77
+6.86
+SQ
+0.55 513.09 14.13
+10.14
+10.0
+2.21
+3.99
+CSA
+0.23
+69.44 12.42
+12.28 10.07
+2.48
+8.98
+EMS (8)
+–
+–
+–
+–
+–
+–
+–
+EMS (32)
+0.45 361.16 15.38
+11.11
+6.07
+0.60
+175.88
+Marching Prim.
+0.27
+10.68 16.04
+16.04 12.93
+1.28 107.3e3
+With TTO, convex, and rig-based
+SUPERDYN+TTO
+0.84
+65.31
+5.78
+3.96 31.40
+1.53
+73.92
+SUPERDYNSuperDec+TTO
+0.82
+92.63
+5.85
+4.40 31.84
+1.52
+62.49
+SuperFlex+TTO
+0.54
+69.81
+9.50
+9.19
+8.11
+1.77
+3.73e3
+SuperFlex+Kabsch+TTO
+0.50
+69.89 10.30
+9.52
+8.16
+0.95
+59.48
+Thul et al. (8)
+–
+–
+–
+–
+–
+–
+–
+Thul et al. (16)
+1.00 123.46
+7.76
+4.82 16.00
+90.41
+20.3e3
+Thul et al. (32)
+1.00
+96.28
+7.33
+3.98 31.99
+124.65
+41.1e3
+V-HACD (8)
+–
+–
+–
+–
+–
+–
+–
+V-HACD (16)
+0.88
+99.94
+6.62
+5.20
+16.0
+22.39
+1.17e3
+V-HACD (32)
+0.86
+79.73
+6.93
+4.32
+32.0
+34.03
+973.35
+CoACD (8)
+–
+–
+–
+–
+–
+–
+–
+CoACD (16)
+1.00 141.16
+6.65
+3.99 15.96
+154.24
+93.2e3
+Skinning Capsules
+0.61 225.79 12.36
+9.05 30.96
+2.93
+18.9e3
+multiplies the odds of a collision by 1.26 (95% CI 1.11–
+1.42; 1.04–1.51 when resampling characters), so TSR car-
+ries information beyond IoU and excess volume. Within
+SUPERDYN, collisions concentrate in clips with low TSR
+(Fig. S6): 4.5% of returned paths collide in the lowest TSR
+quartile, compared with 0.4% in the highest (odds ratio 1.85
+per 10-point drop, CI 1.02–3.33). For SUPERDYN+TTO,
+the trend has the same direction but is not significant (1.46,
+16
+
+
+Table S7. Thin-structure recall at different radii on DT4D. TSRρ
+uses a ball of radius r = ρD (Sec. 5), so a larger ρ includes thicker
+parts in Tr. Top: primitive-based methods; bottom: TTO variants,
+convex decompositions, and Skinning Capsules. Bold, underline,
+and italics mark the first, second, and third place within each part.
+Method
+TSR0.005 ↑
+TSR0.01 ↑
+TSR0.02 ↑
+Primitive-based
+SUPERDYN
+0.87
+0.90
+0.93
+SUPERDYNSuperDec
+0.84
+0.87
+0.92
+SuperFlex
+0.38
+0.44
+0.58
+SuperFlex+Kabsch
+0.38
+0.44
+0.59
+SuperDec
+0.24
+0.29
+0.39
+SQ
+0.52
+0.53
+0.60
+CSA
+0.19
+0.23
+0.29
+EMS (8)
+0.28
+0.32
+0.44
+EMS (32)
+0.28
+0.32
+0.44
+Marching Prim.
+0.24
+0.28
+0.54
+With TTO, convex, and rig-based
+SUPERDYN+TTO
+0.87
+0.89
+0.92
+SUPERDYNSuperDec+TTO
+0.84
+0.87
+0.91
+SuperFlex+TTO
+0.39
+0.51
+0.69
+SuperFlex+Kabsch+TTO
+0.38
+0.48
+0.64
+Thul et al. (8)
+0.99
+0.99
+0.99
+Thul et al. (16)
+0.99
+0.99
+0.99
+Thul et al. (32)
+0.99
+0.99
+0.99
+V-HACD (8)
+0.84
+0.88
+0.93
+V-HACD (16)
+0.82
+0.86
+0.92
+V-HACD (32)
+0.79
+0.84
+0.90
+CoACD (8)
+1.00
+0.99
+0.99
+CoACD (16)
+1.00
+0.99
+0.99
+Skinning Capsules
+0.52
+0.63
+0.76
+CI 0.70–3.01). Collisions are rare for both variants (30 and
+37 paths), and adding TSR does not significantly improve
+the prediction of collisions on held-out clips. These results
+show an association within methods rather than a per-clip
+predictor.
+S10. Temporal Stability
+All frames other than the keyframe are obtained by per-
+primitive rigid propagation. Fig. S7 shows accuracy as a
+function of the time since the keyframe. The TSR0.01 of
+SUPERDYN remains between approximately 0.88 and 0.95
+throughout the sequence and stays roughly 45 points above
+SuperFlex+Kabsch at every time step. Excess volume in-
+creases moderately toward the middle of the sequence, from
+about 48% to 55% of the GT volume, and partly recovers
+toward the end. The TSR gain from TTO is confined to
+the keyframe: after the first few frames, SUPERDYN+TTO
+falls slightly below the feed-forward model, since the re-
+fined primitives are fitted to the keyframe pose.
+S11. Keyframe Selection
+Table S8 varies the keyframe from which the sequence
+is propagated. Without TTO, the choice has little effect:
+TSR0.01 varies by less than one point, IoU by less than
+0.01, and excess volume by about one point. With TTO, the
+middle and random keyframes reduce excess volume from
+24.2% to about 15.5% and raise IoU from 0.79 to 0.83, but
+lower TSR0.01 from 0.89 to 0.82. Refining a keyframe other
+than the first thus trades thin-structure recall for a tighter
+volumetric fit. We keep the first frame as the default, since
+thin-structure recall is the property our method targets.
+The bottom of Table S8 repeats the experiment with
+global FPS [24] in place of region-balanced sampling (Ta-
+ble S9). Without TTO, this variant is equally insensitive
+to the keyframe. With TTO, however, it loses more thin-
+structure recall than SUPERDYN for every keyframe choice:
+9.7 vs. 0.9 points for the first frame, 7.8 vs. 7.3 for the mid-
+dle frame, and 8.5 vs. 7.8 for a random frame. As a result,
+SUPERDYN+TTO reaches a higher TSR0.01 than its global-
+FPS counterpart for all three keyframes. The gap is largest
+for the first frame, our default. Random input sampling be-
+haves like global FPS (Table S9): both reach a similar TSR
+without TTO (0.90), and both lose about ten points after re-
+finement (−10.4 and −9.7), whereas region-balanced sam-
+pling loses less than one point.
+S12. Statistical Significance of Planning Re-
+sults
+We report the statistical significance of the differences in
+planning success in Table 2. Since all methods are evalu-
+ated on the same scenarios, we use a paired bootstrap [31].
+The three planner seeds of a room–sequence pair share the
+same obstacle motion and are therefore strongly correlated,
+so we resample the 737 room–sequence pairs rather than
+the 2,211 individual scenarios, keeping all seeds of a pair
+together.
+In each of 10,000 resamples, we compute the
+success rate of every method and the difference between
+SUPERDYN+TTO and each other method on the same re-
+sampled pairs. We report 95% percentile intervals and two-
+sided p-values, corrected for multiple comparisons with the
+Holm procedure [12]. We also repeat the analysis by re-
+sampling the 44 test characters instead of room–sequence
+pairs.
+Table S10 shows that SUPERDYN+TTO significantly
+outperforms SuperFlex+TTO, SuperFlex+Kabsch+TTO,
+and Skinning Capsules, by 8.0 to 15.7 percentage points. Its
+advantage over V-HACD is smaller, 2.0 points, but also sig-
+nificant. We detect no significant difference from Thul et al.
+(32), whose interval allows a difference in either direction.
+CoACD (16) achieves a significantly higher success rate, by
+2.4 points, at the cost of 56× more storage (Table 2). The
+character-level bootstrap leads to the same conclusions for
+17
+
+
+Figure S4. Thin-structure masks at different radii. The elephant is shown from a fixed oblique viewpoint, with the ground-truth mesh
+in gray and the visible portions of each thin-structure mask in purple. Each mask is obtained by subtracting the spherical morphological
+opening at radius r from the voxelized ground-truth solid. D denotes the ground-truth bounding-box diagonal. Larger radii capture more
+of the trunk and legs.
+0.2
+0.6
+1.0
+TSR0.005 ↑
+70
+80
+90
+100
+Success (%) ↑
+r = 0.95
+0.2
+0.6
+1.0
+TSR0.02 ↑
+r = 0.99
+SuperDyn
+Primitive
+Convex
+Rig-based
+Figure S5. Planning success vs. TSR at other radii on DT4D.
+Planning success rate plotted against TSR0.005 (left) and TSR0.02
+(right), where TSRρ uses a ball of radius r = ρD (Sec. 5). Each
+point is one method from Table S7. The strong correlation holds
+across radii (Pearson r = 0.95 and 0.99, respectively), consistent
+with Fig. 3b, which uses r = 0.01D
+all comparisons.
+Figure S8 extends this comparison to all methods, in-
+cluding our variants. All primitive-based baselines fall sig-
+nificantly behind SUPERDYN+TTO. Increasing the primi-
+tive budget alone (Ablation #1) leaves a significant gap of
+8.6 points after TTO, whereas SUPERDYN with 16 part to-
+kens (Ablation #5) is not significantly different after TTO,
+which is consistent with the gain not stemming from addi-
+tional capacity. Applied to SuperDec, SUPERDYN is like-
+wise not significantly different from SUPERDYN+TTO. Fi-
+nally, feed-forward SUPERDYN already achieves 94.80%
+Lowest
+0.6666–0.8519
+Second
+0.8534–0.9107
+Third
+0.9114–0.9479
+Highest
+0.9501–0.9873
+Clip TSR quartile
+0
+1
+2
+3
+4
+5
+GT collision rate (%)
+12/269
+9/282
+8/259
+1/276
+Figure S6. GT collisions among returned paths of SUPERDYN,
+grouped by clip TSR quartile, in rooms with a single deforming
+obstacle. Labels give collisions over returned paths.
+planning success on DT4D, compared with 95.07% after
+TTO. The main benefit of TTO is a tighter geometric fit:
+excess volume drops from 54.29% to 24.18% of the ground-
+truth volume, while thin-structure recall remains nearly un-
+changed (0.90 before refinement and 0.89 after; Table 1).
+S13. Failure Analysis of Planning Runs
+We classify every planning run as a success, an invalid path,
+or a missing path. An invalid path is collision-free for the
+proxy but collides with the reference geometry; we further
+test whether its first contact lies in the thin-structure mask
+Tr (Eq. (6)). A missing path occurs when the planner re-
+turns no solution within 300 s.
+For these runs, we also
+run a coarse space–time grid search on the proxy, which
+distinguishes proxies that block every passage from plan-
+ner timeouts. One SuperFlex+TTO run remains unresolved,
+18
+
+
+0
+50
+100
+40
+60
+80
+100
+TSR (%) ↑
+0
+50
+100
+0
+20
+40
+60
+Excess volume
+(% of GT volume) ↓
+Normalized time (%)
+SuperDyn
+SuperFlex + Kabsch
+SuperDyn + TTO
+SuperFlex + Kabsch + TTO
+Figure S7. Temporal stability of rigid propagation. TSR0.01
+(left) and excess volume (right) as a function of the normalized
+time since the keyframe, which is the first frame of each se-
+quence. Each primitive is propagated from the keyframe by per-
+primitive rigid alignment (Sec. 4.2). Curves show the mean over
+the 200 DT4D test clips, with equal weight per clip; frames are
+linearly interpolated onto a common time axis. Shaded regions
+show the interquartile range across clips for the feed-forward vari-
+ants; they are omitted for the TTO variants for readability. Along
+the sequence, SUPERDYN retains a large TSR margin over Su-
+perFlex+Kabsch, and its excess volume increases by a similar
+amount. TTO raises TSR at the keyframe, but this gain is spe-
+cific to the keyframe pose and fades within the first frames.
+since its contact with the reference geometry lies within the
+10 µm contact tolerance; we count it as a failure.
+Failure types.
+Figure S9 shows that missed thin parts
+cause most failures of primitive-based methods.
+Super-
+Flex+TTO returned 355 paths that collided with the ground-
+truth geometry, compared with 84 for SUPERDYN+TTO.
+The number of paths whose first contact occurred in a thin
+region fell from 284 to 66, accounting for 218 of the 271
+avoided invalid paths (80%).
+Of the 2,211 runs, Super-
+Flex+TTO returned no path in 4 cases (0.2%) and SU-
+PERDYN+TTO in 25 (1.1%). In 11 of these 25 runs, all
+in room C, the proxy blocked every passage, and the grid
+search also found no path. In the remaining 14, the grid
+search found a path, but the planner timed out.
+Rooms.
+Table S11 reports success per room.
+SUPER-
+DYN+TTO outperforms SuperFlex+TTO by 8.5 to 14.1 per-
+centage points in every room, including room C, where
+most of its missing paths occur. It also outperforms Skin-
+ning Capsules and V-HACD in every room, stays within one
+point of Thul et al., and is below CoACD in every room,
+consistent with Table S10.
+Table S8.
+Keyframe selection on DT4D (200 test clips).
+The
+keyframe is the first retained frame of each clip (our default),
+its middle frame, or a frame chosen uniformly at random. All
+other frames are obtained by per-primitive rigid propagation from
+the keyframe. The bottom groups report the ablated variant with
+Global FPS sampling. HD is in units of 10−2D. Unavailable val-
+ues are marked –. Bold marks the best value within each group.
+Keyframe
+TSR0.01
+Excess
+IoU
+HD
+HDGT→p
+↑
+(%) ↓
+↑
+↓
+↓
+SUPERDYN (feed-forward)
+First (ours)
+0.90
+54.29
+0.65
+7.03
+6.35
+Middle
+0.89
+55.34
+0.65
+6.95
+6.29
+Random
+0.90
+54.77
+0.65
+6.87
+6.20
+SUPERDYN +TTO
+First (ours)
+0.89
+24.17
+0.79
+6.65
+5.02
+Middle
+0.82
+15.60
+0.83
+6.29
+4.70
+Random
+0.82
+15.49
+0.83
+6.36
+4.60
+Global FPS (feed-forward)
+First
+0.90
+53.92
+0.66
+7.08
+6.33
+Middle
+0.89
+54.95
+0.65
+7.11
+6.45
+Random
+0.89
+54.30
+0.65
+6.95
+6.29
+Global FPS+TTO
+First
+0.80
+15.65
+0.83
+6.82
+4.88
+Middle
+0.81
+15.46
+0.83
+6.45
+4.88
+Random
+0.81
+15.23
+0.83
+6.66
+4.74
+Table S9. Ablation of region-balanced sampling on DT4D. We
+compare random sampling, global FPS, and region-balanced sam-
+pling before and after 400 steps of test-time optimization (TTO).
+HD values are in units of 10−2D. ∆TSR is the change in thin-
+structure recall after TTO, in percentage points. With the first
+frame as keyframe, region-balanced sampling shows the smallest
+drop in TSR after refinement.
+Sampling
+TTO
+IoU
+↑
+TSR
+↑
+HD
+↓
+HDGT→p
+↓
+Excess
+(%) ↓
+∆TSR
+(pp)
+Random
+0.65 0.90 6.99
+6.41
+55.12
+✓
+0.83 0.80 6.70
+4.92
+15.73
+−10.35
+Global FPS
+0.66 0.90 7.08
+6.33
+53.92
+✓
+0.83 0.80 6.83
+4.88
+15.65
+−9.70
+Region-bal.
+0.65 0.90 7.03
+6.35
+54.29
+(SUPERDYN) ✓
+0.79 0.89 6.65
+5.02
+24.18
+−0.89
+Storage.
+Figure S10 relates planning success to storage.
+SUPERDYN+TTO lies on the Pareto frontier: every method
+with less storage succeeds less often, and the only methods
+with higher success, Thul et al. and CoACD, require 33 to
+56× more storage. Safety margins are analyzed separately
+19
+
+
+−5
+0
+5
+10
+15
+20
+25
+30
+Δ in success rate (percentage points)
+EMS (K=32)
+CSA
+SuperDec
+Marching Primitives
+SQ
+SuperFlex + Kabsch + TTO
+SuperFlex + TTO
+Skinning Capsules
+V-HACD (16)
+V-HACD (32)
+Thul (16)
+Thul (32)
+CoACD (8)
+CoACD (16)
+Ablation #1 + TTO
+Ablation #1
+Ablation #5 (16 tokens)
+SuperDyn (SuperDec)
+Ablation #5 + TTO
+SuperDyn
+Δ  [95% CI]
+Baselines
++28.86  [+26.41, +31.34]
++27.09  [+24.69, +29.53]
++24.47  [+22.12, +26.87]
++19.76  [+17.46, +22.12]
++16.69  [+14.61, +18.91]
++15.74  [+13.61, +17.87]
++11.35  [+9.50, +13.25]
++8.01  [+6.11, +9.91]
++1.99  [+0.59, +3.35]
++1.99  [+0.59, +3.35]
+−0.23  [−1.49, +0.95]
+−0.27  [−1.54, +0.95]
+−2.31  [−3.44, −1.27]
+−2.40  [−3.53, −1.36]
+Our variants
++8.59  [+6.87, +10.40]
++8.05  [+6.38, +9.72]
++3.17  [+1.81, +4.57]
++1.27  [−0.09, +2.62]
++1.00  [−0.09, +2.08]
++0.27  [−0.90, +1.45]
+Primitive
+Rig
+Convex decomposition
+Figure S8. Difference in planning success between SUPERDYN+TTO and every other method on DT4D, in percentage points. Points
+show the difference in success rate, and bars show pointwise 95% confidence intervals from 10,000 paired bootstrap resamples of the 737
+room–sequence pairs. Positive values favor SUPERDYN+TTO. Top: baselines, colored by proxy type. Bottom: our variants; ablation
+numbers refer to Table 3. Intervals are not corrected for multiple comparisons; Holm-corrected p-values for the main baselines are given
+in Table S10.
+Table S10. Statistical significance of planning success on DT4D.
+Success rates with 95% confidence intervals from a paired boot-
+strap over 737 room–sequence pairs (10,000 resamples), in which
+all three planner seeds of a pair are resampled together.
+∆is
+the success rate of SUPERDYN+TTO minus that of the baseline,
+in percentage points; positive values favor our method. p-values
+are two-sided and Holm-corrected over the seven comparisons. A
+bootstrap over the 44 test characters yields the same conclusions.
+Method
+Success (%) ↑
+∆(pp)
+pHolm
+SUPERDYN+TTO
+95.07 [93.80, 96.25]
+—
+—
+SuperFlex+TTO
+83.72 [81.73, 85.62]
++11.35 [+9.50, +13.25]
+<0.001
+SuperFlex+Kabsch
++TTO
+79.33 [77.16, 81.50]
++15.74 [+13.61, +17.87]
+<0.001
+Skinning Capsules
+87.06 [85.12, 88.92]
++8.01 [+6.11, +9.91]
+<0.001
+V-HACD (16)
+93.08 [91.81, 94.26]
++1.99 [+0.59, +3.35]
+0.014
+V-HACD (32)
+93.08 [91.86, 94.26]
++1.99 [+0.59, +3.35]
+0.014
+Thul et al. (32)
+95.34 [94.26, 96.38]
+−0.27 [−1.54, +0.95]
+0.69
+CoACD (16)
+97.47 [96.56, 98.28]
+−2.40 [−3.53, −1.36]
+<0.001
+in Sec. S14.
+Table S11. Planning success (%) per room on DT4D, with the
+number of runs per room in parentheses. The bottom rows count
+runs without a returned path. SUPERDYN+TTO outperforms Su-
+perFlex+TTO in every room.
+Method
+A (588)
+B (525)
+C (525)
+D (573)
+SUPERDYN+TTO
+97.28
+95.62
+92.76
+94.42
+SuperFlex+TTO
+88.78
+81.52
+83.81
+80.45
+Skinning Capsules
+90.48
+85.90
+87.43
+84.29
+V-HACD (16)
+95.41
+94.48
+92.00
+90.40
+Thul et al. (32)
+97.45
+96.57
+93.71
+93.54
+CoACD (16)
+98.47
+97.71
+96.95
+96.68
+No path (runs)
+SUPERDYN+TTO
+2
+1
+15
+7
+SuperFlex+TTO
+0
+0
+2
+2
+S14. Safety Margins for Planning
+Planning with a safety margin around obstacles is common
+in robotics. We evaluate how such a margin affects planning
+with SuperFlex+TTO and SUPERDYN, complementing the
+dilation experiment in Fig. 4. During planning, we inflate
+the robot radius by a margin of up to 20 cm. For a spherical
+20
+
+
+0
+5
+10
+15
+20
+25
+30
+35
+Share of all runs (%)
+EMS (K=32)
+CSA
+SuperDec
+Marching Primitives
+SQ
+SuperFlex + Kabsch + TTO
+SuperFlex + TTO
+Skinning Capsules
+V-HACD (16)
+V-HACD (32)
+Thul (16)
+Thul (32)
+CoACD (8)
+CoACD (16)
+Ablation #1 + TTO
+Ablation #1
+Ablation #5 (16 tokens)
+SuperDyn (SuperDec)
+Ablation #5 + TTO
+SuperDyn
+SuperDyn + TTO
+66.21%
+67.98%
+70.60%
+75.31%
+78.38%
+79.33%
+83.72%
+87.06%
+93.08%
+93.08%
+95.30%
+95.34%
+97.38%
+97.47%
+86.48%
+87.02%
+91.90%
+93.80%
+94.08%
+94.80%
+95.07%
+Baselines
+Our variants
+Success
+Thin contact
+Other GT-invalid
+No path
+Figure S9. Failure breakdown of the 2,211 planning runs per method on DT4D. Bars show the share of runs that fail through a first contact
+in a thin region (Tr), another collision with the reference geometry, or a missing path; the success rate is given on the right. Missed thin
+parts cause most failures of primitive-based methods. One unresolved SuperFlex+TTO run (Sec. S13) is counted as a failure but not shown.
+robot, this is equivalent to dilating the proxy by the same
+amount, without changing the representation or the colli-
+sion checker. We still check each returned path against the
+original mesh sequence with the true radius of 0.25 m, on
+the same 2,211 scenarios as in the main paper.
+Fig. S11 shows that a margin trades one failure mode
+for another. As the margin grows, SuperFlex+TTO returns
+fewer paths that collide with the true geometry, but it blocks
+more passages, so the planner finds no path in more scenar-
+ios. Its success rate peaks at 91.5% with a 5 cm margin
+and then decreases, remaining below SUPERDYN without
+any margin (94.8%). This peak is also optimistic, since the
+margin is selected on the evaluation scenarios themselves.
+No single margin lets SuperFlex+TTO reach both the few
+collisions and the few blocked passages of SUPERDYN (84
+and 31). At a similar number of invalid paths, it fails to find
+a path in roughly four times as many scenarios. A margin
+does not help SUPERDYN either: its success stays at 94.8%
+with 2.5 cm and decreases at larger margins, as passages
+are blocked. Even with a 20 cm margin, the first recorded
+contact of 16 invalid SuperFlex+TTO paths lies on the ge-
+ometry of the planning frame itself, compared with one for
+SUPERDYN. The remaining invalid paths of both methods
+come from obstacle motion between planning frames. A
+missing thin part is therefore not repaired by a uniform mar-
+gin, which enlarges the parts that are already covered rather
+than the parts that are missing.
+S15. Robustness to Correspondence Errors
+Rigid propagation (Sec. 4.2) relies on point correspon-
+dences, which are exact in our evaluation. To estimate the
+effect of imperfect correspondences, as produced by point
+trackers or scene flow, we corrupt the target-frame positions
+x(j)
+n
+while keeping the keyframe clean. We consider three
+noise models: Gaussian jitter with a per-axis standard de-
+viation of 0.5–5% of D, independent across frames; out-
+21
+
+
+16
+32
+64
+128
+256
+512
+1,024
+2,048
+4,096
+Stored representation per sequence (KiB, log scale)
+65
+70
+75
+80
+85
+90
+95
+100
+GT-validated planning success (%)
+SuperDyn + TTO
+Ablation #5 + TTO
+SuperFlex + Kabsch + TTO
+SuperFlex + TTO
+CoACD (8)
+CoACD (16)
+V-HACD (16)
+Skinning Capsules
+Thul (16)
+Measured methods
+Pareto frontier
+SuperDyn + TTO
+Figure S10.
+Planning success versus storage per sequence on
+DT4D (log scale).
+Hollow markers and the dashed line show
+the Pareto frontier. SUPERDYN+TTO reaches 95.1% success with
+54 KiB per sequence; the feed-forward SUPERDYN has the same
+storage and lies just below it (94.8%, hidden by the marker).
+liers, where 5–40% of the correspondences in each frame
+are replaced by random points on the target surface; and
+random-walk drift, where the error of each point accumu-
+lates over the frames since the keyframe and reaches an
+RMS of 1–10% of D at the end of the clip. Besides the stan-
+dard Kabsch [14] solution, we evaluate a robust variant that
+minimizes the Huber loss with iteratively reweighted least
+squares (δ = 0.01D, 12 iterations) [11, 13], which down-
+weights correspondences with large residuals. We measure
+geometry on 1,000 frames from the 200 test clips with three
+noise seeds, and planning on all 737 room–sequence pairs
+with one planner seed and one noise seed. Finally, we re-
+move the correspondences altogether and estimate the mo-
+tion of each primitive with ICP on independently sampled
+point clouds.
+Geometry.
+Figure S12a shows that SUPERDYN is insen-
+sitive to jitter and independent drift: at the largest levels,
+its TSR remains at 0.85–0.87, compared with 0.90 without
+noise. Outliers are different. With the standard Kabsch so-
+lution, 10% outliers already reduce TSR to 0.55, and 40%
+to 0.15. The Huber variant removes this sensitivity, keeping
+TSR at 0.86 even with 40% outliers, close to V-HACD (16).
+Without noise, both solvers give nearly the same TSR (0.90
+and 0.91), so the robust variant can replace the standard one
+at little cost.
+Planning.
+Table S12 confirms these results in planning.
+With 40% outliers, the success rate of the standard solver
+drops from 94.8% to 54.1%, whereas that of the Huber
+variant drops by only 1.8 points to 92.5% and remains 7.5
+points above SuperFlex+TTO, which needs no correspon-
+dences. Drift with an RMS of 5% of D reduces success by
+1.1 points, which is not significant.
+Thin parts.
+Thin parts are the most sensitive to corre-
+spondence errors (Fig. S12b). Their primitives are elon-
+gated, so the rotation about their axis is poorly constrained,
+and they contain fewer points: about 100 per primitive in
+the thinnest third, compared with about 210 in the thickest.
+With 40% outliers and the standard solver, their mean rota-
+tion error reaches 71◦, compared with 32◦for the thickest
+third. The Huber variant reduces these errors to 6.5◦and
+2.1◦. Under Gaussian noise, it is slightly less accurate than
+the standard solver, as expected for a robust estimator.
+Spatially correlated errors.
+The noise above is indepen-
+dent across points, so Kabsch alignment averages it over
+the points of each primitive. Point trackers, however, often
+err coherently, for example by shifting a whole limb. We
+therefore also apply a random-walk field that is correlated
+in space: 64 control points on the keyframe carry indepen-
+dent random walks, which we interpolate to all points with
+a Gaussian kernel of length scale ℓ∈{2, 5, 10}% of D and
+rescale to the same endpoint RMS levels as before. Such er-
+rors do not average out (Fig. S12a, right). With ℓ= 5% of
+D, TSR drops to 0.81 at an RMS of 2% and to 0.62 at 5%,
+compared with 0.91 and 0.90 for independent drift. Larger
+length scales, which move whole primitives together, cause
+larger drops, and the Huber variant does not help, since
+the errors are not outliers. These errors describe a wrong
+motion of the part rather than wrong individual matches,
+which per-primitive rigid alignment cannot correct. Even
+at an RMS of 5%, however, planning success (86.2%) is
+not significantly different from that of SuperFlex+TTO (Ta-
+ble S12), which does not rely on correspondences.
+Without correspondences.
+In every frame, we sample
+20,000 points uniformly on the surface, independently of
+all other frames, so that no point can be matched across
+frames. We then estimate a separate rigid transformation
+for each primitive by registering its keyframe points to the
+target cloud. A single rigid ICP alignment of the whole
+object first provides a coarse initialization, which we com-
+pose with each primitive’s pose from the previous frame.
+We then refine each primitive independently with point-to-
+plane ICP with Huber weights. This variant keeps a TSR
+of 0.80, compared with 0.90 with exact correspondences
+and 0.51 for SuperFlex+TTO, at the same excess volume
+as with exact correspondences (52%). Its planning success,
+87.5%, is 6.8 points below that with exact correspondences
+and not significantly different from that of SuperFlex+TTO
+(Table S12), while the decomposition remains temporally
+consistent. The loss concentrates on fast and complex mo-
+tions: 9 of the 23 dance clips lose at least 30 points of TSR,
+22
+
+
+0.0
+2.5
+5.0
+7.5
+10.0
+12.5
+15.0
+17.5
+Invalid GT (% of all runs)
+0
+5
+10
+15
+20
+No path (% of all runs)
+80%
+85%
+90%
+95%
+0 cm
+2.5 cm
+10 cm
+20 cm
+0 cm
+2.5 cm
+5 cm
+10 cm
+20 cm
+SuperDyn
+SuperFlex + TTO
+0
+2.5
+5
+10
+20
+Safety margin (cm)
+80
+85
+90
+95
+Success (%) ↑
+SuperFlex+TTO
+SuperDyn
+Figure S11. Planning with safety margins. During planning, we inflate the robot radius by a margin of 0–20 cm, which is equivalent
+to dilating the proxy, while validity is still checked against the original mesh sequence with the true radius of 0.25 m, on the same 2,211
+scenarios. SUPERDYN is the feed-forward variant, and SuperFlex is refined by per-frame TTO. Left: invalid GT paths vs. no-path failures
+(% of all runs); labels give the margin, large markers show no margin, and dashed lines are contours of equal success rate. A larger margin
+trades collisions for blocked passages. At a similar share of invalid paths, SUPERDYN blocks far fewer passages than SuperFlex+TTO.
+Right: planning success vs. margin. A tuned margin raises SuperFlex+TTO from 83.7% to at most 91.5% (5 cm), still below SUPERDYN
+without any margin (94.8%). A margin does not improve SUPERDYN (94.8% at 2.5 cm) and lowers its success at larger margins. Invalid
+GT paths also include collisions caused by obstacle motion between planning frames, which affect all proxies.
+SuperDyn + Kabsch
+SuperDyn + Huber
+SuperFlex + Kabsch
+SuperFlex + Huber
+SuperFlex + per-frame TTO
+V-HACD (16)
+Skinning Capsules
+Huber · ℓ = 2% D
+Huber · ℓ = 5% D
+Huber · ℓ = 10% D
+Independent walk · Huber
+SuperDyn primitive thickness
+Small · Kabsch
+Small · Huber
+Medium · Kabsch
+Medium · Huber
+Large · Kabsch
+Large · Huber
+0.0 0.5 1.0
+2.0
+5.0
+Per-axis SD (% of D)
+0
+20
+40
+60
+80
+100
+Thin structure recall (%)
+(a)
+Gaussian jitter
+0.0 0.5 1.0
+2.0
+5.0
+Per-axis SD (% of D)
+0
+5
+10
+15
+20
+25
+Rotation error (°)
+(b)
+0
+5
+10
+20
+40
+Replaced matches (%)
+0
+20
+40
+60
+80
+100
+Surface outliers
+0
+5
+10
+20
+40
+Replaced matches (%)
+0
+10
+20
+30
+40
+50
+60
+70
+Rotation error (°)
+0
+1
+2
+5
+10
+Endpoint RMS (% of D)
+0
+20
+40
+60
+80
+100
+Independent drift
+0
+1
+2
+5
+10
+Endpoint RMS (% of D)
+0.0
+2.5
+5.0
+7.5
+10.0
+12.5
+15.0
+17.5
+Rotation error (°)
+0
+1
+2
+5
+10
+Endpoint RMS (% of D)
+0
+20
+40
+60
+80
+100
+Correlated drift
+0
+1
+2
+5
+10
+Endpoint RMS (% of D)
+0
+5
+10
+15
+20
+25
+30
+35
+Rotation error (°)
+Correlated drift · ℓ = 5% D
+Figure S12. Robustness to correspondence errors on DT4D. (a) Thin-structure recall under Gaussian jitter, outliers, independent random-
+walk drift, and spatially correlated drift with length scale ℓ. The first three panels compare the standard Kabsch solver with its Huber
+variant; the last panel shows the Huber variant, with independent drift (dashed) for reference. Horizontal lines show reference methods
+that do not use correspondences. (b) Mean rotation error of SUPERDYN primitives, split into thirds by primitive thickness; the last panel
+uses ℓ= 5% of D. Thin primitives are the most sensitive, and the Huber variant protects them from outliers but not from correlated drift.
+Results are averaged over three noise seeds.
+compared with 8 of the other 177 clips. Unlike with Su-
+perFlex, most of the additional collisions lie outside thin re-
+23
+
+
+Table S12. Planning success under correspondence errors on DT4D, over all 737 room–sequence pairs with one planner seed and one noise
+seed. Intervals are 95% paired-bootstrap intervals over room–sequence pairs. ∆clean compares each configuration with the same solver
+without noise; ∆SF compares it with SuperFlex+TTO on the same seed, whose success rate (85.1%) differs from Table 2, which averages
+three seeds. For the ICP row, no correspondences are used, and ∆clean compares it with the Huber solver on exact correspondences.
+Noise
+Solver
+Success (%)
+∆clean (pp)
+∆SF (pp)
+None
+Kabsch 94.84 [93.22, 96.34]
+—
++9.77 [+7.19, +12.35]
+None
+Huber
+94.30 [92.54, 95.93]
+—
++9.23 [+6.65, +11.80]
+Outliers 20%
+Kabsch 72.46 [69.20, 75.58] −22.39 [-25.64, -19.40]
+−12.62 [-15.88, -9.36]
+Outliers 20%
+Huber
+94.44 [92.67, 96.07]
++0.14 [-0.68, +0.95]
++9.36 [+6.92, +11.94]
+Outliers 40%
+Kabsch 54.14 [50.47, 57.67] −40.71 [-44.37, -37.04] −30.94 [-34.87, -27.00]
+Outliers 40%
+Huber
+92.54 [90.64, 94.44]
+−1.76 [-3.26, -0.41]
++7.46 [+4.88, +10.18]
+Drift 5% RMS Huber
+93.22 [91.32, 94.98]
+−1.09 [-2.31, +0.14]
++8.14 [+5.56, +10.85]
+Corr. drift 5%
+(ℓ= 5%)
+Huber
+86.16 [83.58, 88.60]
+−8.14 [-10.58, -5.70]
++1.09 [-2.17, +4.21]
+No corr. (ICP)
+Huber
+87.52 [85.07, 89.82]
+−6.78 [-8.96, -4.75]
++2.44 [-0.41, +5.29]
+gions (48 of 78), since ICP errors move whole primitives
+rather than miss thin parts. Our unoptimized implemen-
+tation takes 2.1 s per frame on a single CPU core; since
+the primitives are registered independently, this step paral-
+lelizes directly.
+S16. Limitations
+Point correspondences.
+Rigid propagation requires point
+correspondences across all frames of a sequence (Sec. S2).
+In our evaluation, these are exact because the meshes of
+each sequence share their vertices. In real captures, they
+would have to be estimated, for example by point tracking
+or scene flow. Section S15 shows that propagation toler-
+ates errors that are independent across points, since Kabsch
+alignment averages them over the points of each primitive:
+independent drift of up to 5% of D reduces planning suc-
+cess by about one point, and a Huber-weighted solver keeps
+the drop below two points even when 40% of the corre-
+spondences are wrong. Errors that are correlated across a
+part, for example when a tracker shifts a whole limb, do
+not average out: with a correlation length of 5% of D, an
+endpoint error of 5% of D reduces TSR from 0.91 to 0.62,
+and planning success falls to the level of per-frame Super-
+Flex+TTO (Sec. S15). Thin parts are the most affected,
+since their primitives contain fewer points and their rota-
+tion about the long axis is poorly constrained. Without any
+correspondences, per-primitive ICP on independently sam-
+pled point clouds keeps a TSR of 0.80 and planning success
+on par with per-frame SuperFlex+TTO, but loses accuracy
+on fast motions such as dancing and adds a registration cost
+of about 2 s per frame in our unoptimized implementation
+(Sec. S15).
+Single-frame prediction.
+Although the input sequence
+contains many frames, the feed-forward model predicts the
+decomposition from the keyframe alone, and the remaining
+frames are used only for propagation. Information that is
+visible in other frames, such as a part that separates from
+the body later in the sequence, therefore does not inform
+the decomposition. Aggregating evidence across frames is
+a natural extension.
+Keyframe
+sensitivity.
+Without
+TTO,
+average
+thin-
+structure recall and excess volume vary little with the
+choice of keyframe (Table S8).
+After TTO, using the
+first frame yields higher recall than using a middle or
+randomly selected frame (0.89 vs. 0.82), but also higher
+excess volume (24% vs. about 15.5% of the ground-truth
+volume; Sec. S11). On individual clips, the keyframe pose
+can determine whether a moving part receives its own
+primitives. For example, when the hands touch the torso at
+the keyframe, the same primitives cover both. Since most
+of their assigned points lie on the torso, these primitives
+follow the torso as the hands move away, leaving the hands
+uncovered (Fig. S13, left). A similar failure occurs when
+wings are folded against the body at the keyframe and
+spread later in the sequence (Fig. S13, wing flapping).
+Non-rigid parts.
+Each primitive moves rigidly with its
+part.
+When a part bends strongly during the sequence,
+primitives that span a large portion of it cannot follow its
+shape. On a crawling worm, for example, the decomposi-
+tion contains a large elongated primitive along the body axis
+(Fig. S13, body bending). At the keyframe, this primitive is
+hidden inside the other primitives, so it does not affect the
+reconstruction. As the body bends, it remains straight and
+protrudes from the body.
+Broad, thin structures.
+Structures that are extremely thin
+but extend over a large area, such as butterfly wings, are
+difficult to represent with a small number of superquadrics.
+24
+
+
+Hands move away from the body
+Body bending
+Wing flapping
+Excess volume in open wings
+Keyframe (GT)
+Keyframe
+SuperDyn+TTO
+Later pose (GT)
+Later pose
+SuperDyn+TTO
+Figure S13. Failure cases. Rows show the GT mesh and SUPERDYN+TTO at the keyframe and at a later frame. Semi-transparent gray
+regions mark GT geometry that is not covered by any primitive. Hands: the hands touch the body at the keyframe and are covered by
+primitives shared with the torso, so they are left uncovered once they move away. Body bending: a large elongated primitive along the body
+axis is hidden inside the other primitives at the keyframe and becomes exposed as the body bends. Wing flapping: the wings are folded at
+the keyframe, and the reconstruction does not follow them as they spread. Open wings: even when the wings are open at the keyframe, the
+primitives are much thicker than the wings, and this excess volume persists in later frames.
+Even when the wings are open at the keyframe, the prim-
+itives that cover them are much thicker than the wings
+(Fig. S13, open wings). The resulting excess volume per-
+sists throughout the sequence.
+Excess volume.
+SUPERDYN covers thin parts at the cost
+of a larger proxy: without TTO, its excess volume is higher
+than that of SuperFlex (Table 1). In our planning experi-
+ments, this rarely blocks a passage, but all runs in which
+SUPERDYN+TTO blocks every path occur in a single room
+(Sec. S13).
+Environments with many narrow passages
+would make this cost more visible. TTO reduces the excess
+volume while preserving thin-part coverage, and is prefer-
+able in such settings.
+Planning benchmark.
+Our planning benchmark uses a
+spherical robot that moves in the horizontal plane, in four
+synthetic rooms with known obstacle motion. Robots with
+other shapes, motion in three dimensions, or real scenes
+with sensing noise may weigh missed thin parts and excess
+volume differently. Our results therefore show that thin-part
+coverage matters for planning around deforming obstacles,
+but they do not establish the size of the gain in every appli-
+cation.
+25

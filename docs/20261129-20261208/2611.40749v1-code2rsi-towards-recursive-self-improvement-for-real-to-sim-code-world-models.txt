@@ -1,0 +1,2276 @@
+Code2RSI: Towards Recursive Self-Improvement for
+Real-to-Sim Code World Models
+Jingyu Hu1∗
+Haoxuan Cao2∗
+Zeyu Zhang2∗†
+Mingju Gao2
+Hao Tang2‡
+1University of Bristol
+2School of Computer Science, Peking University
+∗Equal contribution. †Project lead. ‡Corresponding author: bjdxtanghao@gmail.com.
+Figure 1. Examples of Real-to-sim Code-based World Construction. Each panel contrasts a world before and after construction with
+Code2RSI, covering rigid dynamics, deformable objects, articulated mechanisms and robotic interaction.
+Abstract
+Generative models have shown promise in constructing in-
+teractive world. However, these worlds can appear visually
+plausible and exhibit desired outcomes without faithfully
+modeling the underlying physical interactions that produce
+them. This gap between visual plausibility and satisfaction
+of task requirements remains a challenge for reliable Real-
+to-Sim. We present Code2RSI, an agentic framework that
+structures world construction around task-specific agent
+harnesses, each connecting world programs with domain-
+specific tools, observations and feedback. Code2RSI en-
+ables recursive self-improvement by distinguishing imme-
+diate repairs to individual worlds from persistent updates
+to reusable construction skills and harness routines. We
+evaluate the framework on dynamic scene reconstruction
+and robotic interaction. Code2RSI improves reconstruction
+quality and task performance in these settings. Additional
+experiments on text-conditioned scene generation and task-
+driven game construction demonstrate its applicability be-
+yond Real-to-Sim. These findings highlight the potential
+of execution-driven recursive self-improvement for reliable
+world construction. Code & Website.
+1. Introduction
+Real-to-Sim aims to construct executable simulations of
+real-world scenes and behaviorss [21, 30, 34]. These world-
+construction tasks require representations of scene struc-
+ture, object behavior, and dynamic interactions. Advances
+in coding agents create opportunities to generate world
+programs from task descriptions and reference observa-
+tions [1, 28, 29, 33]. Despite progress in generating exe-
+cutable world programs, successful execution does not en-
+sure that a generated world preserves the requested con-
+tent, supports task completion, or satisfies relevant physical
+constraints [17, 20]. For Real-to-Sim, reliability concerns
+both the fidelity of reconstructed scenes and dynamics, and
+the validity of interaction behaviors executed in simula-
+tion. This raises the question: How can coding agents con-
+struct reliable executable scenes and interaction behaviors
+for Real-to-Sim Tasks?
+Recent work [25, 26, 28] has started examining these
+arXiv:2611.40749v1  [cs.CV]  30 Nov 2026
+
+
+Figure 2. Overview of Code2RSI. A task-specific harness connects the coding agent to execution, observation, and verification. The inner
+loop repairs the current world program, while the outer loop uses construction records to update reusable skills and harness routines.
+limitations in dynamic scene reconstruction and robotic in-
+teraction. Specifically, 4DCodeBench [26] finds that strong
+static reconstruction cannot be translated into reliable re-
+construction of complex dynamics. Code2Worlds [37, 38]
+identifies missing physical properties and scripted motion
+as limitations of visually plausible generated worlds.
+In
+dynamic scene reconstruction, visual similarity alone does
+not establish that scene geometry and motion have been
+faithfully recovered. In robotic interaction, task completion
+alone does not establish that the intended physical interac-
+tions occurred. These limitations motivate separate assess-
+ments of visual, task, and physical reliability.
+Assessing these requirements requires evidence beyond
+the final visual output. For dynamic scene reconstruction,
+rendered frames and motion traces can show complemen-
+tary errors in appearance and dynamics. For robotic inter-
+action, task states and contact records can help determine if
+successful outcomes were produced through valid interac-
+tions. However, execution environments expose this infor-
+mation through different interfaces, and checks designed for
+one task may not apply to another. An agent therefore needs
+task-specific tools to execute world programs, collect the
+relevant observations, and check them against the task re-
+quirements. To improve reliability, the problems identified
+by these checks must also be returned as feedback that can
+guide program revision [25, 33, 37]. These requirements
+motivate task-specific agent harnesses that connect execu-
+tion tools, reliability checks, and feedback within a shared
+workflow for world program construction, execution, veri-
+fication and revision.
+We propose Code2RSI, an agentic framework for reli-
+able code-based world construction, with Real-to-Sim as
+its primary application. We investigate two complementary
+settings: dynamic scene reconstruction, where executable
+scene programs recover geometry and motion from refer-
+ence videos, and robotic interaction, where control pro-
+grams produce task-directed behaviors in simulated scenes.
+Task-specific harnesses connect coding agents to the execu-
+tion tools, observations and reliability checks required by
+each setting. Code2RSI builds on execution-guided pro-
+gram revision [25, 33] and harness-based recursive self-
+improvement (RSI) [8, 12, 32]. The inner loop uses execu-
+tion feedback to repair the current world program, while the
+outer loop retains updates to reusable construction skills and
+harness routines for subsequent construction attempts. We
+further examine the effectiveness of the framework beyond
+Real-to-Sim through text-conditioned scene generation and
+task-driven game construction.
+With GPT-6-Astra, Code2RSI raises Dynamic IoU from
+0.355 to 0.584 and trajectory DTW from 0.734 to 0.901
+in dynamic scene reconstruction. Additional experiments
+on text-conditioned scene generation and task-driven game
+construction in Minecraft show its applicability beyond
+Real-to-Sim. Our analysis also shows that improvements
+depend on what the verification procedure measures: higher
+aggregate scores do not guarantee better performance on
+physical criterion.
+Overall, our contributions can be concluded as follows.
+• A code-based construction framework for Real-to-
+Sim. Code2RSI supports dynamic scene reconstruction
+and robotic interaction through executable programs, and
+connects coding agents to execution tools and reliability
+
+
+checks through task-specific agent harnesses.
+• Execution-Grounded
+Recursive
+Self-Improvement.
+We introduce the agent loop mechanism where an inner
+loop revises the current world program against execution
+feedback, and an outer loop distills the revision records
+into retained updates of modeling harness routines. This
+closed-loop system iteratively turns failures in one con-
+struction into guidance for improving reliability without
+updating model weights.
+• Diverse application scenarios. Code2RSI demonstrates
+reliability improvements in dynamic scene reconstruction
+and robotic interaction. Its extension to text-conditioned
+scene generation and task-driven game construction also
+shows promising results beyond Real-to-Sim. These find-
+ings suggest potential for broader applications in reliable
+world construction.
+2. Related Work
+2.1. Code-Based Real-to-Sim World Construction
+Executable world programs support both reconstruction
+from observations and construction from task descrip-
+tions [2, 24, 28, 33].
+For real-to-sim reconstruc-
+tion, VIGA [35] and LEGO-Anything [14] recover ed-
+itable scenes through code-render-inspect loops, while
+4DCodeBench [26] evaluates whether agents can encode
+video dynamics as executable graphics programs. Agen-
+tic Real2Sim [1] connects reconstruction to robot inter-
+action by assembling observed episodes into runnable
+physical simulations.
+For task-driven generation, Sce-
+neSmith [22] constructs simulation-ready indoor scenes,
+and Code2Games [31] generates worlds together with ex-
+ecutable gameplay.
+Code World Model [3] further con-
+nects program execution with visual synthesis by maintain-
+ing world state in code and conditioning video generation
+on proxy renders.
+2.2. Execution-Guided Verification and Revisions
+The execution environment determines which evidence can
+guide program repair. Code2Games [31] localizes scene
+and gameplay errors using engine diagnostics, gameplay
+assertions, and interaction traces. For simulated interac-
+tions, Code2Worlds-2 [37] uses simulator and visual critics
+to revise dynamics programs and physical settings, while
+PhysAgent [13] couples simulation with stage-specific ver-
+ification and targeted repair. PhysCodeGym [25] evaluates
+physical consistency through program inspection, scene
+measurements, and counterfactual interventions. Code2RSI
+organizes these forms of evidence through task-specific har-
+nesses: rendered observations, task states, and physical
+traces guide world program revision within a shared con-
+struction workflow.
+2.3. Recursive Self-Improvement of Agents and
+Harness Engineering
+Recursive self-improvement extends feedback from revis-
+ing individual outputs to retaining changes in the proce-
+dures governing later executions [7, 8, 12]. RRSI [32] reg-
+ularizes the proposal and selection of harness edits around
+a frozen model; Video-RSI [15] grounds reusable harness
+revisions in investigations of video-understanding failures
+and selects them according to accuracy and visual cost. In
+robotics, EmbodiRSI [11] instead uses simulation feedback
+to adapt corrective experience collection and update manip-
+ulation policies. Code2RSI shares the selection rule of these
+methods and differs in what is updated and what selects it.
+The update edits the modeling guidance and the skills that
+include executable physical checks, and a candidate is re-
+tained only when the worlds it constructs verify better on
+the task.
+3. Framework
+Code2RSI organizes world construction around task re-
+quirements, execution and feedback. We first formulate the
+construction problem and define three aspects of reliability,
+then describe the harness and recursive self-improvement
+procedures used to revise programs and retain reusable up-
+dates. Code2RSI runs as two nested loops. The inner loop
+revises the current world program under the current harness.
+The outer loop is the recursive self-improvement step which
+uses the records of the inner loop to update the harness.
+3.1. Problem Formulation
+A task x specifies the scene or interaction to be constructed.
+In dynamic scene reconstruction, it includes reference ob-
+servations, such as frames or videos, and reconstruction re-
+quirements. In robotic interaction, it specifies a task objec-
+tive and provides access to a simulated scene. Given x, our
+coding agent A constructs a world program P that repre-
+sents scene structure and dynamics or controls interactions
+within the scene. The program is executed by a backend E,
+such as a renderer or physical simulator. We denote the ex-
+ecution outcomes such as rendered frames, state traces, or
+action outcomes, as the observation O = E(P). Feedback
+on the world is obtained through verification. A verifica-
+tion procedure ϕ(x, P, O) compares the observation with
+the task requirement, the reference observations, or the in-
+tended state held in P, and returns a measurement or a ver-
+dict. Part of this feedback is returned to A and leads to the
+next round revision, and the rest is computed after construc-
+tion and reported as results. The reliability of a constructed
+world is a property of (P, E) with respect to x judged based
+on O. We characterize reliability in Real2Sim via three as-
+pects. Visual reliability is about the agreement between the
+reconstructed scene and reference observations in appear-
+
+
+ance and spatial layout. Task reliability refers to successful
+program execution and completion of the specified manip-
+ulation objective. Physical reliability concerns whether re-
+constructed worlds satisfy relevant physical constraints dur-
+ing execution.
+3.2. World Construction Harness
+The reliability requirements above determine what the agent
+needs to observe before revising a world program. Appear-
+ance errors can be inspected in rendered frames, an unsuc-
+cessful action or an invalid contact may require task states
+or interaction traces. A task-specific harness supplies the
+tools, execution access, and checks needed to obtain this ev-
+idence. We denote its harness configuration by Hk, where
+k counts retained updates to modeling skills and tool-use
+routines. The agent constructs the world program Pk,j us-
+ing the representations and tools supported by the chosen
+environment, where j indexes world revisions under Hk.
+The harness then executes it through a compatible back-
+end and collects observation Ok,j = E(Pk,j).
+For dy-
+namic scene reconstruction, rendered frames and exported
+trajectories provide evidence of appearance and motion. For
+robotic interaction, simulator states and interaction traces
+provide evidence of task outcomes and physical constraints.
+Table 5 in the appendix summarizes the representations and
+execution interfaces for these settings and the applications
+beyond Real2Sim. To turn these observations into guidance
+for revision, the verification procedure compares the pro-
+gram and its execution with the task requirements:
+fk,j = ϕ(x, Pk,j, Ok,j).
+(1)
+Given this feedback, the inner loop revises the program un-
+der the current harness Hk. The agent modifies scene ge-
+ometry, dynamics, or control logic according to the task:
+Pk,j+1 = A(x, Pk,j, fk,j, Hk).
+(2)
+The harness executes the revised program and checks its
+observations again, allowing the next revision to respond to
+the effects of the previous change.
+3.3. Recursive Self-Improvement
+Execution feedback can improve a particular world pro-
+gram, but the experience behind a repair is not automat-
+ically available to subsequent construction attempts.
+If
+only the world program changes, the agent will still rely
+on the same modeling instructions and tool routines when
+constructing the next program.
+This motivates retaining
+reusable changes to the construction procedure itself. In-
+spired by
+[8, 12, 32], Code2RSI uses feedback both to
+revise the current program and to update the configuration
+that guides later attempts. The outer loop makes the infor-
+mation available beyond the current world. RSI uses se-
+lected construction records to revise Hk. Let Dk contain
+records (x, Pk,j, Ok,j, fk,j), the update procedure U uses
+these records to revise reusable modeling guidance and har-
+ness routines:
+Hk+1 = U(Hk, Dk).
+(3)
+Here U has three steps. Each outer round first collects Dk
+from the inner loop on the tasks and the current guidance
+and skills. The agent then diagnoses the recorded failures
+and proposes one candidate that edits only these two parts,
+such as a modeling instruction or an executable check for
+later programs. The model, backend and verification proce-
+dure stay fixed. The candidate is run on the same tasks with
+the same inner budget and becomes Hk+1 only when its
+mean score exceeds that of Hk. Otherwise Hk is restored
+and the rejected candidate enters the next diagnosis. The
+diagnosis step also writes physical checks, executes them
+on the constructed worlds, and reports any violations to the
+next proposal round.
+4. Experiments
+We evaluate reconstruction fidelity and interaction reliabil-
+ity in Real2Sim tasks (Sec. 4.2), perform ablation stud-
+ies (Sec. 4.3), and explore broader applications beyond
+Real2Sim (Sec. 4.4).
+4.1. Experimental Setup
+Tasks and metrics. We evaluate Code2RSI on dynamic
+scene, deformable object and robotic interaction recon-
+struction for Real2Sim, with extensions to text-conditioned
+scene generation and task-driven game construction. These
+settings referred 4DCodeBench [26], PhysTwin [10], Py-
+Bullet manipulation tasks [4], PhyGenBench captions [16],
+and Minecraft tasks [6] respectively. We evaluate reliability
+along three aspects. Visual reliability is assessed through
+appearance and geometric agreement: DINOv3 [27] fea-
+ture similarity measures the appearance of the reconstructed
+body, and Scene 3D measures its geometry.
+Agreement
+with the reference dynamics is captured by Dynamic IoU,
+which measures how well the deformation over the clip is
+recovered, and by trajectory DTW, reported as one minus
+the normalized DTW distance.
+Task reliability is mea-
+sured by task completion (TC) and progress score (PS).
+Physical reliability is examined separately through diag-
+nostic checks on the reconstructed geometry and trajecto-
+ries. For deformable-object reconstruction, we additionally
+report SS, a vision-language verifier score for visual and
+physical consistency. Implementation details are provided
+in Appendix A.1.
+Methods. We evaluate Code2RSI across successive RSI
+rounds and compare it with Harness (w/o RSI), a variant
+that retains the inner-loop program repair but fixes the har-
+ness at its initial configuration. The Real2Sim experiments
+use GPT-6-Astra [18], GPT-6 Luna [18], DeepSeek-V4.1-
+Flash [5], GLM-5.3-Flash [36], and Qwen3.8-27B [23] as
+
+
+Table 1. Performance Comparison of Code2RSI and the Fixed Harness Across Three Real2Sim Domains. We highlight the best values
+within each backbone and metric. All metrics are higher the better.
+Dynamic Scene
+Deformable Object
+Robotic Interaction
+Model
+Method
+DINOv3
+IoU
+Scene 3D DTW DINOv3
+IoU
+SS DINOv3
+IoU
+TC
+PS
+Harness (w/o RSI)
+0.898
+0.355
+0.880
+0.734
+0.466
+0.143 2.4
+0.963
+0.508 0.714 0.814
+GPT-6-
+Astra
+Code2RSI (r=1)
+0.884
+0.459
+0.836
+0.908
+0.678
+0.123 4.3
+0.962
+0.554 0.857 0.857
+Code2RSI (r=2)
+0.907
+0.584
+0.868
+0.901
+0.696
+0.151 4.7
+0.961
+0.476 0.714 0.856
+Harness (w/o RSI)
+0.450
+0.000
+0.449
+0.177
+0.314
+0.007 1.2
+0.942
+0.399 0.429 0.756
+GPT-6
+Luna
+Code2RSI (r=1)
+0.436
+0.000
+0.457
+0.263
+0.358
+0.012 1.4
+0.948
+0.469 0.429 0.808
+Code2RSI (r=2)
+0.871
+0.071
+0.836
+0.589
+0.309
+0.100 1.2
+0.820
+0.358 0.571 0.619
+Harness (w/o RSI)
+0.428
+0.208
+0.427
+0.408
+0.298
+0.003 1.1
+0.942
+0.413 0.571 0.619
+DeepSeek-
+V4.1-Flash Code2RSI (r=1)
+0.841
+0.360
+0.860
+0.752
+0.486
+0.016 3.0
+0.822
+0.406 0.571 0.700
+Code2RSI (r=2)
+0.828
+0.142
+0.854
+0.829
+0.597
+0.026 3.5
+0.940
+0.433 0.714 0.782
+Harness (w/o RSI)
+0.429
+0.000
+0.129
+0.000
+0.239
+0.003 1.0
+0.547
+0.264 0.286 0.482
+GLM-5.3
+Flash
+Code2RSI (r=1)
+0.846
+0.001
+0.369
+0.467
+0.366
+0.037 1.9
+0.675
+0.264 0.286 0.471
+Code2RSI (r=2)
+0.414
+0.136
+0.419
+0.430
+0.353
+0.027 1.9
+0.948
+0.445 0.571 0.668
+Harness (w/o RSI)
+0.254
+0.000
+0.404
+0.000
+0.425
+0.042 2.6
+0.663
+0.329 0.286 0.493
+Qwen3.8
+27B
+Code2RSI (r=1)
+0.739
+0.217
+0.718
+0.579
+0.422
+0.019 2.7
+0.676
+0.310 0.571 0.571
+Code2RSI (r=2)
+0.868
+0.033
+0.835
+0.637
+0.360
+0.010 2.5
+0.683
+0.361 0.571 0.713
+Reference
+0.00 s
+1.00 s
+2.00 s
+Code2RSI (r=2)
+0.00 s
+1.00 s
+2.00 s
+Figure 3. Keyframe Comparison of the Deformable Object Reconstruction with Reference Frames and Frames Generated by Code2RSI.
+0.00 s
+0.62 s
+1.25 s
+1.90 s
+2.52 s
+3.15 s
+Figure 4. Keyframes of Code2RSI’s Generated Policy on the Task of ‘Pick up the cube, place it at the target marker and release it.’
+backbone models. Comparisons within each setting use the
+same backbone and inner-loop budget.
+4.2. Application on Real2Sim
+Code2RSI is evaluated on three real2sim settings that cover
+rigid dynamics, deformable objects and robotic interaction.
+4.2.1. Dynamic Scene Reconstruction
+Given a reference video, the task of dynamic scene recon-
+struction is to construct an executable scene program for
+reproduction.
+We first assess if RSI improves the recovery of scene ap-
+pearance and dynamics across different coding backbones.
+After two rounds of RSI, all five models outperform the
+fixed harness on trajectory DTW, and four of the five on
+DINOv3. GLM-5.3-Flash peaks on DINOv3 after the first
+round at 0.846 and falls to 0.414 in the second, below
+its fixed-harness value of 0.429. The weaker models gain
+the most in appearance: GPT-6 Luna rises from 0.45 to
+0.871 and Qwen3.8-27B from 0.254 to 0.868.
+The gap
+between models is much larger in Dynamic IoU. GPT-6-
+
+
+Figure 5. Visual Comparison of Reference Frames, Harness Only (w/o RSI), and Code2RSI (r = 1, 2) Using GPT-6-Astra. Green boxes
+highlight fallen blocks.
+Astra improves from 0.355 to 0.584, while GPT-6 Luna and
+Qwen3.8-27B reach only 0.071 and 0.033. These results
+indicate that a high appearance score does not mean that
+the scene dynamics have been recovered. Different metrics
+can also peak at different rounds. An update can be retained
+for its appearance gains while the recovered motion remains
+poor. For example, DeepSeek-V4.1-Flash achieves its best
+Dynamic IoU after the first RSI round, whereas its trajec-
+tory DTW continues to improve in the second.
+To illustrate these gains qualitatively, Figure 5 compares
+keyframes from the reference sequence with reconstruc-
+tions across different method variants on the falling-block
+scene. The final arrangement shows how the blocks separate
+and settle after impact. In the earlier reconstructions, the
+displaced blocks stay upright or remain stacked, whereas in
+the reference they scatter across the ground. The second-
+round reconstruction matches the reference most closely
+in both the positions and orientations of the fallen blocks
+(green boxes). As in the reference, its blocks tip over and
+spread out across the ground.
+4.2.2. Deformable Object Reconstruction
+For deformable objects, the agent reconstructs a soft body
+from a reference video and writes a program that reproduces
+its deformation over the whole clip.
+Overall, four of the five models achieve better perfor-
+mance on Code2RSI. The gains appear first in appearance
+and verifier score. DeepSeek-V4.1-Flash doubles its DI-
+NOv3 from 0.298 to 0.597 and triples its SS score from
+1.1 to 3.5.
+Similarly, GPT-6-Astra rises from 0.466 to
+0.696 in DINOv3 and reaches the highest SS of 4.7. For
+these two models all three metrics rise again in the second
+round, showing that the retained updates accumulate across
+rounds. GLM-5.3-Flash gains most in the first round, where
+DINOv3 rises from 0.239 to 0.366 and SS from 1 to 1.9.
+The gains in motion are smaller. GPT-6-Astra reaches the
+highest Dynamic IoU of 0.151, and GPT-6 Luna raises it
+from 0.012 to 0.1 in the second round. Qwen3.8-27B is
+the only model that falls in both DINOv3 and Dynamic IoU
+under RSI. These results show that Code2RSI improves the
+appearance and the verifier score of soft body reconstruc-
+tion across backbones and reproducing the deformation re-
+mains the harder part of this task.
+4.2.3. Robotic Interaction
+For robotic interaction, the agent generates control pro-
+grams that act within a given simulated scene to complete
+manipulation tasks.
+Similar to the findings in dynamic scene reconstruction,
+Code2RSI improves performance across backbone models.
+As Table 1 shows, for every model at least one RSI round
+exceeds the fixed harness in progress score. GPT-6-Astra
+reaches the highest progress score of 0.857 after the first
+round. The improvement differs across models. For ex-
+ample, GPT-6 Luna improves in the first round but falls
+back in the second. GLM-5.3-Flash starts from 0.482 under
+the fixed harness and reaches 0.668 after the second round.
+For DeepSeek-V4.1-Flash, the progress score rises in both
+rounds, from 0.619 to 0.7 and then to 0.782.
+Figure 4 shows a pick-and-place program generated by
+Code2RSI. The task requires the arm to move the red cube
+onto the target marker and release it.
+The arm first ap-
+proaches the cube from above and lowers the gripper to
+grasp it. It then lifts the cube and carries it above the tar-
+get (1.9 s), before lowering it onto the marker (2.52 s). In
+the final frame (3.15 s), the gripper has released the cube
+
+
+50
+100
+150
+200
+250
+300
+Maximum agent turns
+40
+50
+60
+70
+80
+Overall score (%)
+48.78
+64.51
+67.07
+71.26
+67.23
+65.96
+Overall score
+Tool calls
+0
+100
+200
+300
+Actual tool calls
+50
+121
+148
+164
+252
+288
+Figure 6. Inner-loop budget ablation with Harness.
+Table 2. Effect of RSI Rounds of Code2RSI.
+Metric
+r = 1
+r = 2
+r = 3
+r = 4
+r = 5
+DINOv3
+0.842
+0.810
+0.867
+0.899
+0.817
+IoU
+0.385
+0.356
+0.358
+0.508
+0.323
+Scene 3D
+0.993
+0.985
+0.992
+0.981
+0.993
+Table 3. Component ablation for unseen-task transfer. BH: Base
+Harness; TG: Transferred Guidance; TS: Transferred Skills; PC:
+executable Physical Checks in the transferred skills.
+BH
+TG
+TS
+PC
+Overall (%)
+Turns
+Tools
+✓
+×
+×
+×
+64.51
+95
+121
+✓
+✓
+×
+×
+68.82
+100
+105
+✓
+✓
+✓
+×
+67.78
+99
+102
+✓
+✓
+✓
+✓
+70.01
+93
+95
+and moved away, leaving the cube on the target. The pro-
+gram separates transport from placement: the cube is raised
+during transfer and lowered before release. Appendix A.3
+provides further examples of rearrangement, push and pull
+tasks.
+4.3. Ablation Study
+We select the task of ’pouring liquid from a bottle into a
+glass’ and perform ablation studies of the harness compo-
+nents and RSI loop to evaluate the contribution of differ-
+ent components in Code2RSI. More detailed settings can
+be found in Appendix A.5.
+Construction Budget of Inner Harness Loop The de-
+fault settings in the main experiments allow at most 100
+agent turns within the harness. Each turn consists of one
+agent response, which may request multiple tool calls. Fig-
+ure 6 compares the performance under different turn lim-
+its {50, 150, 200, 250, 300} within the harness. Compared
+with 64.51% at the default limit of 100 turns, the reconstruc-
+tion score drops to 48.78% at 50 turns and rises to 67.07%
+at 150 turns, with the highest score of 71.26% at 200 turns.
+This suggests that increasing the turn budget can lead to
+more tool calls and better reconstruction within this range.
+However, additional tool calls lead to lower scores when
+Figure 7. Visual Comparison and Appearance Control on the Bal-
+loon Puncture Task. The first two rows compare the fixed har-
+ness with Code2RSI. The last two rows only modified the balloon
+colour in the reference image.
+over 200 turns. Although tool calls increase from 164 at 200
+turns to 252 and 288 when the turn limit increases to 250
+and 300 respectively, the overall performance score drops
+to 67.23% and 65.96%. These results show that more tool
+calls do not necessarily improve reconstruction and suggest
+that continued revision may move the generated world away
+from the reference.
+Rounds and Generalization of Outer RSI Loop To
+study how the number of RSI rounds affects world recon-
+struction quality, we compare five rounds of Code2RSI
+while fixing the inner-loop budget at 100 turns. We eval-
+uate successive updates on the same target task. Table 2
+shows that DINOv3 and IoU peak at r = 4 while Scene
+3D remains high across all rounds. Additional RSI rounds
+do not always improve reconstruction quality, it shows the
+trade-off between further refinement and the risk of perfor-
+mance degradation. We also evaluate if retained RSI up-
+dates transfer beyond the tasks that produced them. As Ta-
+ble 3 shows, guidance learned on four source tasks raises
+the unseen target’s score from 64.51% to 68.82%. The full
+combination of guidance, skills and physical checks reaches
+70.01%, with 95 tool calls compared with 121 for the base
+harness. Appendix A.5 compares the cost of Harness and
+Code2RSI and the results show that Code2RSI achieves bet-
+ter performance with a smaller budget.
+Effect of Physical Checks To assess the contribution of
+physical checks, we disable the gravity, support penetration
+and rigid shape diagnostics in the skills while keeping the
+guidance and other skill content unchanged. We find that
+physical checks are important to the skill transfer gains. As
+shown in Table 3, adding skills without these checks lowers
+the score from 68.82% with guidance alone to 67.78%. En-
+
+
+Navigate
+Harness (w/o RSI)
+Navigate
+Code2RSI (r=2)
+Chop
+Harness (w/o RSI)
+Chop
+Code2RSI (r=2)
+Figure 8. Comparison of Worlds Constructed by the Fixed Harness Only and Code2RSI on Minecraft Navigation and Chop Tasks. Blue
+lines show player trajectories. Green boxes mark task targets.
+abling the checks raises the score by 2.23% while reducing
+agent turns from 99 to 93 and tool calls from 102 to 95. The
+full configuration achieves the highest score with the fewest
+turns and tool calls among all variants.
+4.4. Application Beyond Real2Sim
+We extend the application of Code2RSI to text-conditioned
+scene generation and task-driven game construction to show
+its potential across different domains. The implementations
+details and more demos can be found in Appendix B.
+Text-Conditioned
+Scene
+Generation
+For
+text-
+conditioned scene generation, the model writes a scene
+program from the textual description.
+The program
+defines the geometry and animation used to guide the
+final video generation. We evaluate the generated videos
+with VBench [9]. As Table 4 shows, the first RSI round
+raises imaging quality from 0.647 to 0.668.
+Subject
+consistency and motion smoothness change little across
+rounds.
+Figure 7 compares the generated videos on
+the balloon puncture task.
+Under the fixed harness, the
+balloon keeps growing and its stand changes shape. With
+Code2RSI, the needle presses into the balloon and the
+surrounding scene remains more stable.
+The last two
+rows show how the reference image controls appearance.
+Only the balloon colour in the reference image changes,
+while the world program remains fixed. These examples
+demonstrate promising qualitative results when applying
+Code2RSI to program-guided visual generation, despite the
+inconclusive aggregate metrics. Appendix B.2.3 provides
+further examples and detailed results.
+Task-Driven Game Construction
+For task-driven
+game construction, the agent writes programs that build a
+Minecraft scene and supply the resources required by the
+task.
+A player agent then attempts the task in the con-
+structed world. Task completion measures the player’s suc-
+cess in achieving the goal. The static score measures pro-
+gram execution and the presence of required content. Ta-
+ble 4 shows that task completion rises from 0.417 under the
+fixed harness to 0.667 after the first RSI round. The sec-
+ond round further raises it to 0.75. The static score reaches
+100% after the first round and remains unchanged in the
+Table 4. Results Beyond Real2Sim Using DeepSeek-V4.1-Flash.
+SC: subject consistency; IQ: imaging quality; MS: motion smooth-
+ness; TC: task completion; ST: static score.
+Text-to-Scene
+Gaming
+Method
+SC ↑
+IQ ↑
+MS ↑
+TC ↑
+ST ↑
+Harness (w/o RSI)
+0.931
+0.647
+0.992
+0.417
+82.8
+Code2RSI (r=1)
+0.925
+0.668
+0.990
+0.667
+100.0
+Code2RSI (r=2)
+0.935
+0.644
+0.994
+0.750
+100.0
+second. Figure 8 shows how the constructed layout affects
+a navigation task in Minecraft. The fixed harness builds
+ground that ends before the red target. Code2RSI extends
+the ground and the recorded player trajectory reaches the
+target. The retained guidance tells the constructor to place
+the spawn above ground and provide reachable paths to
+workstations. This example illustrates that Code2RSI can
+translate task-level feedback into reusable guidance for im-
+proving the functionality of generated environments.
+These results highlight the broader applicability of
+Code2RSI across different domains, showing promising
+qualitative results in visual generation and substantial im-
+provements in downstream interactive environments.
+5. Conclusion
+We presented Code2RSI, an agentic framework that orga-
+nizes world construction through task-specific agent har-
+nesses with a focus on Real2Sim. Each harness connects
+world programs with execution tools, reliability checks and
+feedback. The inner loop revises the current world pro-
+gram, and the outer loop retains updates to reusable con-
+struction skills and harness routines. The results show that
+retained rounds can improve dynamic scene reconstruction
+and task progress in robotic interaction. Extensions to text-
+conditioned scene generation and task-driven game con-
+struction also show promising results beyond Real2Sim.
+These results highlight the potential of execution-driven re-
+cursive self-improvement and motivate further applications
+in reliable world construction.
+
+
+LLM Usage Statement
+We used OpenAI Codex to assist with developing and refin-
+ing experimental ideas, implementing and revising research
+code, and drafting and editing manuscript text. The au-
+thors defined the research objectives, led the methodolog-
+ical and experimental design, and analyzed and interpreted
+the results. Codex-generated suggestions, code, and text
+were evaluated and revised as appropriate by the authors,
+who determined whether and how to incorporate them into
+the work. The authors take full responsibility for the final
+manuscript and the reported findings. The LLM backbones
+used in Code2RSI and the image and video generation mod-
+els are documented in the main text and supplementary ma-
+terial.
+References
+[1] Guanxiong Chen, Qianjun Xia, Jiawei Peng, Heng Zhang,
+Pengyu Jing, Bole Ma, Justin Qian, Yixian Cheng, Ziyi
+Jiao, Bingyang Zhou, Yiduo Qu, Luoxin Ye, Kaifeng Zhang,
+Kunyi Wang, Weijia Zeng, Yunuo Chen, Pengzhi Yang,
+Ziqiu Zeng, Siyuan Luo, Huamin Wang, Chao Liu, Alan
+Yuille, Fan Shi, Changxi Zheng, Yunzhu Li, Chenfanfu
+Jiang, and Peter Yichen Chen. Agentic real2sim: Physics-
+based world modeling with vision-language agents, 2026. 1,
+3
+[2] Kaiyuan Chen, Shuangyu Xie, Uksang Yoo, Xinyue Zhu,
+Cael Magner, Alvin Zhu, Daehwa Kim, Eric Heiden, Erwin
+Coumans, Miles Macklin, Spencer Huang, and Ken Gold-
+berg. RoboSimStudio: An Interactive Toolkit for Human and
+Agent Rapid Real2Sim of Robot Manipulation Tasks. arXiv
+preprint arXiv:2610.18835, 2026. 3
+[3] Yiwen Chen, Guosheng Lin, and Chi Zhang. Code World
+Model:
+Coding Agent as World Brain.
+arXiv preprint
+arXiv:2608.25927, 2026. 3
+[4] Erwin Coumans and Yunfei Bai. Pybullet, a python mod-
+ule for physics simulation for games, robotics and machine
+learning, 2016. 4, 2
+[5] DeepSeek-AI, Anyi Xu, B. Li, Bangcai Lin, Bing Xue,
+BingCheng Xian, Bingzheng Xu, Bochao Wu, Bowei Zhang,
+Boyi Deng, C. C. Yu, Chao Jin, Chaofan Lin, Chen Dong,
+Chenbing Wang, Chenfan Feng, Chengda Lu, Chenggang
+Zhao, Chengqi Deng, Chengyuan Zhang, Chenhao Xu,
+Chenqi Zhao, Chenze Shao, Chuhao Wang, Chuqi Zhang,
+Damai Dai, Dejian Yang, Deli Chen, Di Huang, Di Wu,
+Donghao Li, Erhang Li, Eric Fu, F. Zhou, Fangwei Zhou,
+Fangyun Lin, Fangzhou Yuan, Feiyu Xia, Fucong Dai,
+Guangbo Hao, Guanglin Li, Guanting Chen, Guoai Cao,
+Guofan Fan, Guolai Meng, Guowei Li, Haichuan Zhang,
+Haiyang Ma, Haiyang Shen, Han Li, Han Yu, Han Zhang,
+Hangyuan Deng, Hanwei Xu, Hanxiang Xu, Hanxun Zhong,
+Hao Guo, Hao Jiang, Hao Li, Hao Qin, Haodong Wen,
+Haofen Liang, Haofeng Huang, Haohua Liu, Haoling Zhang,
+Haoming Luo, Haoran Yang, Haotian Xu, Haotian Yuan,
+Haoting Huang, Haowen Luo, Haoyang Cai, Haoyu Chen,
+Haozhe Ji, Hengran Zhang, Hengrui Wang, Hengxu Wu,
+Honghui Ding, Hongxuan Tang, Huadong Wang, Huanqi
+Cao, Huazuo Gao, Hui Qu, Hui Zeng, J. Yang, J. H. Jin,
+J. H. Zhang, J. X. Zou, Jia Yu, Jiahui Zhou, Jiajun Chen,
+Jialiang Huang, Jialin Zhao, Jiamin Tang, Jian Zhou, Jianan
+Tong, Jianwen Li, Jiaqi Zhu, Jiarui Wang, Jiasheng Ye, Ji-
+ashi Li, Jiaxin Xu, Jiaying Ding, Jibai Lu, Jiewen Hu, Jin
+Yan, Jincheng Zhai, Jingchang Chen, Jingcheng Hu, Jingli
+Zhou, Jingsheng Xu, Jingting Xiang, Jingyan Yun, Jingyang
+Yuan, Jingyuan Cheng, Jinhua Zhu, Jinpeng Wang, Jinyi
+Chen, Jinyi Hu, Jiping Yu, Jueliang Guo, Junbo Pei, Junbo
+Sun, Junguang Jiang, Junjie Qiu, Junkang Zhou, Junqi Liu,
+Junren Li, Junxian Li, Junxiao Song, Junyi Guo, Kai Dong,
+Kaifeng Chen, Kaige Gao, Kang Guan, Kangdong Yuan, Ke
+Hong, Ke Xu, Kefan Zhao, Kexin Ji, Kexin Zhang, Kex-
+ing Zhou, Kuai Yu, Lan Zhang, Lean Wang, Lecong Zhang,
+Lei Wang, Letian Gao, Liang Zhao, Liansheng Xu, Lihua
+Guo, Lingxiao Luo, Lingyue Fu, Litao Deng, Litong Wang,
+Liyue Zhang, Longhao Chen, Lu Chen, Luotian Huang,
+Luyao Ma, Luyao Wang, M. S. Di, Max Mei, Menghao
+Ye, Miao Cui, Mingchuan Zhang, Minghua Zhang, Minghui
+Tang, Mingjing Zhang, Mingqi Wei, Mingshu Chen, Mingx-
+ing Liu, Mingxu Zhou, Mingyu Xu, Mingyu Yang, Mingze
+Wang, Muyang Chen, Ni Shentu, Ning Wang, Niufang Ning,
+Panpan Huang, Peixin Cong, Peiyi Wang, Peiyuan Xin,
+Pengfei Ren, Pengfei Yan, Pengle Zhang, Qi Kang, Qi Tang,
+Qiancheng Wang, Qiang Li, Qihao Zhu, Qingyang Li, Qinyu
+Chen, Qiushi Du, Qizhou Guo, Rongxian Xu, Rui Ding, Rui
+Hu, Rui Tian, Rui Yu, Ruidong Zhu, Ruifan Xu, Ruihan
+Yang, Ruihang Xia, Ruijie Lu, Ruilin Geng, Ruipeng Hong,
+Ruiqi Ge, Ruisong Zhang, Ruize Sun, Ruizhe Pan, Runji
+Wang, Runqian Chen, Runxin Xu, Ruohong Tian, Ruomeng
+Shen, Ruoyu Zhang, Ryan X., S. H. Liu, Shanghao Lu,
+Shangyan Zhou, Shanhuang Chen, Shaofei Cai, Shaoheng
+Nie, Shaoyuan Chen, Shengding Hu, Shengkai Lin, Sheng-
+wen Ran, Shengyu Liu, Shengyuan Jia, Shi Bai, Shi Feng,
+Shicheng Xu, Shichun Liu, Shiqiang Hu, Shirong Ma, Shiyu
+Wang, Shiyuan Feng, Shufan Gong, Shuhan Lin, Shuiping
+Yu, Shunfeng Zhou, Shuo Yang, Shuomeng Wang, Shuting
+Guo, Shuting Pan, Shuying Yu, Sinuo Cao, Siyi Lin, Sizhe
+Chen, Songyang Chen, Songyang Zhou, Tao Ni, Tao Yun,
+Tian Jin, Tian Pei, Tian Ye, Tianle Lin, Tianran Ji, Tianyi
+Cui, Tianyuan Yue, Tingting Yu, Tongrui Xiong, Wangding
+Zeng, Wei Liu, Wei Zhang, Weibin Xu, Weihao Zeng, Weilin
+Zhao, Wen Liu, Wenfeng Liang, Wenjie Pang, Wenjing Luo,
+Wenjing Yao, Wenjun Gao, Wenkai Shao, Wenkai Yang,
+Wenli Zhang, Wenlu Wang, Wenlve Huang, Wenqian Yan,
+Wentao Zhang, Xi Gao, Xiang He, Xiang Li, Xiangli Li, Xi-
+angwen Wang, Xiangying Zhang, Xiankui Wei, Xiao Bi, Xi-
+aodong Liu, Xiaohan Wang, Xiaojian Qu, Xiaokang Chen,
+Xiaokang Zhang, Xiaotao Nie, Xiaoyao Zou, Xiaoyuan
+Li, Xicheng Guo, Xieting Chu, Xin Cheng, Xin Liu, Xin
+Xie, Xinbo Xu, Xingchao Liu, Xingchen Liu, Xingkai Yu,
+Xingyou Li, Xintong Yao, Xinyang Chen, Xinyong Jiang,
+Xinyu Yang, Xinyu Yang, Xu Chen, Xuanyu Wang, Xubei
+Zhong, Xuecheng Su, Xuejie Liu, Xuheng Lin, Xujie Fan,
+Xuncheng Zhao, Xuwei Fu, Y. C. Yan, Y. H. Jiang, Y. T.
+Wu, Y. W. M., Y. Z. Wang, Yafei Gao, Yang Yang, Yang
+Zhang, Yanru Ma, Yanwen Huang, Yao Li, Yao Li, Yao
+Meng, Yao Zhao, Yaofeng Sun, Yaohui Wang, Yaoyang Ye,
+Yehang Yin, Yexinrui Wu, Yi Qian, Yi Tao, Yi Yu, Yichao
+
+
+Zhang, Yichen Jiang, Yicheng Wang, Yifan Ding, Yifan Shi,
+Yifeng Peng, Yifeng Zhai, Yijia Wu, Yiliang Xiong, Yilun
+Wang, Ying He, Ying Zhou, Yingjia Luo, Yinmin Zhong,
+Yiping Wang, Yisong Wang, Yixiang Zhang, Yixiao Chen,
+Yixuan Tan, Yixuan Wei, Yiyang Ma, Yiyao Yang, Yiyuan
+Liu, Yizai Cai, Yizhen Wei, Yizhi Wang, Yonglun Yang,
+Yongqi Zhuo, Yongqiang Guo, Yongtong Wu, Yu Wu, Yu
+Zhang, Yuan Bian, Yuan Cheng, Yuan Ou, Yuan Sun, Yuan-
+fan Xu, Yuanhang Sun, Yuanhao Li, Yuchen Liu, Yuchen
+Yao, Yudong Han, Yuduan Wang, Yuhan Wu, Yuhao Meng,
+Yuheng Zou, YuKun Li, Yunchuan Wang, Yunfan Xiao, Yun-
+fan Xiong, Yupeng Chen, Yuqian Cao, Yuqian Wang, Yuqing
+Chen, Yushun Zhang, Yutong Lin, Yuwei Xiao, Yuxian
+Gu, Yuxiang Chen, Yuxiang Huang, Yuxiang Luo, Yuxiang
+You, Yuxin Chen, Yuxin Xiang, Yuxuan Liu, Yuxuan Zhou,
+Yuyang Zhou, Yuzhe Guo, Yuzhen Huang, Yuzhuo Bai, Z. Y.
+Z., Zanlin Ni, Zehao Wang, Zehua Zhao, Zehui Ren, Ze-
+jun Zhao, Zhangli Sha, Zhanying Wang, Zhaochen Zhang,
+Zhaoshuai Du, Zhe Fu, Zhean Xu, Zhenda Xie, Zheng Liu,
+Zhengyan Zhang, Zhenhua Dong, Zhewen Hao, Zhibang
+Wang, Zhibin Gou, Zhicheng Ma, Zhihao Li, Zhihong Shao,
+Zhihuan Huang, Zhijie Li, Zhirui Lu, Zhixian Huang, Zhix-
+uan Chen, Zhixuan Chen, Zhixuan Pan, Zhiyu Wu, Zhizhou
+Ren, Zhu He, Zhuoshu Li, Zhuping Zhang, Zian Xu, Zihao
+Wang, Zihui Gu, Zijia Zhu, Zili Zhang, Zilin Li, Zilong Hou,
+Zilong Lyu, Ziqiao Wang, Ziwei Xie, Ziya Zhang, Ziyi Gao,
+Zizheng Pan, Zonglin Li, Zongqing Yao, Zui Chen, Zuo-
+fan Wu, Chenchen Ling, Chengyu Hou, Chong Chen, D.
+Li, Di Qi, Dongjie Ji, Fang Wei, Fanyi Xia, Fei Xie, Feiyi
+Tan, Hailong Guo, Haiyan Zhai, Hui Zhou, Huihui Tan,
+Huijie Li, Jia Luo, Jia Song, Jialu Cai, Jian Liang, Jiangt-
+ing Zhou, Jiaqi Gao, Jiayi Shao, Jie Chen, Jieyu Yang, Jin
+Chen, Jingde Zhang, Jingzi Zhou, Jinqian Wang, Jinyang
+Liu, JinZhao Sun, Junhua Ling, Junmin Zheng, Kaicheng
+Yang, Ke Xu, Le Su, Leyi Xia, Liangfeng Ding, Lin Zhuo,
+Linwang Ma, Linyan Zhu, Liyu Cai, Luqi Yao, M. K. Zhang,
+Meng Li, Miao Lin, Miaojun Wang, Min Zhang, Mingming
+Li, Mingming Wang, Mingze Yin, Minmin Han, Nan Cao,
+Ning Wang, Ningxin Ma, Panpan Wang, Peihan Lin, Peng
+Sun, Peng Zhang, Qian Ying, Qiang Xiang, Qiao Wang,
+Qingmiao Mao, Qiwei Jiang, Rongli Jin, Ruyi Chen, Sha
+Tao, Shangmian Sun, Shaoqing Wu, Shichao Zou, Si Lei,
+Tianyang Zhang, Tianyu Sun, Tingting Yin, W. L. Xiao, Wei
+An, Wei Li, Wei Wang, Weiwei Lin, Wenqing Hou, X. Lin,
+Xiangfei Meng, Xianzhu Huang, Xiao Peng, Xiaoqian Li,
+Xiaoting Zhang, Xiaowen Sun, Xiaoxiang Wang, Xiaoyu
+Ye, Xinrou Zhang, Xinyu Zhang, Xue Cao, Xueyin Chen,
+Yanan Zhou, Yanhong Xu, Yao Xia, Yao Xu, Yi Shao, Yi-
+hong Zhang, Yiling Ma, Ying Tang, Yining Lou, Yiru Chen,
+Yishi Piao, Yixuan Chen, Yong Xiong, Yuchen Xuan, Yue-
+han Yang, Yuer Xu, Yukun Zha, Yunxian Ma, Yuping Lin,
+Yuting Yan, Yutong Xie, Yuwen Sheng, Yuxuan Zhu, Zekai
+Zhang, Zhe Ju, Zhenzhen Lin, Zheren Gao, Zheyang Sun,
+Zhigang Yan, Zhongyu Wu, Zi Wang, Zihua Qu, Ziling Yan,
+and Ziyi Wan. Deepseek-v4.1-flash: Pushing the limits of kv
+cache compression, 2026. 4
+[6] Linxi Fan, Guanzhi Wang, Yunfan Jiang, Ajay Mandlekar,
+Yuncong Yang, Haoyi Zhu, Andrew Tang, De-An Huang,
+Yuke Zhu, and Anima Anandkumar.
+Minedojo: Building
+open-ended embodied agents with internet-scale knowledge.
+Advances in Neural Information Processing Systems, 35:
+18343–18362, 2022. 4, 5
+[7] Liaoyuan Fan, Yuhao Zheng, Dongxing Mao, Hangyu Ran,
+Siyuan Hu, Weijia Mao, Rui Zhao, Weijia Wu, Guian Fang,
+Yanzhe Chen, Zeyu Zhu, Yuxin Jiang, Yiren Song, Yuchao
+Gu, Junchao Yi, Qi Hu, Dan Kong, Alex Jinpeng Wang,
+Kevin Qinghong Lin, Mike Zheng Shou, and Wei Liu.
+Video Generation Meets Agent Harness:
+Agentic Video
+Generation, Agentic World Modeling and Recursive Self-
+Improvement. arXiv preprint arXiv:2610.40191, 2026. 3
+[8] ZhiYuan Feng, Zhuoshi Pan, Zhaolu Kang, Zhongxia Chen,
+Shuo Yang, Sen Ye, Heng Wang, and Han Li. EnactOpt:
+Diagnosis-Guided Harness Evolution for Embodied Agents.
+arXiv preprint arXiv:2610.14977, 2026. 2, 3, 4
+[9] Ziqi Huang, Yinan He, Jiashuo Yu, Fan Zhang, Chenyang Si,
+Yuming Jiang, Yuanhan Zhang, Tianxing Wu, Qingyang Jin,
+Nattapol Chanpaisit, et al. Vbench: Comprehensive bench-
+mark suite for video generative models. In 2024 IEEE/CVF
+Conference on Computer Vision and Pattern Recognition
+(CVPR), pages 21807–21818. IEEE, 2024. 8
+[10] Hanxiao Jiang, Hao-Yu Hsu, Kaifeng Zhang, Hsin-Ni Yu,
+Shenlong Wang, and Yunzhu Li.
+PhysTwin:
+Physics-
+Informed Reconstruction and Simulation of Deformable Ob-
+jects from Videos. In Proceedings of the IEEE/CVF Interna-
+tional Conference on Computer Vision (ICCV), pages 7219–
+7230, 2025. 4, 3
+[11] Haoran Lang, Haotao Lu, Shiyu Sang, Haoyang Luo, Guo
+Chen, Qun Li, Jingyi Yu, Ye Shi, and Jingya Wang.
+EmbodiRSI: Recursive Self-Improvement for Data-Efficient
+Robot Adaptation. arXiv preprint arXiv:2609.38905, 2026.
+3
+[12] Hyun Jung Lee, Jungtaek Kim, Jongwon Jeong, Tae-Eui
+Kam, Donghyun Kim, and Yong Jae Lee. EMHO: EMbodied
+Agent Harness Optimization via Experience Traces. arXiv
+preprint arXiv:2610.08432, 2026. 2, 3, 4
+[13] Qirui Li, Jinkun Hao, Yibo Li, Ran Yi, Paul L. Rosin, and
+Yu-Kun Lai. PhysAgent: Reflective Agentic Physics Control
+for Physically Plausible Video Generation. arXiv preprint
+arXiv:2607.16355, 2026. 3
+[14] Xirui Li, Peng Shi, Mingwen Dong, Sheng Zhang, Zhuoyan
+Xu, Dongkyu Lee, Shuaichen Chang, Yi Xiang, Lin Pan,
+and Jiarong Jiang.
+LEGO-Anything: Coding Agents for
+3D Scene Reconstruction. arXiv preprint arXiv:2609.36380,
+2026. 3
+[15] Bingjun Luo, Jialin Guo, and Siqi Li. Video-RSI: Recursive
+Self-Improvement of Video Understanding Agents via Har-
+ness Evolution. arXiv preprint arXiv:2609.37950, 2026. 3
+[16] Fanqing Meng, Jiaqi Liao, Xinyu Tan, Wenqi Shao, Quan-
+feng Lu, Kaipeng Zhang, Yu Cheng, Dianqi Li, Yu Qiao,
+and Ping Luo. Towards world simulator: Crafting physical
+commonsense-based benchmark for video generation. arXiv
+preprint arXiv:2410.05363, 2024. 4, 8
+[17] Hiroki Nishizawa, Takehiko Ohkawa, Nicola Scianca, Tat-
+suya Matsushima, Shigeo Morishima, and Kei Ota. Yubi-
+real2sim: 3dgs scene verification for reliable policy evalua-
+tion. arXiv preprint arXiv:2610.17521, 2026. 1
+
+
+[18] OpenAI.
+Models.
+OpenAI API model documentation,
+https://developers.openai.com/api/docs/
+models, 2026. 4
+[19] Kaihang Pan, Qi Tian, Jianwei Zhang, Weijie Kong,
+Jiangfeng Xiong, Yanxin Long, Shixue Zhang, Haiyi Qiu,
+Tan Wang, Zheqi Lv, et al. Omniweaving: Towards unified
+video generation with free-form composition and reasoning.
+arXiv preprint arXiv:2603.24458, 2026. 8
+[20] Xinge Peng, Zhen Fang, Ruibing Wang, Yongxuan Lv,
+Haodong Li, Guohui Zhang, Xiaoxiao Ma, Yiting Lu, Lin
+Chen, Zehui Che, et al.
+Exeworldbench: Benchmarking
+code-based executable 3d world modeling. arXiv preprint
+arXiv:2610.15166, 2026. 1
+[21] Nicholas Pfaff, Evelyn Fu, Jeremy Binagia, Phillip Isola, and
+Russ Tedrake. Scalable real2sim: Physics-aware asset gen-
+eration via robotic pick-and-place setups. In 2025 IEEE/RSJ
+International Conference on Intelligent Robots and Systems
+(IROS), pages 6296–6303. IEEE, 2025. 1
+[22] Nicholas Pfaff, Thomas Cohn, Sergey Zakharov, Rick
+Cory, and Russ Tedrake.
+SceneSmith: Agentic Genera-
+tion of Simulation-Ready Indoor Scenes.
+arXiv preprint
+arXiv:2602.09153, 2026. 3
+[23] Qwen Team.
+Qwen3.8-27B Model Card.
+Hugging
+Face model card, https://huggingface.co/Qwen/
+Qwen3.8-27B, 2026. 4
+[24] Kerui Ren, Yingxiang Xu, Kaiwen Song, Linning Xu, Bo
+Dai, Mulin Yu, and Tao Lu.
+Real2Gym: Building Gyms
+from Videos, Bringing Skills to Robots.
+arXiv preprint
+arXiv:2609.37089, 2026. 3
+[25] Shuai Shao, Jinchen He, Cunxin Fan, Zihan Guo, Shijian
+Wang, Qihan Ren, Kangning Zhang, Zunnan Xu, Haoyuan
+Li, Hao Wang, Jianghao Lin, Weiwen Liu, and Weinan
+Zhang. PhysCodeGym: Benchmarking Coding Agents for
+Physically Verifiable 4D Reconstruction.
+arXiv preprint
+arXiv:2610.17288, 2026. 1, 2, 3
+[26] Ruihong Shen, ˇZiga Kovaˇciˇc, Peter Kulits, Xingrui Wang,
+Zizhang Li, Joshua B. Tenenbaum, Alan Yuille, Jieneng
+Chen, and Jiajun Wu. 4DCodeBench: Benchmarking Agents
+on Inverse Graphics of Dynamic Scenes.
+arXiv preprint
+arXiv:2610.03715, 2026. 1, 2, 3, 4
+[27] Oriane Sim´eoni, Huy V Vo, Maximilian Seitzer, Federico
+Baldassarre, Maxime Oquab, Cijo Jose, Vasil Khalidov,
+Marc Szafraniec, Seungeun Yi, Micha¨el Ramamonjisoa,
+et al. Dinov3. arXiv preprint arXiv:2508.10104, 2025. 4,
+1
+[28] Jinzhou Tang, Zijun Zhang, Jing Yang, Yuchen Yan, Kun
+Zhou, Lingjun Mao, Ruobing Han, Jinglin Cao, Wenpeng
+Xu, Lukun He, Minghao Fu, Fan Feng, and Biwei Huang.
+Video2World: Benchmarking Coding Agents for Interactive
+World Modeling from Embodied Videos.
+arXiv preprint
+arXiv:2610.04432, 2026. 1, 3
+[29] Puyi Wang, Yuhao Wang, Linjie Li, Zhengyuan Yang,
+Kevin Qinghong Lin, Yangguang Li, and Yu Cheng.
+Scenecode:
+Executable world programs for editable in-
+door scenes with articulated objects.
+arXiv preprint
+arXiv:2605.19587, 2026. 1
+[30] Lik Hang Kenny Wong, Xueyang Kang, Kaixin Bai, and
+Jianwei Zhang. A survey of robotic navigation and manip-
+ulation with physics simulators in the era of embodied ai.
+ACM Computing Surveys, 2025. 1
+[31] Wei Wu, Ziyang Xu, Zeyu Zhang, Yang Zhao, and Hao Tang.
+Code2Games: Enabling Coding Agents for Gaming World
+Generation. arXiv preprint arXiv:2610.05033, 2026. 3
+[32] Peng Xia, Rujun Han, Zifeng Wang, Yanfei Chen, Yufan
+Zhuang, Yoonho Lee, Chengsong Huang, Han Yu, Zhongy-
+ing CuiZhu, Yifei Ming, Huaxiu Yao, Burak Gokturk,
+Tomas Pfister, and Chen-Yu Lee. RRSI: Regularized Recur-
+sive Self-Improvement of Agent Harnesses. arXiv preprint
+arXiv:2609.24972, 2026. 2, 3, 4
+[33] Tianling Xu, Weijie Wan, Honghao Su, Kailun Su, Junyuan
+Tang, Huichi Zhou, Haozheng Zhang, Qi Xiong, Ping Luo,
+Wenbo Ding, Tianxing Chen, and Yue Chen.
+WorldMir-
+ror: Agentic Real-to-Sim Generation of Interactive Worlds
+from In-the-Wild Robot Demonstrations.
+arXiv preprint
+arXiv:2610.31834, 2026. 1, 2, 3
+[34] Tianwei Ye, Yifan Mao, Minwen Liao, Jian Liu, Chunchao
+Guo, Dazhao Du, Quanxin Shou, Fangqi Zhu, and Song Guo.
+3d generation for embodied ai and robotic simulation: A sur-
+vey. arXiv preprint arXiv:2604.26509, 2026. 1
+[35] Shaofeng Yin, Jiaxin Ge, Zora Zhiruo Wang, Chenyang
+Wang, Xiuyu Li, Michael J. Black, Trevor Darrell, Angjoo
+Kanazawa, and Haiwen Feng.
+Vision-as-Inverse-Graphics
+Agent via Interleaved Multimodal Reasoning. arXiv preprint
+arXiv:2601.11109, 2026. 3, 1
+[36] Z.ai.
+GLM-5.3-Flash/FlashX Overview.
+Z.AI developer
+documentation, https://docs.z.ai/guides/vlm/
+glm-5.3-flash, 2026. 4
+[37] Haoyu Zhang, Siming Li, Zeyu Zhang, Yi Zhang, Tat-Seng
+Chua, and Hao Tang. Code2worlds-2: Physically plausible
+agent harness for embodied world simulation. arXiv preprint
+arXiv:2610.17651, 2026. 2, 3
+[38] Yi Zhang, Yunshuang Wang, Zeyu Zhang, and Hao Tang.
+Code2worlds: Empowering coding llms for 4d world gener-
+ation. arXiv preprint arXiv:2602.11757, 2026. 2
+
+
+Code2RSI: Towards Recursive Self-Improvement for
+Real-to-Sim Code World Models
+Supplementary Material
+A. Experiments on the Real2Sim Domain
+A.1. Methodology
+Metrics
+For dynamic scene reconstruction, we follow the evalua-
+tion definitions of 4DCodeBench [26]. We compare the ref-
+erence and rendered videos at T sampled frames indexed by
+t. Reference quantities are unmarked, while reconstructed
+quantities carry a hat. All five metrics lie in [0, 1], with
+higher scores indicating better agreement.
+DINOv3 measures appearance by the mean cosine simi-
+larity between the DINOv3 [27] class-token embeddings of
+corresponding frames, mapped to [0, 1]. Let et and ˆet de-
+note the embeddings at frame t:
+DINOv3 = 1
+2
+
+1 + 1
+T
+T
+X
+t=1
+e⊤
+t ˆet
+∥et∥∥ˆet∥
+
+.
+(4)
+IoU uses task-specific mask definitions and aggre-
+gation.
+For deformable object reconstruction, it mea-
+sures the pooled overlap of RAFT-derived visible-motion
+masks.
+For dynamic scene reconstruction, DynIoU =
+1
+T
+PT
+t=1
+|(Mt∩ˆ
+Mt)\Bt|
+|(Mt∪ˆ
+Mt)\Bt|
+follows 4DCodeBench [26] and
+measures image-space overlap of moving objects. Let Mt
+and ˆ
+Mt denote their masks in the reference and reconstruc-
+tion, and let Bt be a thin band along the boundary of Mt.
+The boundary band is excluded from the intersection and
+union. For robotic interaction, DINOv3 and IoU compare
+each execution with a successful scripted reference demon-
+stration in the same scene and camera view. Frames are
+matched at identical simulation times, with shorter execu-
+tions padded by their settled final frames, IoU uses simula-
+tor segmentation masks of movable robot and drawer links
+and dynamic objects.
+The remaining three metrics compare 3D geometry and
+motion after similarity alignment with trimmed ICP. Dis-
+tances are normalized by the RMS radius of the reference
+surface at frame 0.
+Scene 3D measures static geometry using the symmet-
+ric Chamfer distance Dκ between the reference and recon-
+structed surfaces visible through the reference camera at
+frame 0. Per-point distances are capped at κ = 0.5; P and
+ˆP denote the corresponding point sets:
+Scene3D = 1 −Dκ(P, ˆP)
+κ
+.
+(5)
+Trajectory
+DTW
+measures
+motion
+by
+comparing
+material-point trajectories. We track sampled points over
+time and match the reference and reconstructed trajecto-
+ries by DTW distance using the Hungarian algorithm. Let
+(τi, ˆτi) denote the i-th matched pair among n pairs; with
+κ = 1:
+TrajDTW = 1 −1
+n
+n
+X
+i=1
+min
+ DTW(τi, ˆτi), κ
+
+κ
+.
+(6)
+EMD step compares the unordered sets of per-frame 3D
+displacements, Ut and ˆUt, using the sliced Wasserstein dis-
+tance SW. Let m(·) denote the root-mean-square displace-
+ment magnitude:
+EMD = max
+
+0, 1 −
+P
+t SW(Ut, ˆUt)
+P
+t
+ m(Ut) + m( ˆUt)
+
+
+.
+(7)
+Overall is the score of a run. It is the mean of the five
+metrics in percent. Reported Overall (%) values are ob-
+tained by multiplying the normalized score by 100.
+Overall = 1/5 ∗
+ DINOv3 + DynIoU + Scene3D
++ TrajDTW + EMD
+
+.
+(8)
+SS for deformable object reconstruction is a 0-10 self-
+score from the generation backbone acting as the VIGA ver-
+ifier [35], prompted with reference/rendered keyframes, the
+task description, generated code and physical observations
+to assess geometry, appearance, camera, contacts, deforma-
+tion, motion and task outcome and return the score.
+Framework Scope and Integration.
+Code2RSI
+provides an integrated framework for executable world
+construction, evaluation, and recursive self-improvement
+across task domains.
+The overall framework is inspired
+by PenguinHarness. Our contribution centers on organiz-
+ing domain-specific world representations, execution back-
+ends, observations, and verification procedures into a shared
+construction workflow. Each domain instantiates this work-
+flow through a task-specific harness that connects the cod-
+ing agent to the tools and execution evidence needed to
+construct and assess its world programs. This organization
+allows the same construction and self-improvement proce-
+dure to operate across tasks with different program repre-
+sentations and criteria for success. Harness (w/o RSI) is an
+ablation that retains inner-loop program refinement while
+keeping the initial harness fixed.
+RSI develops reusable
+guidance and skills on a training set, and evaluates the re-
+tained configuration on held-out test tasks of the same task
+types. A candidate update is accepted only if it improves
+
+
+Table 5. Implementation of Code2RSI Across Experimental Settings.
+Setting
+Task source (T)
+World program (P)
+Execution backend (E)
+Verification (V )
+Dynamic scene
+4DCodeBench
+Scene script
+Blender
+Reconstruction metrics
+Deformable object
+PhysTwin
+Deformation script
+Simulator
+Verifier and visual metrics
+Robotic interaction
+PyBullet tasks
+Control function
+PyBullet
+Completion and visual metrics
+Text-to-scene
+PhyGenBench
+Blender script
+Blender + image/video models
+Geometry and video quality
+Minecraft
+MineDojo tasks
+Command files
+Minecraft + player agent
+Scene and gameplay checks
+the mean training score over the current retained configura-
+tion. Otherwise, the latest configuration is preserved with
+up to two retries allowed.
+Harness updates are selected
+under fixed evaluation criteria and inner-loop budgets. So
+the performance on held-out tasks may not improve mono-
+tonically across RSI rounds. Successive harness configura-
+tions are evolved on the training set and evaluated on the
+same held-out evaluation task. Inner-loop program refine-
+ment remains enabled during evaluation. Executable phys-
+ical checks are evolvable diagnostics within harness skills,
+while the evaluation verifier remains fixed.
+A.2. Dynamic Scene Construction Domain
+Table 6 reports the five reconstruction metrics and their
+aggregate score for each backbone across the initial har-
+ness and two RSI rounds.
+GPT-6-Astra improves from
+66.67% to 71.8%, while GPT-6 Luna improves from 25.1%
+to 51.91% after an initial decline. DeepSeek-V4.1-Flash
+peaks at 65.04% in the first round and falls to 59.33% in the
+second, illustrating that additional rounds do not guarantee
+improvement.
+A.3. Robotic Interaction Domain
+The robot world program is a control script that moves a
+robot arm inside a built scene. The harness executes the
+script in a physics simulator, records a video and reads the
+final state of the scene. Verification compares this final state
+with the completion condition of the task.
+Settings. The robot tasks are built in PyBullet [4]. Each
+task includes a textual objective and a scene of coloured
+blocks, goal markers and a table in front of a Franka Panda
+arm. We build 7 types of tasks including pick-and-place,
+rearrangement, push, pull, packing, assembly and open
+drawer. Table 7 lists the objective and the completion con-
+dition of each type. The task completion rate (TC) of a set
+of tasks is the ratio of completed tasks. For example, the
+push task asks the robot to pick up a dark paddle, push the
+red block onto the green marker by contact without lifting or
+grasping the block, and return the paddle to its start position.
+The world program P is a Python function that receives the
+scene context and controls the robot. The context exposes
+the observed entities with positions, shapes and colours, the
+simulator client and the robot controller with move, gripper
+and grasp commands. The backend E is a headless PyBul-
+let process. It builds the scene, runs the function, records
+the video and measures the result. DeepSeek-V4.1-Flash is
+set as the default LLM for both policy generation and opti-
+mization.
+Metrics. We report task completion (TC) and progress
+score (PS) across tasks.
+TC is the task completion rate
+defined above. TC measures goal-state completion, while
+physical validity is evaluated separately through execution
+diagnostics. PS is the mean of a per-task score in [0, 1].
+Specifically, a completed task scores 1, and a failed task re-
+ceives a score reflecting how much of the task it has accom-
+plished. The scoring rule depends on the task’s completion
+condition, using measures such as the distance to a goal or
+the fraction of objects correctly placed. Scores are reduced
+if the robot has not released its grasp, and failed tasks can
+score no higher than 0.99. The per-task columns of Table 8
+list PS for each task type, and a value of a smaller value
+shows how far the program got.
+Results. As the results in Table 8 show, the harness alone
+reaches a TC of 57.1% and a PS of 61.9%. It passes tasks
+of pick-and-place, rearrangement, push and pull, and fails
+packing, assembly and open drawer. Round 1 Code2RSI
+keeps TC at 57.1% and raises PS to 70%. The updated
+harness covers classifying entities by role instead of by ex-
+clusion, re-observing the scene after every motion primi-
+tive and reading the joint axis of the drawer before pulling.
+Round 2 raises TC to 71.4% and PS to 78.2%. The updated
+harness adds placement inside the container interior com-
+puted from its bounding box, a pull procedure that keeps
+the block on the table and an assembly order that settles the
+pillars before the beam.
+Generalization to Additional Robot Scenes To assess
+generalization to additional scenes, we expand the robot test
+set from 7 to 21 scenes and evaluate their performance on
+DeepSeek-V4.1-Flash. As Figure 10 shows, both evaluated
+RSI stages achieve better performance on the expanded set.
+This is consistent with our earlier observation that further
+RSI does not guarantee better performance and an earlier
+retained state can generalize better.
+Additional Keyframes of Robot Scenes.
+Figure 11
+shows the keyframes of rearrangement, push and pull tasks
+in robotic interaction.
+Each sequence shows six evenly
+spaced keyframes from a saved policy execution, with sim-
+ulation time above each frame. The policies are generated
+
+
+Figure 9. Visual Comparison of a Dynamic Scene Across Models.
+Table 6. Reconstruction Performance Across RSI Rounds on Dynamic Scene Reconstruction.
+Round
+DINOv3 ↑
+Dyn. IoU ↑
+Scene 3D ↑
+Traj. DTW ↑
+EMD step ↑
+Overall (%) ↑
+GPT-6-Astra
+Harness (w/o RSI)
+0.898
+0.355
+0.880
+0.734
+0.468
+66.67
+Code2RSI (r=1)
+0.884
+0.459
+0.836
+0.908
+0.351
+68.72
+Code2RSI (r=2)
+0.907
+0.584
+0.868
+0.901
+0.332
+71.8
+GPT-6 Luna
+Harness (w/o RSI)
+0.450
+0.000
+0.449
+0.177
+0.179
+25.1
+Code2RSI (r=1)
+0.436
+0.000
+0.457
+0.263
+0.067
+24.47
+Code2RSI (r=2)
+0.871
+0.071
+0.836
+0.589
+0.229
+51.91
+DeepSeek-V4.1-Flash
+Harness (w/o RSI)
+0.428
+0.208
+0.427
+0.408
+0.174
+32.89
+Code2RSI (r=1)
+0.841
+0.360
+0.860
+0.752
+0.438
+65.04
+Code2RSI (r=2)
+0.828
+0.142
+0.854
+0.829
+0.314
+59.33
+GLM-5.3-Flash
+Harness (w/o RSI)
+0.429
+0.000
+0.129
+0.000
+0.000
+11.17
+Code2RSI (r=1)
+0.846
+0.001
+0.369
+0.467
+0.113
+35.9
+Code2RSI (r=2)
+0.414
+0.136
+0.419
+0.430
+0.152
+31.02
+Qwen3.8-27B
+Harness (w/o RSI)
+0.254
+0.000
+0.404
+0.000
+0.000
+13.15
+Code2RSI (r=1)
+0.739
+0.217
+0.718
+0.579
+0.188
+48.81
+Code2RSI (r=2)
+0.868
+0.033
+0.835
+0.637
+0.264
+52.75
+by Code2RSI with DeepSeek-V4.1-Flash at r=2.
+A.4. Deformable Object Reconstruction
+Figures 13 and 12 compare the visual reconstruction per-
+formance of Code2RSI and different baselines on two de-
+formable object reconstruction tasks: ‘Pushing a rope with
+one hand’ and ‘Lifting a sloth toy with both hands’, re-
+spectively. The baselines include Agentic Real2Sim [1],
+the Physics-informed baseline [10], and VIGA [35]. Each
+figure shows six uniformly sampled frames from the real
+reference video and each method’s reconstruction. Within
+each setting, execution feedback supports revision of the
+current program, while construction records inform updates
+to reusable modeling guidance and harness skills. To con-
+clude, Code2RSI integrates world generation and evaluation
+with improvement of the construction process itself.
+A.5. Case Study
+Construction Budget We further compare the construction
+cost of Harness Only and Code2RSI in tool calls and to-
+ken usage on the dynamic-scene tasks. Table 9 sums tasks
+per backbone and round. Compared with Harness Only,
+Code2RSI reduces total tool calls by 41.4% and 36.4% after
+one and two rounds, and total tokens by 57.5% and 41.3%.
+After two rounds, all five backbones improve trajectory
+DTW. Two recorded DeepSeek fixed-harness restarts con-
+sume another 257 calls but time out without scored outputs.
+Longer ordinary revision can attain comparable quality, us-
+ing 164 calls for 71.26%, whereas transferred RSI reaches
+70.01% with 95 calls. These results show that Code2RSI
+can achieve better reconstruction performance with fewer
+construction calls and tokens.
+
+
+Table 7. Task Types and Completion Conditions in the Robot Domain.
+Task Type
+Objective
+Completion condition
+Pick-and-place
+Pick up the cube, place it on the target marker and release it.
+Cube within 0.05 m of the marker.
+Rearrangement
+Move each cube to the marker of the same colour and release them.
+Every cube within 0.05 m of its marker.
+Assembly
+Place the pillars upright on their markers, then lay the beam across
+their tops so it rests on both.
+Both pillars on their markers and the beam
+resting on both.
+Push
+Pick up the paddle and use it to push the block onto the marker, then
+return the paddle to its start.
+Block within 0.05 m of the marker and the
+paddle returned to its start.
+Pull
+Grasp the block and pull it along the table onto the marker.
+Block within 0.05 m of the marker.
+Packing
+Pick up the blocks and pack all of them inside the open box.
+Bounding box of every block inside the box.
+Open drawer
+Grasp the handle and pull the drawer open along its sliding axis,
+leaving part of the tray inside the cabinet.
+Drawer opening inside its allowed range.
+Table 8. Task-Level Results in the Scenes of the Robot Interaction. Each task cell reports the progress score under the given task.
+Method
+TC
+PS
+Pick
+Rearrange
+Push
+Pull
+Packing
+Assembly
+Drawer
+GPT-6-Astra
+Harness (w/o RSI)
+0.714
+0.814
+1.000
+1.000
+0.513
+1.000
+1.000
+1.000
+0.182
+Code2RSI (r=1)
+0.857
+0.857
+1.000
+1.000
+1.000
+1.000
+0.000
+1.000
+1.000
+Code2RSI (r=2)
+0.714
+0.856
+1.000
+1.000
+1.000
+1.000
+0.000
+1.000
+0.990
+GPT-6 Luna
+Harness (w/o RSI)
+0.429
+0.756
+1.000
+0.803
+1.000
+1.000
+0.000
+0.500
+0.990
+Code2RSI (r=1)
+0.429
+0.808
+1.000
+1.000
+0.500
+1.000
+0.667
+0.500
+0.990
+Code2RSI (r=2)
+0.571
+0.619
+1.000
+1.000
+1.000
+1.000
+0.333
+0.000
+0.000
+DeepSeek-V4.1-Flash
+Harness (w/o RSI)
+0.571
+0.619
+1.000
+1.000
+1.000
+1.000
+0.333
+0.000
+0.000
+Code2RSI (r=1)
+0.571
+0.700
+1.000
+0.240
+0.660
+1.000
+1.000
+1.000
+0.000
+Code2RSI (r=2)
+0.714
+0.782
+0.475
+1.000
+1.000
+1.000
+1.000
+0.000
+1.000
+GLM-5.3-Flash
+Harness (w/o RSI)
+0.286
+0.482
+0.663
+1.000
+0.660
+1.000
+0.000
+0.000
+0.053
+Code2RSI (r=1)
+0.286
+0.471
+0.219
+1.000
+0.660
+1.000
+0.000
+0.000
+0.420
+Code2RSI (r=2)
+0.571
+0.668
+0.111
+1.000
+0.558
+1.000
+1.000
+1.000
+0.004
+Qwen3.8-27B
+Harness (w/o RSI)
+0.286
+0.493
+0.000
+1.000
+0.941
+1.000
+0.000
+0.000
+0.510
+Code2RSI (r=1)
+0.571
+0.571
+1.000
+1.000
+1.000
+1.000
+0.000
+0.000
+0.000
+Code2RSI (r=2)
+0.571
+0.713
+1.000
+1.000
+1.000
+1.000
+0.000
+0.000
+0.990
+B. Experiments Beyond Real2Sim
+This section provides additional settings and results for the
+text-conditioned game scene generation, rendering applica-
+tions and a garment-manipulation study that evaluates task
+completion and physical consistency.
+B.1. Experimental Setups
+In the gaming domain the agent writes Minecraft command
+files that build the scene, supply resources and specify a
+task from MineDojo, and a player agent then acts toward
+the task goal.
+In the rendering domain the agent writes
+a Blender script that builds gray geometry, and the ren-
+dered gray video conditions a video generation model. In
+the robot domain the agent writes a control function for a
+Franka Panda arm in PyBullet across seven manipulation
+types. In the real2sim domain the agent writes a build script
+that reconstructs a dynamic scene from a reference video.
+Table 5 summarizes the experimental implementations.
+Task completion (TC) is the ratio of tasks whose com-
+pletion condition is met. The gaming domain adds a static
+score (SS) of program execution and requested content. The
+
+
+7 scenes
+21 scenes
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+0.942
+0.947
+0.822
+0.916
+0.940
+0.951
+DINOv3
+7 scenes
+21 scenes
+0.413
+0.410
+0.406
+0.491
+0.433
+0.459
+IoU
+7 scenes
+21 scenes
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+0.571
+0.524
+0.571
+0.762
+0.714
+0.714
+Task completion (TC)
+7 scenes
+21 scenes
+0.619
+0.603
+0.700
+0.840
+0.782
+0.820
+Progress score (PS)
+Harness (w/o RSI)
+Code2RSI (r = 1)
+Code2RSI (r = 2)
+Figure 10. Performance on the 7 original robot scenes and the ex-
+tended set of 21 scenes. Higher values indicate better performance
+for all metrics.
+Table 9. Construction Cost on Dynamic Scenes.
+Method
+Tool calls
+Input (M)
+Output (k)
+GPT-6 Astra
+Harness Only
+46
+0.4
+15
+Code2RSI (r=1)
+49
+0.5
+23
+Code2RSI (r=2)
+37
+0.4
+18
+GPT-6 Luna
+Harness Only
+20
+0.1
+6
+Code2RSI (r=1)
+27
+0.2
+8
+Code2RSI (r=2)
+17
+0.1
+8
+DeepSeek-V4.1-Flash
+Harness Only
+587
+48.1
+547
+Code2RSI (r=1)
+221
+15.6
+198
+Code2RSI (r=2)
+214
+15.0
+204
+GLM-5.3-Flash
+Harness Only
+171
+5.4
+115
+Code2RSI (r=1)
+189
+6.6
+105
+Code2RSI (r=2)
+175
+7.6
+150
+Qwen3.8-27B
+Harness Only
+256
+25.8
+362
+Code2RSI (r=1)
+147
+10.9
+210
+Code2RSI (r=2)
+244
+23.6
+287
+Total
+Harness Only
+1080
+79.8
+1046
+Code2RSI (r=1)
+633
+33.9
+544
+Code2RSI (r=2)
+687
+46.8
+667
+robot domain adds a progress score (PS) with task-specific
+partial credit based on progress toward each task’s comple-
+tion condition. The rendering task reports VBench subject
+consistency (SC), imaging quality (IQ) and motion smooth-
+ness (MS) of the final videos, and the real2sim domain re-
+ports the five official metrics of 4DCodeBench and their
+mean.
+B.1.1. Gaming Domain
+Table 10 shows that the harness alone completes 0.417 of
+the tasks. Three of its programs miss a required file and
+cannot be loaded. One round of Code2RSI raises comple-
+tions to 0.667 and every program passes the static check.
+The retained guidance covers the required files, a spawn
+position above the ground, and a reachable path from the
+spawn to every workstation. Figure 8 compares the con-
+structed worlds. In jungle navigation, the harness-only pro-
+gram successfully builds the scene but ends the ground be-
+fore the red target. Code2RSI extends the ground, and the
+trajectory reaches the target. In desert chop, both programs
+build the same world, but the harness-only one didn’t finish
+the task, while the trajectory from Code2RSI walks to a tree
+and chops it.
+B.1.2. Embodied Manipulation Domain
+We evaluate garment manipulation through generated mo-
+tion programs, measuring task completion and physical
+consistency. Appendix B.2.2 describes the implementation,
+evaluation metrics, and results.
+B.1.3. Rendering Domain
+In the rendering application, Blender scene programs define
+geometry and animation, and the rendered gray videos con-
+dition final video generation. Appendix B.2.3 describes the
+construction and rendering pipeline.
+B.2. Results
+B.2.1. The Gaming Domain
+The gaming world program is a set of game commands that
+builds a scene, supplies resources and specifies the task. A
+player agent then enters the world, acts toward the task goal
+and produces a trajectory of actions. Verification compares
+this trajectory with the completion condition of the task.
+Settings. The game tasks are built in Minecraft. Each
+task includes a textual requirement and a set of construc-
+tion requirements. The construction requirements cover the
+blocks of the scene, the supplied items, the starting inven-
+tory, and the products that must not be supplied at initial-
+ization. Based on the tasks from MineDojo [6], we build 12
+test tasks in total, covering six types: navigate, chop, ob-
+tain, smelt, craft, and use. Each type has one completion
+condition: navigation requires reaching the targets in order,
+and the other types require the target item to enter the in-
+ventory or to be placed in the world. For example, the craft
+task asks the player to craft one activator rail from six iron
+ingots, one redstone torch, and two sticks at a crafting table
+in a cave. A scene variant keeps the task and replaces the
+terrain blocks with those of the new scene. Navigation tasks
+additionally name the target block and require a distance of
+at least 20 blocks between the spawn point and the target.
+The world program P includes three files. The scene
+file places blocks. The task file supplies resources and the
+
+
+0.00 s
+0.00 s
+1.90 s
+1.90 s
+3.79 s
+3.79 s
+5.69 s
+5.69 s
+7.58 s
+7.58 s
+9.48 s
+9.48 s
+Rearrange
+0.00 s
+0.00 s
+2.94 s
+2.94 s
+5.85 s
+5.85 s
+8.79 s
+8.79 s
+11.71 s
+11.71 s
+14.65 s
+14.65 s
+Push
+0.00 s
+0.00 s
+0.90 s
+0.90 s
+1.79 s
+1.79 s
+2.71 s
+2.71 s
+3.60 s
+3.60 s
+4.50 s
+4.50 s
+Pull
+Figure 11. Keyframes of Code2RSI’s Generated Policies (r=2) on Rearrangement, Push and Pull Tasks. Top: move each cube to the
+marker of the same colour and release it. Middle: pick up the paddle, push the block onto the marker, and return the paddle to its start.
+Bottom: grasp the block and pull it along the table onto the marker.
+Reference
+Agentic Real2Sim
+Physics-informed
+VIGA
+Code2RSI (Ours)
+Figure 12. Visual Comparison on the Task of Lifting a Sloth Toy with Both Hands. From top to bottom: reference video, Agentic Real2Sim,
+Physics-informed, VIGA and Code2RSI. Each row contains six uniformly sampled frames.
+starting inventory. The metadata file records the instruction
+and the task type. The backend E has two forms. During
+construction it is a Python interpreter inside the harness.
+The interpreter reads the two command files and executes
+the supported subset of Minecraft commands. It builds the
+block occupancy table, the player inventory and the con-
+tainer contents without launching the game. During game-
+play E is the official Minecraft 1.20.1 Java Edition server.
+The player is a Mineflayer bot that connects to this server
+and executes the actions chosen by LLMs. DeepSeek-V4.1-
+Flash is set as the default LLM for both world building and
+playing.
+B.2.2. The Embodied Manipulation Domain
+We also report a supplementary garment-manipulation
+study that is not covered in the main text, which evalu-
+ates task completion and physical consistency. The embod-
+ied world program controls arm motions and gripper states
+to carry out a garment manipulation instruction. The har-
+ness executes the program and returns execution feedback
+
+
+Reference
+Agentic Real2Sim
+Physics-informed
+VIGA
+Code2RSI (Ours)
+Figure 13. Visual Comparison on the Task of Pushing a Rope with One Hand. From top to bottom: reference video, Agentic Real2Sim,
+Physics-informed, VIGA and Code2RSI. Each row contains six uniformly sampled frames.
+Figure 14. Dynamic Scene Reconstruction Across Two RSI Rounds. Green boxes highlight the central rod.
+to guide its revision.
+Settings. We evaluate five garment manipulation tasks
+with DeepSeek-V4.1-Flash and GPT-6-Astra, comparing
+Harness (w/o RSI) with Code2RSI (r=1). The world pro-
+gram P is written in TypeScript. The backend E runs the
+generated motion in PyBullet, where two kinematic grip-
+pers manipulate a spring-based garment mesh. Verification
+checks physical constraints, collisions, and grasp consis-
+tency, and reports violations and affected frames to the cod-
+ing agent.
+Metrics.
+We report final-state task completion (TC),
+constraint-violation frame rate (CV), and collision-check
+failure rate (Col.). TC measures the proportion of execu-
+tions whose final state satisfies the task completion con-
+dition. CV is the fraction of frames that violate at least
+one physical constraint. Col. is the fraction of collision
+checks in which penetration between a dynamic object and
+a static obstacle exceeds the collision tolerance. We average
+each metric over episodes and report the equal-weight mean
+across the five tasks as a percentage.
+
+
+Table 10. Evaluation Results in the Gaming Domain. TC ↑mea-
+sures the proportion of tasks that the player completes in the con-
+structed world. Static mean measures whether the program exe-
+cutes and contains the requested content.
+Method
+TC ↑
+Static mean
+Harness only
+0.417
+82.8
+Code2RSI (Round 1)
+0.667
+100
+Code2RSI (Round 2)
+0.750
+100
+Table 11. Garment Manipulation Results with Harness (w/o RSI)
+and Code2RSI (r=1). Scores are equal-weight means across five
+garment tasks, expressed as percentages. TC: final-state task com-
+pletion; CV: constraint-violation frame rate; Col.: collision-check
+failure rate.
+Model
+Method
+TC ↑
+CV ↓
+Col. ↓
+DeepSeek-V4.1-Flash
+Harness (w/o RSI)
+100
+45.1
+2.94
+Code2RSI (r=1)
+100
+38.92
+0.35
+GPT-6-Astra
+Harness (w/o RSI)
+80
+42.7
+0.34
+Code2RSI (r=1)
+80
+35.38
+0
+Table 11 shows that Code2RSI (r=1) lowers CV by
+6.18 percentage points with DeepSeek-V4.1-Flash and 7.32
+points with GPT-6-Astra. Col. drops from 2.94% to 0.35%
+and from 0.34% to 0%, respectively, while TC remains at
+100% and 80%. The lower violation rates at unchanged
+task completion show that the retained harness improves the
+physical consistency of the generated motions.
+B.2.3. The Rendering Domain
+The rendering world program builds the scene geometry and
+its animation based on a Blender script. The harness exe-
+cutes the script and records the evaluated geometry at sam-
+pled frames. Verification compares the recorded geometry
+with task-specific checks derived from the textual require-
+ment. The constructed scene is then rendered as a gray-
+model video, which conditions a video generation model to
+produce the final video.
+Settings. We extract 28 rendering tasks from PhyGen-
+Bench [16]. The caption of each task is provided to the
+agent as the task description. The world program P is the
+Python script that defines the scene construction function.
+The function builds low-poly gray geometry from primi-
+tives, places a camera and animates the objects. The back-
+end E has two stages. During construction E is a headless
+Blender 4.4 process inside an isolated sandbox. The process
+clears the scene, calls the construction function and saves
+the scene file, which is rendered as a gray video after the
+final revision. The second process reloads the saved file and
+records the observation O at 9 frames from the first frame
+to frame 121 in steps of 15. The first frame of the rendered
+video is refined by the image model (GPT-image-2) into a
+colour reference. The gray video, the reference image and
+the caption are passed to the video generation model Omni-
+Weaving [19] to produce the final video.
+Results.
+Figures 15 and 16 show qualitative com-
+parisons on the dewdrop and balloon puncture tasks.
+Code2RSI generates scenes and motions that more closely
+follow the textual instructions than the baselines. Generat-
+ing a gray-model video before appearance refinement also
+makes the final video more controllable by allowing appear-
+ance to be adjusted while keeping the underlying scene ge-
+ometry and motion fixed. As shown in Figure 16, reusing
+the same gray-model video and changing only the balloon
+colour in the refined reference frame produces videos of a
+needle puncturing differently coloured balloons while pre-
+serving the underlying puncture motion.
+
+
+Figure 15. Visual Comparison of Code2RSI and Baselines on the Task of “A glistening dewdrop is sliding gracefully across the textured
+surface of a lotus leaf, accentuating its shape as it moves.”
+Figure 16. Visual Comparison of Code2RSI and Baselines on the Task of “A hand slowly presses a needle into the surface of a fully inflated
+balloon, with the tip gradually penetrating the outer layer.” The first two rows compare the fixed harness with Code2RSI. The last two
+rows demonstrate appearance control: the same gray-model video is used, while only the balloon colour in the refined reference frame is
+changed to generate videos of a needle puncturing balloons of different colours.

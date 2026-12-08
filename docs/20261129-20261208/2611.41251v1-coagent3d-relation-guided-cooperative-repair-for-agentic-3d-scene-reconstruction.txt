@@ -1,0 +1,1271 @@
+CoAgent3D: Relation-Guided Cooperative Repair for Agentic 3D
+Scene Reconstruction
+Ziyang Huang†
+Kaiming Xu†
+Yizhao Han
+Xuan Yang
+Xiaoxiao Long*
+Nanjing University
+†Co-first authors.
+*Corresponding author.
+https://nju3dv-humanoidgroup.github.io/CoAgent3D/
+Geometry
+1
+Counter
+2
+Machine
+3
+Cups
+supports
+supports
+1
+2
+3
+Cup–tray contact
+Gap
+Contact
+Editable scene
+Cooperative Repair
+Review
+Appearance
+Input Views
+Object Relations
+Figure 1. CoAgent3D reconstructs photorealistic, editable 3D scenes from input images through relation-guided cooperative repair.
+Agents prepare repairs in parallel with full-scene context and coordinate coupled edits through shared decisions supported by an evolving
+relation graph. Render comparisons and targeted mesh cross-sections guide iterative repair and independent review, refining appearance and
+object geometry while resolving support and contact inconsistencies.
+Abstract
+Reconstructing complete, editable 3D scenes from visual observa-
+tions is a fundamental problem in spatial intelligence.
+Conven-
+tional reconstruction methods recover geometry and appearance from
+available views, leaving occluded structures underconstrained. Re-
+cent agentic approaches introduce generative priors and tool use, but
+achieving photorealistic fidelity while coordinating edits across in-
+terdependent objects remains challenging. We present CoAgent3D,
+a relation-guided self-improvement framework that organizes paral-
+lel scene repair around dependencies between proposed edits. CoA-
+gent3D builds an object-level relation graph from input images, as-
+sembles an initial scene, and identifies discrepancies through compar-
+ison with the observations. Every repair agent retains access to the
+complete scene and publishes its repair intent, including proposed
+changes, affected elements, and unresolved assumptions. The rela-
+tion graph connects these intents to spatial requirements and sup-
+porting evidence.
+Agents whose repairs depend on shared deci-
+sions exchange evidence and develop joint repairs, while indepen-
+dent preparation proceeds in parallel. The resulting repairs are com-
+posed and undergo local and whole-scene review using mesh mea-
+surements, targeted cross-sections, and rendered comparisons. Re-
+view outcomes update scene relations and unresolved issues, driv-
+ing successive rounds of diagnosis and repair. Across real-world
+scenes from multiple datasets, CoAgent3D produces photorealistic
+reconstructions with complete, editable object geometry, textures,
+and scene lighting.
+1
+Introduction
+Reconstructing the 3D world from visual observations is a cen-
+tral problem in spatial intelligence. Established approaches,
+including multi-view stereo (MVS) [1], neural radiance fields
+(NeRF) [2], and 3D Gaussian splatting (3DGS) [3], recover
+scene geometry and appearance through multi-view geometry
+and image formation. Their reconstructions depend on obser-
+vation coverage, leaving occluded and unobserved surfaces
+underconstrained.
+Recovering a complete, editable scene
+therefore requires reasoning about the objects and spatial re-
+lations underlying the images. We study this problem for a
+specific observed scene: reconstructing its object identities,
+spatial arrangement, materials, and lighting to support object-
+level editing and photorealistic rendering.
+Recent advances in multimodal models have enabled agents
+to combine visual reasoning, generative models, and tool use
+to construct and refine 3D scenes [4, 5].
+In complex real
+scenes, this refinement involves edits whose effects extend
+across object boundaries. Moving a chair away from a table
+leg changes its clearance from neighboring chairs; modifying
+1
+arXiv:2611.41251v1  [cs.CV]  30 Nov 2026
+
+
+CoAgent3D
+a support surface affects the objects resting on it. These in-
+teractions make scene repair both a modeling problem and a
+coordination problem. Agents responsible for different issues
+often need to agree on a common geometric interpretation be-
+fore completing their own edits.
+Three common designs expose a tension between paral-
+lelism, scene context, and edit compatibility. A single agent
+retains complete context and coordinates its own changes, but
+serial repair makes complex scenes costly to refine. Multi-
+ple agents with access to the complete scene can prepare re-
+pairs concurrently, yet produce conflicting changes to shared
+objects, boundaries, or spatial assumptions. Partitioning the
+scene reduces these interactions, but also removes context
+needed to reason about neighboring supports, occluders, and
+geometry.
+Effective collaboration must preserve complete
+scene context while coordinating the decisions that make re-
+pairs interdependent.
+Existing systems organize collaboration through several
+mechanisms. GTA propagates global requirements through
+recursively organized groups, while SceneMosaic provides
+cross-unit constraints for local Critic–Actor evolution [6, 7].
+SceneSmith separates design, critique, and orchestration, and
+SceneAnything provides neighboring context to component
+agents and evaluates revisions in the assembled scene [8, 9].
+Iterative repair introduces a further challenge: dependencies
+emerge as agents interpret observations and develop concrete
+edits. Routing each newly discovered dependency through a
+central coordinator creates repeated replanning, while antici-
+pating all interactions before repair begins is impractical for
+complex scenes. Collaboration must therefore adapt as repair
+plans take shape.
+We introduce CoAgent3D, a framework for relation-guided
+self-improvement in editable 3D scene reconstruction. Our
+key idea is to organize cooperation around the dependencies
+of proposed repairs while giving every agent access to the
+complete scene. Task assignments specify responsibility for
+resolving issues without imposing exclusive spatial editing
+boundaries. Starting from an object-level relation graph and
+an initial scene assembly, agents identify discrepancies against
+the input observations and prepare repairs in private scene
+workspaces. During preparation, they publish repair intents
+that describe proposed changes, affected scene elements, sup-
+porting evidence, and questions requiring input from other
+agents. The relation graph provides a common spatial refer-
+ence for this exchange, connecting proposed edits to the re-
+quirements supported by the observations.
+Agents affected by a shared requirement negotiate directly
+to establish shared decisions and develop joint repairs for
+coupled issues. For example, repairing a wooden frame may
+require space currently occupied by an adjacent cabinet. The
+agents responsible for the frame and cabinet inspect the same
+observations, agree on the common boundary, and prepare
+the corresponding geometry changes together. Other agents
+continue preparing repairs that do not depend on this deci-
+sion. Shared decisions remain linked to the repairs that adopt
+them, so changes to a common premise trigger re-examination
+and revision of the affected plans. This mechanism coordi-
+nates coupled edits during preparation and preserves parallel
+progress elsewhere in the scene.
+We then compose the repair programs into a candidate scene
+and conduct local and whole-scene review. Mesh measure-
+ments, targeted cross-sections, and comparisons between ren-
+dered and observed images reveal errors in orientation, sup-
+port, contact, and interpenetration. Review outcomes update
+the relation graph, retain unresolved issues, and identify tar-
+gets for the next round. This cycle of diagnosis, collabora-
+tive repair, and review progressively refines the scene and the
+evidence guiding its reconstruction. Across real-world scene
+datasets, CoAgent3D produces photorealistic reconstructions
+with editable object geometry, textures, and lighting.
+Our contributions are threefold:
+1. Parallel repair with complete scene context. We orga-
+nize concurrent repair preparation around scene relations
+and proposed edits while allowing every agent to reason
+over the complete scene. This preserves the spatial con-
+text required to address issues whose effects cross object
+boundaries.
+2. Direct negotiation and joint repair. We enable agents re-
+sponsible for interdependent issues to exchange evidence,
+establish shared geometric decisions, and jointly prepare
+repairs. Explicit dependencies between decisions and re-
+pair plans propagate changes to the affected agents while
+independent preparation continues.
+3. Relation-guided diagnosis, repair, and review. We inte-
+grate mesh measurements, targeted cross-sections, and vi-
+sual comparisons into an iterative reconstruction process
+supported by an evolving relation graph. Local and whole-
+scene review update relations, evidence, and unresolved is-
+sues to guide subsequent repairs.
+2
+Related Work
+Editable scene reconstruction draws on compositional mod-
+eling, multi-agent collaboration, and iterative feedback. We
+review these three directions, focusing on how scene rela-
+tions and visual evidence support reconstruction and coordi-
+nate subsequent edits.
+2.1
+Compositional reconstruction and scene relations
+Compositional methods recover explicit objects together with
+their spatial arrangement. Total3DUnderstanding jointly es-
+timates room layout, object boxes, and object meshes from
+a single image [10]. HoloScene combines object relations,
+visual observations, physical constraints, and generative pri-
+ors to reconstruct scenes from video [11]. ReplicateAnyScene
+aligns semantic descriptions, visual evidence, and spatial es-
+timates for compositional reconstruction [12], while SimRe-
+con uses view selection for object completion and a synthe-
+sized scene graph for simulator assembly [13]. Scene graphs
+provide a structured representation of these relationships: Ar-
+meni et al. connect objects, rooms, and cameras within a build-
+ing [14], and SceneGraphFusion incrementally updates a se-
+mantic graph from RGB-D observations [15].
+CoAgent3D maintains an evolving relation graph that links
+requirements inferred from the observations to measurements
+2
+
+
+CoAgent3D
+of the current reconstruction. This graph provides a common
+spatial reference for diagnosing issues and coordinating edits
+across objects.
+2.2
+Multi-agent scene generation and repair
+Multi-agent systems coordinate scene construction through
+task decomposition and specialized roles. GTA propagates
+global requirements through recursively defined groups and
+processes independent groups in parallel [6]. SceneSmith as-
+signs design, evaluation, and orchestration to separate agents
+across construction stages [8]. SceneMosaic evolves layouts
+within anchor-centered units, incorporating cross-unit con-
+straints and validation after composition [7]. SceneAnything
+supplies component agents with neighboring geometry and
+support constraints, then evaluates revisions through program-
+matic checks and independent visual comparisons in the as-
+sembled scene [9].
+CoAgent3D organizes cooperation around dependencies
+that emerge during repair preparation. Every repair agent re-
+tains access to the complete scene and publishes repair intents.
+Agents negotiate shared decisions when their proposals inter-
+act and prepare joint repairs for coupled changes, while inde-
+pendent work continues in parallel. The system records the
+decision versions adopted by each repair, identifying which
+plans require rechecking when a shared decision changes.
+2.3
+Agentic reconstruction and iterative feedback
+Iterative feedback improves generated outputs through re-
+peated evaluation and revision, as exemplified by Self-
+Refine [16].
+In 3D authoring, BlenderAlchemy selects
+Blender program edits through rendering and visual evalua-
+tion [17]. AHa-3D uses a coding agent to construct and re-
+fine editable Blender scenes from video [4], while LiteReality-
+Agent combines capture-view comparisons with geometric
+measurements and separate collision and support checks [5].
+CoDimRecon couples visual refinement with behavioral tests
+that guide revisions to deformable geometry and physical
+models [18]. MUSE formulates scene authoring as incremen-
+tal requirement satisfaction, using persistent memory to track
+progress and preserve content outside the edit target [19].
+CoAgent3D integrates visual and geometric evidence into
+a relation-guided diagnosis–repair–review loop. Mesh mea-
+surements, targeted cross-sections, and reference-view ren-
+der comparisons guide the diagnosis of spatial inconsisten-
+cies. Independent review evaluates the composed scene, up-
+dates scene relations and supporting evidence, and identifies
+unresolved or newly exposed issues for the next iteration.
+3
+Method
+CoAgent3D converts reference images into an editable
+Blender scene through relation-guided cooperative repair.
+We associate observations with persistent object identities, es-
+tablish scene relations, and assemble an initial scene.
+Re-
+peated diagnosis, parallel repair, and independent review then
+refine its geometry and appearance. Figure 2 shows the com-
+plete process from input images to the final .blend scene.
+3.1
+From observations to scene relations
+We collect reference images with any supplied cameras and
+depth, estimate missing quantities with Pi3X [20, 21], and es-
+tablish a common world coordinate system. Image resizing
+and cropping are propagated to masks, depth, and camera in-
+trinsics. An agent first examines the images to discover objects
+and architectural regions, then uses SAM 3 [22] to obtain seg-
+mentation masks. It associates these observations across views
+using appearance, co-visibility, tracking, spatial context, and
+reliable reprojection. Each physical instance receives a sta-
+ble identifier linking its image regions, visible parts, semantic
+orientation, and supporting observations.
+These instances become nodes of an object-relation graph.
+The agent constructs edges from the observed arrangement,
+recording the participating instances and parts, reference
+frame, source views, and expected orientation, support, con-
+tact, attachment, containment, or clearance. For example, ob-
+servations can require a chair foot to contact the floor before
+a corresponding mesh exists. Each relation is marked as ob-
+served, inferred, or unresolved and retains its evidence. After
+scene assembly, mesh measurements record how the recon-
+struction satisfies these requirements. New evidence and cor-
+rected instance associations update the same graph throughout
+reconstruction.
+3.2
+Initial construction and diagnosis
+We construct architectural surfaces in Blender from the scene
+observations and create separate object assets from their as-
+sociated visual evidence. For each object, the pipeline pre-
+pares a reference-conditioned base image, generates four di-
+rectional views from that base, extracts the foreground, and
+invokes Generative Structure from Motion (GenSfM) [23] to
+generate the asset. Assets are scaled, oriented, and positioned
+in shared world coordinates using their observations and scene
+relations. We bind each physical instance to its Blender mesh
+parts, yielding an editable initial scene with geometry, trans-
+forms, textures, and inspection cameras.
+We compare this assembly with the observations and in-
+spect orientation, support, contact, and clearance or interpen-
+etration, in that order. Bounding boxes select candidate ob-
+ject pairs; triangle intersections localize crossings, and mesh-
+surface distances reveal support and contact gaps. These loca-
+tions guide targeted mesh-plane cross-sections, complemented
+by renders from the reference cameras. Comparable before-
+and-after sections expose local changes, while renewed in-
+tersection queries check the edited region. Each discrepancy
+becomes a repair issue with affected instances, relation refer-
+ences, evidence, and checks to perform after editing. Scanning
+all instances and source regions also reveals missing objects
+and relations. Figure 3(a) illustrates how an observed relation
+exposes a defect in the current mesh.
+3.3
+Cooperative repair with full-scene context
+Each repair agent receives a private copy of the complete input
+scene and access to all observations, cameras, relations, and
+previous evidence. Issue assignments specify responsibility,
+and agents can inspect and modify related objects wherever a
+3
+
+
+CoAgent3D
+(i) Initial scene construction
+(ii) Iterative refinement
+1
+Input Views
+Multi-view RGB (video)
+2
+Segment + Match
+Cross-view instance association
+3
+Relations
+Scene graph with semantics
+4
+Generation + Assemble
+Object generation and initial scene assembly
+Stable IDs (cross-view)
+Chair
+Cabinet
+Floor
+clearance
+support
+···
+5
+Diagnose
+Find issues in mesh and views
+6
+Parallel Repair (Multi-Agent)
+Full-scene copies for cooperative repair
+7
+Compose + Review
+Integrate repairs and review independently
+8
+Materials + Lights
+Refine materials and lighting
+Geometric inconsistency
+Misalignment / missing part
+Material / lighting mismatch
+Agent A
+Geometry repair
+Agent B
+Structure & layout
+Agent C
+Appearance repair
+Shared decision
+Joint repair
+Independent
+1
+2
+K
+···
+Compose in order
+Independent review
+Geometry
+Layout & relations
+Completeness
+       Final review
+.blend
+Update relations + issues
+(iii) Delivery
+Figure 2. From reference images to an editable Blender scene. Cross-view instance association and relations inferred from observations
+guide object construction and placement. The assembled scene enters a loop of diagnosis, cooperative repair, composition, and independent
+review. Review updates relations and remaining issues; material and lighting refinement and final review produce the .blend output.
+(a) Checking a support relation
+Source view
+Relation graph
+Chair
+Cabinet
+Floor
+support
+Expected contact
+Current mesh section
+d = foot–floor
+surface distance
+Support gap
+Chair foot
+Floor surface
+Bounding boxes
+Distance
+Section
+(b) Cooperative repair
+Source view
+Frame–cabinet conflict
+Current mesh
+Section schematic
+Cabinet
+Frame
+Contested space
+Repair intents
+Shared boundary
+Joint repair
+Agent A
+Restore frame
+Agent B
+Refit cabinet
+Original edge
+Agreed edge
+Serial composition on one candidate scene
+1
+Joint repair (A, B)
+2
+Independent repair C
+Review
+Agent C
+Separate issue
+Shared
+reference
+If the boundary changes,
+recheck A and B.
+Independent repair
+Figure 3. Relations connect diagnosis and cooperation. (a) Observed support defines a requirement; the current mesh and its cross-section
+reveal the gap to repair. (b) Agents A and B inspect complete scene copies and agree on the boundary between a frame and a cabinet, producing
+a joint repair. Agent C continues independent preparation. Composed repairs undergo review, whose evidence updates subsequent decisions.
+repair requires them. Each agent prepares a complete repair
+program together with its target issues, assets, and evidence.
+During preparation, agents publish repair intents: pro-
+posed changes, referenced scene elements, and open ques-
+tions. The runtime routes these intents to agents with over-
+lapping references and to explicitly named recipients. Agents
+use the graph and shared evidence to identify decisions that
+their repairs need to resolve together. For example, restoring
+a wooden frame may require space occupied by an adjacent
+cabinet. The two agents examine the same contours and cross-
+sections, determine their common boundary, and agree on the
+corresponding geometry changes (Figure 3(b)).
+These agreements form shared decisions, specifying the
+common interpretation, evidence, applicability, and partici-
+4
+
+
+CoAgent3D
+Table 1. Tools used by CoAgent3D for scene reconstruction and ap-
+pearance refinement.
+Tool
+Purpose
+Pi3X [21]
+Estimate missing camera parameters and depth
+from input views.
+SAM 3 [22]
+Segment objects in input images and extract
+foreground masks for generated views.
+GenSfM [23]
+Build a textured object mesh from four generated
+views.
+SuperMat [24]
+Estimate surface roughness and metallicity while
+preserving base color.
+LUMEN [25]
+Predict HDR lighting at scene probes to guide
+lighting fits in Blender.
+Blender
+Model walls and floors, place assets, execute
+repairs, and render the scene.
+pating repairs. A repair records the exact decision version it
+adopts; changes to that decision trigger re-examination by the
+affected agents. Agents continue preparing independent work
+while awaiting a particular decision or tool result.
+When edits are coupled, the original agents develop a joint
+repair. They either agree on an ordered group of complete
+programs or produce an integrated program replacing the cou-
+pled repairs. The group is treated as one unit during composi-
+tion, preserving the operations that must be evaluated together.
+Agents can initiate consultation directly; cycles in recorded
+dependencies or decision waits also bring the involved agents
+together. Cooperation follows the dependencies of concrete
+repairs while each participant retains complete scene context.
+3.4
+Composition, review, and scene output
+Once the selected repairs are ready, we verify their adopted
+decisions and order the complete programs according to the re-
+solved dependencies. The executor applies them sequentially
+to one candidate scene, preserving each joint repair’s agreed
+internal order. It then saves, reopens, and renders the com-
+posed scene.
+A reviewer distinct from the contributing agents receives
+the source observations and candidate renders.
+Local re-
+view checks the original issues and affected neighboring re-
+lations; whole-scene review also examines unchanged objects
+and source regions for remaining discrepancies. The result-
+ing evidence updates the relation graph, closes resolved issues,
+and records unresolved or newly discovered issues for the next
+round. Related checks are renewed after changes to geometry,
+cameras, or lighting. The loop continues until the scene passes
+review or the repair budget is exhausted.
+We then refine material roughness and metallicity while re-
+taining object textures, and fit shared illumination to the ref-
+erence images. Final review checks the resulting appearance
+and returns remaining discrepancies to the same repair loop
+within the remaining budget. The output is an editable .blend
+scene containing object meshes, transforms, textures, materi-
+als, lights, and cameras, accompanied by the updated relation
+graph and review record.
+Algorithm 1 Cooperative scene repair and review loop
+Inputs: Scene 𝑆, observations 𝑂, relation graph 𝐺, issue ledger 𝐿.
+Limits: 𝐵rounds left, 𝐾max retries per issue per round.
+Notation: 𝑊lists issue IDs; 𝑘𝑖counts retries left for issue 𝑖this
+round. 𝐸(𝑖, 𝐿, 𝑘) holds when 𝑖∈dom(𝑘), 𝑘𝑖> 0, and the latest
+whole-scene review in 𝐿flags 𝑖for rework.
+1: (𝑊, 𝐿) ←Diagnose(𝑆, 𝑂, 𝐺, 𝐿)
+2: repeat
+3:
+if 𝑊≠∅and 𝐵> 0 then
+4:
+𝐵←𝐵−1
+5:
+𝑘←{ 𝑖↦𝐾max ∣𝑖∈𝑊}
+6:
+𝑆←RepairAndCompose(𝑆, 𝑂, 𝐺, 𝑊)
+7:
+loop
+8:
+(𝑊, 𝐿) ←LocalReview(𝑆, 𝑂, 𝐺, 𝐿)
+9:
+𝑊←{ 𝑖∈𝑊∣𝑘𝑖> 0 }
+10:
+if 𝑊= ∅then
+11:
+(𝑊, 𝐿) ←ReviewScene(𝑆, 𝑂, 𝐺, 𝐿)
+12:
+if ∃𝑖∈𝑊such that 𝐸(𝑖, 𝐿, 𝑘) then
+13:
+𝑊←{ 𝑖∈𝑊∣𝐸(𝑖, 𝐿, 𝑘) }
+14:
+else
+15:
+break
+16:
+end if
+17:
+end if
+18:
+𝑘𝑖←𝑘𝑖−1
+∀𝑖∈𝑊
+19:
+𝑆←RepairAndCompose(𝑆, 𝑂, 𝐺, 𝑊)
+20:
+end loop
+21:
+else
+22:
+(𝑊, 𝐿) ←ReviewScene(𝑆, 𝑂, 𝐺, 𝐿)
+23:
+end if
+24: until 𝑊= ∅or 𝐵= 0
+25: return (𝑆, 𝐺, 𝐿, 𝐵)
+4
+Experiments
+4.1
+Setup
+Datasets. We evaluate on ten indoor scenes across three
+datasets: three Replica [26] scenes from the HoloScene re-
+lease [11], three scenes randomly sampled from ScanNet [27],
+and four scenes from Mip-NeRF 360 [28]. We use one addi-
+tional café scene from DL3DV [29] for the repair cooperation
+ablation.
+Baselines.
+We compare our approach with four base-
+lines.
+HoloScene [11] reconstructs an initial mesh and in-
+fers a scene graph during geometric post-processing. Repli-
+cateAnyScene [12] is a zero-shot approach to compositional
+scene reconstruction. For our comparison, we reimplement
+its pose-alignment module, which was omitted from the pub-
+lic release. AHa-3D [4] uses an agent to build and revise the
+scene in Blender. To assess what our workflow adds beyond
+direct scene authoring, we also prompt GPT-6.2 Astra (here-
+after Astra) to build the scene directly in Blender. We set the
+reasoning effort to xhigh for all Astra calls.
+Inputs. For each scene, all methods start from the same
+RGB video. Our method, AHa-3D, and the direct Astra base-
+line take the video as their sole input. To keep the compar-
+ison consistent, we generate the auxiliary inputs required by
+HoloScene and ReplicateAnyScene from the same video using
+the same components that our agent uses internally. Pi3X [21]
+estimates camera intrinsics, poses, and depth, while Astra
+identifies objects in keyframes and prompts SAM 3 [22] to
+5
+
+
+CoAgent3D
+Table 2. Geometry, input-view rendering, and novel-view rendering on Replica and ScanNet. Bold indicates the best result for each metric
+within each dataset.
+Geometry
+Input views
+Novel views
+Dataset
+Method
+CD↓
+F1↑
+PSNR↑
+SSIM↑
+LPIPS↓
+DINOv3↑
+DINOv3↑
+Replica
+ReplicateAnyScene
+1.025
+72.09
+13.86
+0.6367
+0.5732
+0.5681
+0.5767
+HoloScene
+0.841
+77.40
+18.33
+0.6803
+0.4792
+0.3631
+0.4018
+GPT-6.2 Astra
+0.525
+86.13
+15.84
+0.6394
+0.4691
+0.7206
+0.6412
+AHa-3D
+0.395
+90.49
+16.88
+0.6565
+0.4241
+0.7327
+0.6603
+Ours
+0.381
+96.82
+19.22
+0.6818
+0.3837
+0.8231
+0.7182
+ScanNet
+ReplicateAnyScene
+1.3203
+55.05
+9.53
+0.4802
+0.6412
+0.5257
+0.4342
+HoloScene
+1.0492
+56.01
+13.49
+0.5770
+0.6051
+0.5188
+0.4583
+GPT-6.2 Astra
+0.9141
+62.69
+13.41
+0.5626
+0.5528
+0.7532
+0.4838
+AHa-3D
+0.7570
+74.42
+13.59
+0.5799
+0.5419
+0.6991
+0.4775
+Ours
+0.2994
+95.74
+14.03
+0.5865
+0.5053
+0.8263
+0.5969
+Table 3. Input-view and novel-view rendering on Mip-NeRF 360. Scores are averaged equally over the evaluated scenes. Bold indicates the
+best result in each column.
+Input views
+Novel views
+Method
+PSNR (dB)↑
+RGB SSIM↑
+LPIPS-Alex↓
+DINOv3↑
+DINOv3↑
+ReplicateAnyScene
+9.17
+0.4974
+0.7371
+0.5134
+0.4827
+HoloScene
+14.42
+0.5754
+0.6680
+0.2655
+0.2471
+GPT-6.2 Astra
+14.10
+0.5351
+0.5126
+0.6637
+0.6054
+AHa-3D
+14.38
+0.5535
+0.4734
+0.6946
+0.6206
+Ours
+16.20
+0.5941
+0.3867
+0.7578
+0.6540
+Reference
+ReplicateAnyScene
+HoloScene
+GPT-6.2 Astra
+AHa-3D
+Ours
+Figure 4. Mirror detail in Replica room_0. The top row shows the reference frame and five reconstructions from the same camera view. The
+bottom row enlarges the mirror region outlined in yellow.
+segment and track them across frames. ReplicateAnyScene
+also receives per-pixel 3D point maps from Pi3X and category-
+level support and attachment relations inferred by Astra.
+Metrics. On Replica and ScanNet, we report Chamfer dis-
+tance (CD) as a percentage of each scene’s reference diag-
+onal 𝐷and compute F1 at a distance threshold of 0.01𝐷.
+On all three datasets, we compare input-view renderings with
+their corresponding RGB frames using PSNR, SSIM [30],
+LPIPS [31], and DINOv3 [32] feature similarity. Following
+SceneAnything [9], we score each novel-view rendering by
+its maximum DINOv3 similarity to the candidate frames from
+the input video. For each rendering metric, we average scores
+over views within each scene, then average the scene scores
+with equal weight within each dataset.
+4.2
+Quantitative Comparison
+Our method ranks first on all seven metrics on both Replica
+and ScanNet (Table 2) and on all five metrics on Mip-
+NeRF 360 (Table 3). On Replica, our method reduces CD
+from 0.395 to 0.381 and raises F1 from 90.49% to 96.82%
+relative to AHa-3D. Input-view SSIM is close to HoloScene’s
+(0.6818 vs. 0.6803), while LPIPS is 9.5% lower than AHa-
+6
+
+
+CoAgent3D
+Reference
+ReplicateAnyScene
+HoloScene
+GPT-6.2 Astra
+AHa-3D
+Ours
+Figure 5. Top-down comparison on Replica room_0. The overhead view shows the arrangement of the rug and seating around the coffee
+table, the rug texture, and the shapes of the sofa cushions.
+Reference
+ReplicateAnyScene
+HoloScene
+GPT-6.2 Astra
+AHa-3D
+Ours
+Replica / room_0
+Replica / room_1
+Replica / room_2
+Figure 6. Input-view comparisons on Replica.
+3D’s. The F1 gain is larger on ScanNet, where our method
+exceeds AHa-3D by 21.32 percentage points (95.74% vs.
+74.42%). On the same dataset, novel-view DINOv3 similarity
+reaches 0.5969, compared with 0.4838 for GPT-6.2 Astra. On
+Mip-NeRF 360, our method improves input-view PSNR by
+1.78 dB over HoloScene and reduces LPIPS by 18.3% relative
+to AHa-3D. It also improves novel-view DINOv3 similarity
+from 0.6206 to 0.6540 over AHa-3D.
+4.3
+Qualitative Comparison
+In the mirror crop (Fig. 4), the throw over the sofa arm appears
+as a smooth patch in Astra, while AHa-3D captures its outline
+but leaves the folds indistinct. Our rendering resolves the folds
+as the fabric falls over the armrest, as well as the slats of the
+7
+
+
+CoAgent3D
+Reference
+ReplicateAnyScene
+HoloScene
+GPT-6.2 Astra
+AHa-3D
+Ours
+ScanNet / scene0114_00
+ScanNet / scene0247_00
+ScanNet / scene0496_00
+Figure 7. Input-view comparisons on ScanNet.
+Reference
+ReplicateAnyScene
+HoloScene
+GPT-6.2 Astra
+AHa-3D
+Ours
+Mip-NeRF 360 / Kitchen
+Mip-NeRF 360 / Counter
+Mip-NeRF 360 / Bonsai
+Mip-NeRF 360 / Room
+Figure 8. Input-view comparisons on Mip-NeRF 360.
+blinds behind the sofa.
+The overhead view (Fig. 5) shows that our reconstruction
+preserves the alignment of the rug with the sofas and the gap
+between the two ottomans. ReplicateAnyScene places the rug
+at an angle to the sofas, while the irregular ottoman contours in
+HoloScene obscure the gap. Compared with Astra and AHa-
+3D, our reconstruction also more closely matches the fine tonal
+variation of the reference rug and the distinct shapes of the two
+overlapping cushions on the lower sofa.
+4.4
+Ablation Studies
+Effect of iterative repair. Of 18 versions evaluated across
+three Replica rooms, we report each room’s initial draft and
+five later checkpoints (Table 4). Loop 1 accounts for 1.94 of
+the total 2.57 percentage points gained in F1. From Loop 1 to
+Loop 5, PSNR improves by another 2.35 dB and LPIPS falls
+from 0.4266 to 0.3837. Loop 5 achieves the best score on all
+seven metrics in Table 4.
+Effect of the repair cooperation strategy. We compare
+four repair configurations to examine how scene context and
+8
+
+
+CoAgent3D
+Reference
+Loop 0
+Loop 1
+Loop 2
+Loop 3
+Loop 4
+Loop 5
+Figure 9. Effect of iterative repair on Replica room_0.
+Reference
+A
+B
+C
+D
+Figure 10. Ablation comparison on the café scene.
+Table 4. Repair checkpoints on Replica, averaged equally over three
+rooms. Loop 0 is the initial draft and Loop 5 is the final reconstruc-
+tion.
+Geometry
+Input views
+Novel views
+Loop
+CD↓
+F1↑
+PSNR↑SSIM↑LPIPS↓DINOv3↑
+DINOv3↑
+0
+0.4356 94.25
+15.15
+0.6462
+0.4526
+0.7646
+0.6494
+1
+0.4151 96.19
+16.87
+0.6598
+0.4266
+0.7940
+0.6813
+2
+0.4157 96.28
+17.90
+0.6692
+0.4069
+0.8004
+0.6823
+3
+0.4062 96.50
+18.36
+0.6713
+0.3906
+0.8216
+0.7057
+4
+0.3987 96.71
+18.90
+0.6778
+0.3855
+0.8213
+0.7137
+5
+0.3813 96.82
+19.22
+0.6818
+0.3837
+0.8231
+0.7182
+inter-agent coordination affect reconstruction quality and run-
+time: (A) serial full-scene repair by a single agent; (B) par-
+titioned parallel repair, where each agent receives only its
+assigned scene region; (C) full-scene parallel repair with-
+out inter-agent negotiation; and (D) CoAgent3D, where each
+agent prepares a repair plan on a complete scene copy, broad-
+casts its dependencies using the relation graph, and negotiates
+joint repairs with affected peers. We use 3 agents for all par-
+Table 5.
+Repair cooperation strategies on the café scene from
+DL3DV. Bold indicates the best result in each column.
+Input views
+Novel views
+Runtime↓
+(h)
+Setting
+PSNR↑
+SSIM↑
+LPIPS↓
+DINOv3↑
+DINOv3↑
+A
+13.84
+0.4768
+0.3464
+0.7747
+0.7222
+15.1
+B
+14.32
+0.4874
+0.4069
+0.7098
+0.7285
+3.2
+C
+13.65
+0.4787
+0.3679
+0.6901
+0.6925
+3.2
+D (Ours)
+16.39
+0.5578
+0.3145
+0.8014
+0.7431
+3.3
+allel configurations.
+Table 5 shows that CoAgent3D achieves the best result on
+all five reconstruction-quality metrics. Compared with serial
+repair (A), it increases PSNR by 2.55 dB and reduces LPIPS
+by 9.2%, while reducing runtime from 15.1 to 3.3 h, corre-
+sponding to a 4.58× speedup. Compared with the partitioned
+(B) and full-scene (C) parallel settings, it improves PSNR by
+2.07 and 2.74 dB, respectively, with runtime increasing by
+only 0.1 h. The advantage over (C) also extends to perceptual
+quality and novel-view similarity: LPIPS decreases by 14.5%,
+9
+
+
+CoAgent3D
+and novel-view DINOv3 similarity increases from 0.6925 to
+0.7431. These gains demonstrate the benefit of our coopera-
+tive repair design beyond full-scene access alone. By making
+repair dependencies explicit and negotiating joint repairs, Co-
+Agent3D combines the efficiency of parallel preparation with
+higher reconstruction quality than both serial and uncoordi-
+nated parallel repair.
+5
+Discussion and Limitations
+CoAgent3D uses visual observations and spatial relations to
+guide reconstruction and coordinate repair. Reference images
+constrain visible geometry and appearance, while occluded
+structures are completed using generative priors and surround-
+ing scene context. Additional viewpoints and explicit uncer-
+tainty estimates offer a direction for resolving ambiguous re-
+gions and strengthening the evidence behind shared repair de-
+cisions.
+Full-scene access and direct negotiation introduce compu-
+tation and communication costs as scenes become larger and
+more interconnected. Repair preparation proceeds in parallel,
+while complete repair programs are composed sequentially ac-
+cording to their resolved dependencies. Reusing validated ge-
+ometric evidence and reducing repeated inspection are practi-
+cal directions for scaling cooperation to larger scenes.
+The current diagnosis and review process focuses on vi-
+sual fidelity and static spatial consistency. Integrating physi-
+cal simulation would extend the relation-guided feedback loop
+to physical stability and dynamic interaction, including artic-
+ulation and deformation. This extension would connect re-
+construction of geometry and appearance with verification of
+scene behavior under interaction.
+6
+Conclusion
+We
+presented
+CoAgent3D,
+a
+relation-guided
+self-
+improvement framework for editable 3D scene reconstruction.
+Every repair agent retains access to the complete scene and
+prepares edits in parallel, with cooperation organized around
+dependencies between proposed repairs.
+Repair intents
+and shared decisions enable affected agents to negotiate
+coupled changes and develop joint repairs.
+An evolving
+relation graph connects visual observations and geometric
+measurements to repair planning.
+Independent review of
+the composed scene updates these relations and guides sub-
+sequent rounds of diagnosis and repair.
+Across real-world
+scenes, CoAgent3D produces photorealistic reconstructions
+with complete, editable object geometry, textures, materials,
+and scene lighting.
+10
+
+
+CoAgent3D
+References
+[1] Johannes L. Schönberger, Enliang Zheng, Marc Pollefeys, and Jan-
+Michael Frahm. Pixelwise View Selection for Unstructured Multi-
+View Stereo. In Computer Vision – ECCV 2016, volume 9907 of
+Lecture Notes in Computer Science, pages 501–518. Springer, 2016.
+doi: 10.1007/978-3-319-46487-9_31. URL https://demuc.de/pap
+ers/schoenberger2016mvs.pdf.
+[2] Ben Mildenhall, Pratul P. Srinivasan, Matthew Tancik, Jonathan T.
+Barron, Ravi Ramamoorthi, and Ren Ng.
+NeRF: Representing
+Scenes as Neural Radiance Fields for View Synthesis. In Computer
+Vision – ECCV 2020, volume 12346 of Lecture Notes in Computer
+Science, pages 405–421. Springer, 2020. doi: 10.1007/978-3-030
+-58452-8_24. URL https://link.springer.com/chapter/10.1007/97
+8-3-030-58452-8_24.
+[3] Bernhard Kerbl, Georgios Kopanas, Thomas Leimkühler, and
+George Drettakis. 3D Gaussian Splatting for Real-Time Radiance
+Field Rendering.
+ACM Transactions on Graphics, 42(4):139:1–
+139:14, 2023. doi: 10.1145/3592433. URL https://repo-sam.i
+nria.fr/fungraph/3d-gaussian-splatting/.
+[4] Congrong Xu, Siyuan Bian, Jiawei Wang, Haowei Sun, and Jun
+Gao. AHa-3D: Agentic Tool Use for Real2Sim with GPT-6 Astra.
+Blog post, September 2026. URL https://kevinxu02.github.io/real
+2sim-indoor-site/.
+[5] Zhening Huang, Yueyan Li, Johnathan Chiu, Xiaoyang Lyu, Matt
+Zhou, Yuxin Yao, Joan Lasenby, and Shangzhe Wu. LiteReality-
+Agent: An Agentic System for Interactable 3D Indoor Scene Re-
+construction, 2026. URL https://arxiv.org/abs/2610.01863.
+[6] Zeng Tao, Yunuo Chen, Xiang Feng, Yumeng He, Peihao Li, Nanx-
+iang Jiang, Yaowei Guo, Fanlian Zeng, Yin Yang, and Chenfanfu
+Jiang.
+GTA: Generative Tower of Agents for Scalable Holonic
+Scene Generation, 2026. URL https://arxiv.org/abs/2611.23727.
+[7] Xingjian Ran, Xiaoye Mo, Sihao Liu, Jianyu Zhang, Li Luo, and
+Bo Dai.
+SceneMosaic: Efficient and Diverse Simulation-Ready
+Scene Generation via Hybrid Agentic Layout Evolution, 2026.
+URL https://arxiv.org/abs/2609.05594.
+[8] Nicholas Pfaff, Thomas Cohn, Sergey Zakharov, Rick Cory, and
+Russ Tedrake.
+SceneSmith: Agentic Generation of Simulation-
+Ready Indoor Scenes.
+In Proceedings of the 43rd International
+Conference on Machine Learning, volume 306 of Proceedings of
+Machine Learning Research, pages 98499–98567. PMLR, 2026.
+URL https://proceedings.mlr.press/v306/pfaff26a.html.
+[9] Bowen Xue, Saeed Hadadan, Fabrice Rousselle, Zahra Montazeri,
+Ravi Ramamoorthi, and Milos Hasan.
+SceneAnything: Agentic
+Reconstruction of Large-Scale Mesh Scenes from a Single Video,
+2026. URL https://arxiv.org/abs/2611.25340.
+[10] Yinyu Nie, Xiaoguang Han, Shihui Guo, Yujian Zheng, Jian Chang,
+and Jian Jun Zhang. Total3DUnderstanding: Joint Layout, Object
+Pose and Mesh Reconstruction for Indoor Scenes From a Single
+Image. In Proceedings of the IEEE/CVF Conference on Computer
+Vision and Pattern Recognition, pages 55–64, 2020. URL https:
+//openaccess.thecvf.com/content_CVPR_2020/html/Nie_Total3D
+Understanding_Joint_Layout_Object_Pose_and_Mesh_Reconstr
+uction_for_Indoor_CVPR_2020_paper.html.
+[11] Hongchi Xia, Chih-Hao Lin, Hao-Yu Hsu, Quentin Leboutet, Kate-
+lyn Gao, Michael Paulitsch, Benjamin Ummenhofer, and Shenlong
+Wang. HoloScene: Simulation-Ready Interactive 3D Worlds from
+a Single Video.
+In Advances in Neural Information Processing
+Systems, volume 38, 2025. doi: 10.52202/085713-1090. URL
+https://proceedings.nips.cc/paper_files/paper/2025/hash/2ea18fdc
+667e0ef2ad82b2b4d65147ad-Abstract-Conference.html.
+[12] Mingyu Dong, Chong Xia, Mingyuan Jia, Weichen Lyu, Long
+Xu, Zheng Zhu, and Yueqi Duan. ReplicateAnyScene: Zero-Shot
+Video-to-3D Composition via Textual-Visual-Spatial Alignment,
+2026. URL https://arxiv.org/abs/2604.10789.
+[13] Chong Xia, Kai Zhu, Zizhuo Wang, Fangfu Liu, Zhizheng Zhang,
+and Yueqi Duan. SimRecon: SimReady Compositional Scene Re-
+construction from Real Videos. In Proceedings of the IEEE/CVF
+Conference on Computer Vision and Pattern Recognition, 2026.
+URL https://arxiv.org/abs/2603.02133.
+[14] Iro Armeni, Zhi-Yang He, JunYoung Gwak, Amir R. Zamir, Martin
+Fischer, Jitendra Malik, and Silvio Savarese. 3D Scene Graph: A
+Structure for Unified Semantics, 3D Space, and Camera. In Pro-
+ceedings of the IEEE/CVF International Conference on Computer
+Vision, pages 5664–5673, 2019. URL https://openaccess.thecvf.co
+m/content_ICCV_2019/html/Armeni_3D_Scene_Graph_A_Struc
+ture_for_Unified_Semantics_3D_Space_ICCV_2019_paper.html.
+[15] Shun-Cheng Wu, Johanna Wald, Keisuke Tateno, Nassir Navab,
+and Federico Tombari. SceneGraphFusion: Incremental 3D Scene
+Graph Prediction From RGB-D Sequences. In Proceedings of the
+IEEE/CVF Conference on Computer Vision and Pattern Recogni-
+tion, pages 7515–7525, 2021. URL https://openaccess.thecvf.com/
+content/CVPR2021/html/Wu_SceneGraphFusion_Incremental_
+3D_Scene_Graph_Prediction_From_RGB-D_Sequences_CVPR_
+2021_paper.html.
+[16] Aman Madaan, Niket Tandon, Prakhar Gupta, Skyler Hallinan,
+Luyu Gao, Sarah Wiegreffe, Uri Alon, Nouha Dziri, Shrimai Prab-
+humoye, Yiming Yang, Shashank Gupta, Bodhisattwa Prasad Ma-
+jumder, Katherine Hermann, Sean Welleck, Amir Yazdanbakhsh,
+and Peter Clark.
+Self-Refine: Iterative Refinement with Self-
+Feedback.
+In Advances in Neural Information Processing Sys-
+tems, volume 36, 2023.
+doi: 10.52202/075280-2019.
+URL
+https://proceedings.neurips.cc/paper_files/paper/2023/hash/9
+1edff07232fb1b55a505a9e9f6c0ff3-Abstract-Conference.html.
+[17] Ian Huang, Guandao Yang, and Leonidas Guibas. BlenderAlchemy:
+Editing 3D Graphics with Vision-Language Models. In Computer
+Vision – ECCV 2024, volume 15147 of Lecture Notes in Computer
+Science, pages 297–314. Springer, 2024. doi: 10.1007/978-3-031
+-73024-5_18. URL https://link.springer.com/chapter/10.1007/97
+8-3-031-73024-5_18.
+[18] Shuzhao Xie, Lelin Wang, Guying Lin, Zhi Wang, and Minchen Li.
+CoDimRecon: Agentic Reconstruction of Sim-Ready 3D Scenes
+with Deformable Curves, Surfaces, and Volumes, 2026. URL https:
+//arxiv.org/abs/2609.36024.
+[19] Ruijie Xu, Xinnan Zhu, Jiayu Ying, Daoguo Dong, Yuzhou Ji,
+and Xin Tan. MUSE: Agentic 3D Scene Authoring via Memory-
+Grounded Incremental Requirement Satisfaction, 2026. URL https:
+//arxiv.org/abs/2606.14168.
+[20] Yifan Wang, Jianjun Zhou, Haoyi Zhu, Wenzheng Chang, Yang
+Zhou, Zizun Li, Junyi Chen, Jiangmiao Pang, Chunhua Shen, and
+Tong He. 𝜋3: Permutation-Equivariant Visual Geometry Learning.
+In International Conference on Learning Representations, 2026.
+URL https://proceedings.iclr.cc/paper_files/paper/2026/hash/
+11a09e0aaa74867c6b0719c639fc09f8-Abstract-Conference.html.
+[21] yyfz233. Pi3X Engineering Update. Official model card and soft-
+ware release, 2025. URL https://huggingface.co/yyfz233/Pi3X.
+Engineering update to Pi3; released December 28, 2025.
+11
+
+
+CoAgent3D
+[22] Nicolas Carion, Laura Gustafson, Yuan-Ting Hu, Shoubhik Deb-
+nath, Ronghang Hu, Didac Suris Coll-Vinent, Chaitanya Ryali,
+Kalyan Vasudev Alwala, Haitham Khedr, Andrew Huang, Jie
+Lei, Tengyu Ma, Baishan Guo, Arpit Kalla, Markus Marks,
+Joseph Greer, Meng Wang, Peize Sun, Roman Rädle, Triantafyl-
+los Afouras, Effrosyni Mavroudi, Katherine Xu, Tsung-Han Wu,
+Yu Zhou, Liliane Momeni, Rishi Hazra, Shuangrui Ding, Sagar
+Vaze, Francois Porcher, Feng Li, Siyuan Li, Aishwarya Kamath,
+Ho Kei Cheng, Piotr Dollár, Nikhila Ravi, Kate Saenko, Pengchuan
+Zhang, and Christoph Feichtenhofer. SAM 3: Segment Anything
+with Concepts. In International Conference on Learning Represen-
+tations, 2026. URL https://proceedings.iclr.cc/paper_files/paper/
+2026/hash/e0982cbc81401df3430ee1ff780dc7a2-Abstract-Confe
+rence.html.
+[23] Haobin Duan, Binbin Huang, Mochu Xiang, Yiqun Zhao, Zibo
+Zhao, Yi Ma, and Shenghua Gao. Generative Structure from Mo-
+tion with Native 3D Diffusion. In Advances in Neural Information
+Processing Systems, 2026. URL https://arxiv.org/abs/2610.35522.
+[24] Yijia Hong, Yuan-Chen Guo, Ran Yi, Yulong Chen, Yan-Pei Cao,
+and Lizhuang Ma. SuperMat: Physically Consistent PBR Material
+Estimation at Interactive Rates. In Proceedings of the IEEE/CVF
+International Conference on Computer Vision, pages 25083–25093,
+2025. URL https://openaccess.thecvf.com/content/ICCV2025/htm
+l/Hong_SuperMat_Physically_Consistent_PBR_Material_Estimat
+ion_at_Interactive_Rates_ICCV_2025_paper.html.
+[25] Hongze Chen, Fangyu Lin, Runze Zhang, Lingting Zhu, Keyang
+Luo, Yingda Yin, Zeyu Hu, Weikai Chen, Xin Wang, Zehong Lin,
+and Jun Zhang. LUMEN: Geometry-Guided Diffusion Model for
+Spatially-Varying HDR Illumination Estimation.
+In SIGGRAPH
+Asia 2026 Conference Papers. Association for Computing Machin-
+ery, 2026.
+doi: 10.1145/3829340.3842306.
+URL https:
+//doi.org/10.1145/3829340.3842306.
+[26] Julian Straub, Thomas Whelan, Lingni Ma, Yufan Chen, Erik Wi-
+jmans, Simon Green, Jakob J. Engel, Raul Mur-Artal, Carl Ren,
+Shobhit Verma, Anton Clarkson, Mingfei Yan, Brian Budge, Ya-
+jie Yan, Xiaqing Pan, June Yon, Yuyang Zou, Kimberly Leon,
+Nigel Carter, Jesus Briales, Tyler Gillingham, Elias Mueggler, Luis
+Pesqueira, Manolis Savva, Dhruv Batra, Hauke M. Strasdat, Renzo
+De Nardi, Michael Goesele, Steven Lovegrove, and Richard New-
+combe. The Replica Dataset: A Digital Replica of Indoor Spaces,
+2019. URL https://arxiv.org/abs/1906.05797.
+[27] Angela Dai, Angel X. Chang, Manolis Savva, Maciej Halber,
+Thomas Funkhouser, and Matthias Nießner.
+ScanNet: Richly-
+annotated 3D reconstructions of indoor scenes. In Proceedings of
+the IEEE Conference on Computer Vision and Pattern Recognition
+(CVPR), pages 5828–5839, 2017. URL https://openaccess.thecvf.
+com/content_cvpr_2017/html/Dai_ScanNet_Richly-Annotated_3
+D_CVPR_2017_paper.html.
+[28] Jonathan T. Barron, Ben Mildenhall, Dor Verbin, Pratul P. Srini-
+vasan, and Peter Hedman.
+Mip-NeRF 360: Unbounded Anti-
+Aliased Neural Radiance Fields. In Proceedings of the IEEE/CVF
+Conference on Computer Vision and Pattern Recognition, pages
+5470–5479, 2022. URL https://openaccess.thecvf.com/conten
+t/CVPR2022/html/Barron_Mip-NeRF_360_Unbounded_Anti-Ali
+ased_Neural_Radiance_Fields_CVPR_2022_paper.html.
+[29] Lu Ling, Yichen Sheng, Zhi Tu, Wentian Zhao, Cheng Xin, Kun
+Wan, Lantao Yu, Qianyu Guo, Zixun Yu, Yawen Lu, Xuanmao Li,
+Xingpeng Sun, Rohan Ashok, Aniruddha Mukherjee, Hao Kang,
+Xiangrui Kong, Gang Hua, Tianyi Zhang, Bedrich Benes, and
+Aniket Bera.
+Dl3dv-10k: A large-scale scene dataset for deep
+learning-based 3d vision, 2023. URL https://arxiv.org/abs/2312
+.16256.
+[30] Zhou Wang, Alan Conrad Bovik, Hamid Rahim Sheikh, and Eero P.
+Simoncelli. Image Quality Assessment: From Error Visibility to
+Structural Similarity. IEEE Transactions on Image Processing, 13
+(4):600–612, 2004. doi: 10.1109/TIP.2003.819861. URL https:
+//www.cns.nyu.edu/pub/eero/wang03-reprint.pdf.
+[31] Richard Zhang, Phillip Isola, Alexei A. Efros, Eli Shechtman, and
+Oliver Wang. The Unreasonable Effectiveness of Deep Features
+as a Perceptual Metric. In Proceedings of the IEEE Conference on
+Computer Vision and Pattern Recognition, pages 586–595, 2018.
+URL https://openaccess.thecvf.com/content_cvpr_2018/html/Zha
+ng_The_Unreasonable_Effectiveness_CVPR_2018_paper.html.
+[32] Oriane Siméoni, Huy V. Vo, Maximilian Seitzer, Federico Baldas-
+sarre, Maxime Oquab, Cijo Jose, Vasil Khalidov, Marc Szafraniec,
+Seungeun Yi, Michaël Ramamonjisoa, Francisco Massa, Daniel
+Haziza, Luca Wehrstedt, Jianyuan Wang, Timothée Darcet, Théo
+Moutakanni, Leonel Sentana, Claire Roberts, Andrea Vedaldi,
+Jamie Tolan, John Brandt, Camille Couprie, Julien Mairal, Hervé
+Jégou, Patrick Labatut, and Piotr Bojanowski. DINOv3, 2025. URL
+https://arxiv.org/abs/2508.10104.
+12

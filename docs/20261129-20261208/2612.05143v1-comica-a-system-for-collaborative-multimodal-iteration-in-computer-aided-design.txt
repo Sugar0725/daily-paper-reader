@@ -1,0 +1,2620 @@
+COMICA: A System for Collaborative Multimodal Iteration
+in Computer-Aided Design
+Tao Wu1
+Yan Li1
+William P McCarthy2
+Guangyu Zhao3
+Runhao Li1
+Yewen Pu1
+1Nanyang Technological University
+2 Autodesk
+3 Peking University
+{tao011@e., yan.l@, runhao001@e., yewen.pu@}ntu.edu.sg
+william.mccarthy@autodesk.com, zhaogy24@stu.pku.edu.cn
+Figure 1. A trajectory of a human designer iteratively creating a 2D CAD design with COMICA. In Round 3, the human indicates that the
+big circle needs to be adjusted, COMICA enlarges and repositions the circle while preserving the geometric relationships established in
+earlier rounds — the small circles stay equally sized and evenly spaced around the big circle, and the lines and the circles remain connected.
+Naively applying a VLM to the editing request often breaks these implicitly assumed relationships.
+Abstract
+We study the problem of collaborative design creation on
+2D computer-aided design (CAD). A human designer starts
+with a target design in mind. The designer then communi-
+cates to an AI agent over multiple iteration rounds on how
+to edit the design, using both freehand drawings and text,
+until it matches the target design. Analyzing 2,415 rounds
+of human-human collaborative design iteration from an ex-
+isting corpus, mrCAD, reveals that humans often (88.2% of
+the time) only explicitly communicate how to change part of
+the design, while implicitly assuming that the changes will
+not break existing geometric relationships between parts.
+Building on this observation, we develop COMICA, a col-
+laborative agent for 2D CAD capable of grounding multi-
+modal (drawing and text) edits while maintaining consistent
+geometric relationships across iterations. COMICA repre-
+sents a design in two parts: a hierarchical tree consisting of
+low-level primitives (e.g., circles, arcs, lines) and high-level
+structures (e.g., repetitions, mirroring), and a constraint set
+over the nodes of the tree (e.g., alignment, concentricity).
+In each round, COMICA grounds the editing instruction by
+first using a VLM to generate a set of patches that alter
+the tree and the constraint set, then runs a differential con-
+straint solver to align the geometries of the updated tree to
+match the constraints. In two user studies (n=80), COMICA
+reduced the time humans spent per successful design cre-
+arXiv:2612.05143v1  [cs.AI]  3 Dec 2026
+
+
+ation by about 20% against a baseline that uses a VLM to
+directly edit the design. In an offline evaluation, COMICA
+reduces rounds with structural, constraint, or unintended-
+edit failures from 31.7% to 19.3% with GPT-6 Astra and
+from 23.7% to 12.2% with Claude Opus 5.5.
+1. Introduction
+Design creation is an iterative process, where a designer
+starts with an initial draft, and edits it over multiple rounds
+until they are satisfied [30, 34]. Yet, manually editing de-
+sign is a tedious process, involving creating and adjusting
+low-level geometries such as lines and curves — for exam-
+ple, making a flowchart manually in PowerPoint. This paper
+asks the question: What does it take to build a collaborative
+agent, where the designers can specify design changes nat-
+urally, and the agent grounds these instructions as reliable
+design edits over multiple iterations?
+Most of the recent advancements on AI-assisted design
+creation, such as vector graphics [28], 3D scenes [36], and
+CAD models [23], have focused on generation, where the
+designer gives an image or text as input, and the agent gen-
+erates a final design in 1-shot. In this work, we study the
+collaborative, multi-modal iteration (CoMI) setting intro-
+duced by mrCAD [24]. In this setting, the designer spec-
+ifies a design edit with a multi-modal instruction, contain-
+ing both freehand drawing — useful in conveying shape,
+position, and connectivity, and text — useful in conveying
+specific sizes, constraints, and relationships [13]. mrCAD
+established a large-scale human-human design creation cor-
+pus in the CoMI format, where a human designer instructed
+another human designer, acting as the AI assistant, to create
+2D CAD designs over multiple turns. mrCAD also finds
+that VLMs at the time (GPT-4O) cannot interpret multi-
+modal instructions, and would often make the current de-
+sign drift further from the intended target, making it effec-
+tively unusable as a collaborative partner for CoMI tasks.
+However, with the rapid advancement of VLMs’ abilities
+in diagram and spatial understanding, today’s VLMs often
+can interpret multi-modal instructions, like those given in
+the mrCAD corpus (For some examples, see Fig. 4). Yet,
+we find that having VLMs directly editing the design of-
+ten results in one of three failures: 1) inferring the wrong
+structural abstraction for a design part, 2) modifying parts
+of the design that ought to be kept the same, or 3) violat-
+ing a geometric constraint between design parts (Tab. 1).
+To find out why that is, we performed additional labeling
+of instructions in the human-human collaboration data from
+mrCAD to understand how human designers naturally give
+design edit instructions to a fellow human. Our most salient
+findings are: 1) most (88.2%) instructions refer to cohesive
+subpart of the design rather than individual curves, and 2)
+many (38.7%) instructions results in modifications in parts
+of the design that was not explicitly mentioned. This be-
+havior follows the principle of pragmatics [6, 7, 14], where
+the speaker in a conversation leaves part of the meaning un-
+spoken, and it is up to the listener to infer these additional
+meanings from shared contexts.
+We therefore argue that, in order to collaborate effec-
+tively with a human, a CoMI agent must maintain the
+structural consistency that the human implicitly assumes
+throughout design iteration.
+To realize this, we propose
+COMICA, a training-free framework for CoMI agents. It
+maintains a consistent design state across iterations, con-
+sisting of a hierarchical tree — containing layers of prim-
+itives, objects, and structures, and a constraint set — a
+set of geometric predicates such as coincident and paral-
+lelism over the tree nodes. To ground an editing instruc-
+tion, COMICA does the following. First, an off-the-shelf
+VLM grounds the instruction as a patch to both the tree and
+the constraint set. The VLM makes the decision on what
+tree structure to modify, and what set of constraint to up-
+date or to remove, based on the user’s instruction. Second,
+the patch is applied to obtain an updated tree and an updated
+constraint set. Lastly, it runs constraint optimization on the
+floating point parameters (such as coordinates of the con-
+trol points of the geometries) in the tree in order to satisfy
+the constraint. The constraint optimization is performed via
+compiling the tree and constraint into Pytorch, and using
+auto-differentiation. It is fast enough for a user to drag con-
+trol points on the design canvas and have the design change
+shapes in real time.
+In two real-time user studies with 80 participants (end-
+users recruited on prolific), human-COMICA teams were
+able to successfully create challenging CAD designs with
+20% fewer time compared to human-GPT6 teams. COM-
+ICA also resulted in lower reported workload, and satis-
+fied more of the target’s geometric relationships. On an of-
+fline evaluation of the mrCAD corpus, COMICA reduced
+the rounds needing correction from 31.7% to 19.3% using
+GPT-6 Astra as the base VLM, and from 23.7% to 12.2%
+using Claude Opus 5.5 [2].
+To show generalization, we
+augment COMICA to be able to generate simple flowcharts
+with rectangular boxes and arrows, along with text and im-
+age uploads (Sec. 4.4). We then use this augmented system
+to generate this paper’s Fig. 1.
+Our main contributions are:
+• An in-depth analysis of the mrCAD corpus identifying the
+key challenge for CoMI as implicit structural preservation
+over iteration rounds.
+• COMICA, a training-free framework that collaborates
+with humans in the CoMI task by maintaining a persis-
+tent design state across iteration rounds.
+• Evaluation of the COMICA system against both real hu-
+man participants and offline evaluations over the mrCAD
+corpus, establishing its efficacy.
+
+
+Agent error
+GPT-6
+Astra
+Claude
+Opus 5.5
+Why direct editing fails
+Structure
+Structural abstraction
+44.9
+26.4
+Humans name objects (72.1%); the agent sees only curves.
+Collateral modification
+14.6
+13.3
+Humans address only part (88.2%); the agent alters the rest.
+Relationships
+Constraint violation
+10.3
+8.9
+Humans keep connections (89.0%); the agent breaks them.
+Table 1. Errors of VLM agents that edit coordinates directly (Sec. 4.2), grouped by what humans leave unsaid. Agent error rates (%) are
+the fraction of rounds with at least one such error, over generation rounds for structural abstraction and over refinement rounds for the other
+two. Human statistics (in parentheses) are from 2,415 rounds of human–human collaboration in mrCAD (Sec. 2.1) and are counted per
+instruction, per round, or per connection, so they are not directly comparable to the agent’s per-round error rates.
+Human
+Agent
+sketch st
+text xt
+design Xt response rt
+Figure 2. Formulation of CoMI. In round t, the human sends
+a multi-modal instruction consisting of drawing st and text xt,
+and the agent returns the updated geometry Xt and an optional
+response rt; Xt becomes the starting point of the next round.
+2. Collaborative Multimodal Iteration
+We recap the CoMI task format, as described by [24]. An
+overview is given in Fig. 2. A CoMI task of T rounds
+produces a sequence of designs {Xt}T
+t=0, where Xt is the
+geometry after round t and X0 is empty or an existing de-
+sign to be revised. In 2D CAD, Xt is a set of primitives
+(lines, arcs, and circles) with their parameters. The human
+has in mind a target G = (X⋆, Ψ⋆), where Ψ⋆is the set
+of relationships the final design must satisfy, including re-
+lations between primitives (e.g., tangency, equal size) and
+dimensions (e.g., a given radius). We treat G as fixed so
+that progress towards it can be measured.
+In round t, working toward G, the human decides what
+the design should become, denoted ˜Xt, and sends a message
+mt = (st, xt): a sketch st drawn on the current canvas, text
+xt, or both. The agent A updates the geometry (Fig. 2),
+(Xt, rt) = A(Xt−1, mt),
+(1)
+We denote by Ψt the relations the human expects to hold
+after round t.
+2.1. Additional Annotations over mrCAD corpus
+We analyze 2,415 rounds from 1,000 mrCAD training tri-
+als (disjoint from the evaluation trials in Sec. 4), labeled by
+two expert annotators (91% agreement; details in the sup-
+plementary material). In mrCAD, a designer sees the target
+and instructs a maker, who edits the design. In 88.2% of
+rounds, the instruction addresses only part of the design,
+leaving two things unsaid. First, structure: 72.1% of in-
+structions refer to objects or structures rather than curves,
+as in “bring the circles in this ring closer together.” Second,
+relationships: makers keep 89.0% of existing connections
+even on edited parts, and adjust unmentioned connected
+parts in 38.7% of refinement rounds. An agent that edits co-
+ordinates directly misses both (Tab. 1): seeing only curves,
+it loses structure and alters parts the human left unchanged;
+keeping no record of relationships, it breaks them.
+3. Method
+In CoMI, each instruction is brief and relies on what earlier
+rounds established (Sec. 2.1). COMICA therefore main-
+tains a consistent design representation throughout the it-
+eration: a hierarchical tree τ and a constraint set Φ in a
+CAD DSL (Sec. 3.1). In each round, an off-the-shelf VLM
+grounds the instruction as a patch to both the tree and the
+constraints (∆τ, ∆Φ) (Sec. 3.2). The patch is then applied
+to update both the tree and the constraint set. Finally, a con-
+straint optimization is performed to make the parameters —
+all floating-point values in the tree — consistent with the
+updated constraint set (Fig. 3).
+3.1. Representing Design and Design Edits
+Representing a Design. The design at round t consists of a
+tree τt and a constraint set Φt, with τ0 and Φ0 empty.
+Hierarchical Tree.
+The tree τ organizes the design
+at the levels at which humans describe changes: primi-
+tives (lines, arcs, circles), objects (e.g., rectangles, poly-
+gons), and structures (e.g., repetitions, mirrors, composi-
+tions). Structures ensure geometric regularities by construc-
+tion. For example, in Fig. 3 Round 1, the word “equal”
+turns three rough circles into a structure with one circle c
+repeated three times, with a single radius r. We let θ be all
+the floating-point parameters of the tree τ, consisting of all
+the coordinates and structural parameters such as rotation
+angles.
+Constraint Set.
+Relationships between nodes are
+recorded in a set Φ. Each ϕ ∈Φ is a predicate (coinci-
+dence, tangency, equality, or a dimension value) over nodes
+
+
+Round 1 · Generation
+3 equal circles on a big circle
+Round 2 · Refinement
+Connect their centers
+Round 3 · Refinement
+Make the big circle larger
+Human view
+Design state
+VLM
+add
+Circle C0
+add
+Repeat ×3 (c)
+add
+on(c, C0)
+Executor
+Tree1
+Design
+Circle C0
+R = 45
+Repeat ×3
+Circle c
+r = 10
+Constraints1
+on(c, C0)
+VLM
+add
+Triangle T
+add
+at(T, c)
+Executor
+Tree2
+Design
+Circle C0
+R = 45
+Repeat ×3
+Circle c
+r = 10
+Triangle T
+Constraints2
+on(c, C0)
+at(T, c)
+VLM
+adjust C0: R ≈ 58
+Executor
+Tree3
+Design
+Circle C0
+R = 58
+Repeat ×3
+Circle c
+r = 10
+Triangle T
+Constraints3
+on(c, C0)
+at(T, c)
+Figure 3. COMICA keeps a design state across rounds. Top: only the human knows the target; each round, the human sends a sketch
+(red), text, or both. Bottom: the design state (tree and constraints) is passed across rounds; the VLM writes only each round’s edit, and the
+Executor computes exact geometry. Blue dots mark on(c, C0), kept in every round. Round 1: the sketch gives positions and the text gives
+“equal,” so three rough circles become one circle repeated three times. Round 3: the human only asks to enlarge the big circle; with the
+constraints kept, the small circles move outward and the triangle stretches, whereas direct coordinate editing would leave them behind.
+of the hierarchical tree, with a cost Eϕ(θ) ≥0. When the
+cost is 0, the constraint holds. In Fig. 3, on(c, C0) keeps the
+small circles on the big circle C0.
+Editing a Design. Editing a design consists of two steps:
+applying a patch and optimizing the parameters.
+Applying a Patch. A tree patch ∆τ adds, removes, or
+replaces nodes of the tree. The parameter values in ∆τ
+only serve as targets ˜θ; their final values are determined
+by the constraint optimization below. A constraint patch
+∆Φ = (N, R) consists of new constraints N and released
+constraints R. The constraint set is then updated as
+Φt =
+ Φt−1 \ (R✓∪Φ−
+t−1)
+
+∪N,
+(2)
+where R✓⊆R are the released constraints that cite ev-
+idence in the current instruction (Sec. 3.2), and Φ−
+t−1 are
+the constraints on the nodes removed by ∆τ. For exam-
+ple, in Round 2 of Fig. 3, ∆τ adds the triangle T, and
+N = {at(T, c)} places its vertices at the circle centers.
+Constraint Optimization. After the patch is applied,
+the parameters θ are optimized to be consistent with the up-
+dated constraint set Φt:
+θt =
+lexmin
+θ: Eϕ(θ)=0 ∀ϕ∈Φt
+ ∥θP −˜θP ∥, ∥θ −θt−1∥
+
+,
+(3)
+where P are the nodes with targets, and lexmin first
+matches the targets as closely as possible and then mini-
+mizes the change from the previous design.
+3.2. Grounding Human Instruction as Design Edits
+In round t, the human gives an instruction mt = (st, xt),
+consisting of a text xt and a sketch st. COMICA processes
+the instruction as follows:
+(∆τ, ∆Φ) = VLM(τt−1, Φt−1, xt, It),
+(τt, Φt) = Exec(τt−1, Φt−1, ∆τ, ∆Φ).
+(4)
+The input image It = Render(τt−1) ⊕st draws the sketch
+in red over the current design in black (Fig. 3). The VLM
+outputs a tree patch and a constraint patch, and Exec ap-
+plies them and then performs the constraint optimization
+(Sec. 3.1).
+Tree Patch. In the first round, the VLM writes the whole
+tree, starting from the empty τ0. In later rounds, it writes
+only the nodes it adds, removes, or changes, so that the rest
+of the tree is kept as it is. The VLM is prompted to change
+only the node that the instruction refers to. For example, in
+Round 3 of Fig. 3, “make the big circle larger” refers to C0,
+so only its radius changes.
+Constraint Patch. Every new constraint in N and every
+released constraint in R cites its evidence: a phrase quoted
+from xt, or the sketch st. New constraints come from two
+sources. From the sketch, the VLM infers connections (e.g.,
+coincidence and tangency) between new nodes or between
+new and existing nodes. The text supplies the numbers the
+human states and the relationships the human requests. Val-
+ues estimated from the sketch only serve as targets ˜θ. For
+example, in Round 3 of Fig. 3, the radius R ≈58 estimated
+from the sketch becomes a target rather than a constraint
+R = 58. Relationships that merely happen to hold are not
+recorded, since a rough sketch cannot tell intended relation-
+ships from accidental ones.
+Guarantees. The design satisfies three guarantees after
+every round t. First, every constraint holds, including the
+
+
+numbers the human states: Eϕ(θt) ≤10−6 for all ϕ ∈
+Φt, since an edit is rejected if no solution satisfies every
+constraint. Second, no constraint is lost without evidence:
+Φt−1\Φt ⊆R✓∪Φ−
+t−1, by Eq. (2) and the evidence check.
+Third, nodes not connected to the nodes with targets stay
+where they were: θt,p = θt−1,p for every such node p, by
+the second term of Eq. (3). These guarantees concern only
+how an edit is executed, not whether the VLM interprets the
+instruction correctly.
+4. Experiments
+We evaluate whether maintaining implicit structure and
+constraints reduces the human’s effort, asking four ques-
+tions: (1) Does COMICA reduce human time and effort
+in real-time collaboration (Sec. 4.1)? (2) Given the same
+design and message, does it make the requested edit while
+keeping what the human leaves unsaid (Sec. 4.2)? (3) Do
+the tree and the constraints each contribute (Sec. 4.3)? (4)
+Does the framework extend beyond CAD (Sec. 4.4)?
+4.1. User Studies
+We run two user studies to test whether maintaining geo-
+metric constraints reduces the human effort needed to guide
+an agent to a target design, and whether it improves de-
+sign quality. Study 1 examines interaction through text and
+sketches; Study 2 additionally allows dragging shapes, to
+assess the role of maintained constraints under direct ma-
+nipulation. Each study recruits 40 Prolific participants and
+compares COMICA with direct editing on the same 40 mr-
+CAD targets [24].
+The participant sees a target that the
+agent does not, and guides the agent until satisfied with the
+design or until 600 seconds of human time have elapsed
+(agent time excluded).
+Each participant completes four
+tasks on distinct targets, two per system, in counterbalanced
+order. Both systems run on Claude Opus 5.5 and are pre-
+sented under neutral names.
+The studies were approved
+by our institution’s IRB, and all participants gave informed
+consent; further details are in the supplementary material.
+Metrics. We measure human cost and design quality. Hu-
+man cost includes the human’s time, the numbers of instruc-
+tions, undos, and drags, and the NASA-TLX workload [15].
+Design quality has two parts, since a close shape does not
+imply correct relations: shape is measured by 1−Chamfer
+distance, and relations by constraint satisfaction, the frac-
+tion of the target’s geometric relations that hold in the cur-
+rent design. Further details on the metrics are in the supple-
+mentary material.
+Analysis.
+COMICA lowers human cost in both studies
+while agent time stays similar (Tab. 2). Given the same
+time, COMICA brings the design closer to the target, most
+clearly in relations (Fig. 6b, d) and, in Study 2, also in shape
+(Fig. 6c): direct editing keeps only coordinates, so later ed-
+Study 1
+Study 2
+COMICA
+Direct
+COMICA
+Direct
+Human time (s) ↓
+425
+520
+327
+416
+Agent time (s)
+103
+126
+46
+43
+Instructions ↓
+6.2
+8.2
+2.6
+2.8
+Undos ↓
+0.5
+1.2
+1.6
+1.9
+Drags ↓
+–
+–
+25.6
+35.6
+NASA-TLX ↓
+54.1
+64.7
+43.8
+56.4
+Table 2.
+Human cost in the user studies (mean per task).
+Study 2 also allows dragging. NASA-TLX measures perceived
+workload; bold: significant (p < 0.05). With COMICA, humans
+spend about 20% less time and report lower workload.
+its break established relations that the human must restate,
+whereas COMICA keeps them as constraints. Constraint
+satisfaction is lower for both systems in Study 2, as parts
+dragged by hand rarely land exactly where the target’s rela-
+tions hold. The gap also widens there: dragging with direct
+editing moves only the dragged object and breaks its con-
+nections, so its constraint satisfaction declines after about
+two minutes. Human–human collaboration approaches the
+target more slowly, as the human designer in mrCAD must
+place every curve by hand. Figure 4 shows typical sessions.
+4.2. Offline Evaluation
+We evaluate per-round editing reliability on the first 1,000
+trials of mrCAD’s evaluation split, disjoint from the training
+trials analyzed in Sec. 2.1. For each round, we take the
+design before that round and the human’s sketch and text
+in that round from the original mrCAD data, and have each
+method produce the result of that round.
+Baselines. All methods use the same base model and the
+same start design and message (details in the supplementary
+material). Direct editing has the VLM modify coordinates
+directly [24, 28]; +Self-correction lets it revise once after
+viewing the rendered result; +Relationship hints gives it, as
+text, the relationships COMICA holds in each round; Code
+editing has it edit a program of the design.
+Metrics.
+A round fails if the method returns no usable
+answer or makes one of three errors, each judged against
+what the human designer did in the same round rather than
+against COMICA’s constraints. On generation rounds, a
+VLM judge (Claude Opus 5.5, on blind renderings with-
+out knowing which method produced them; κ=0.91 against
+human labels) flags structural abstraction, losing structure
+such as repetition or symmetry. On refinement rounds, ge-
+ometric rules flag collateral modification, changing or re-
+moving a curve that the human left unchanged, and con-
+straint violation, breaking a connection of the start design
+that the human kept. The first two reflect unsaid structure
+and the third unsaid relationships (Sec. 2.1 and Tab. 1).
+
+
+COMICA (ours)
+Round 1 · Generation
+Three equal concentric rings linked by parallel 
+lines in an S shape; a rectangle at the end.
+Round 2 · Refinement
+Adjust the size and position of the rings as I drew.
+Round 3 · Refinement
+Extend the upper left; make the lines tangent to 
+the inner circles; fix the rectangle.
+VLM Direct Editing
+Round 1 · Generation
+Three equal concentric rings linked by parallel 
+lines in an S shape; a rectangle at the end.
+Round 2 · Refinement
+Adjust the size and position of the rings as I drew.
+Round 5 · Refinement
+Extend the upper left a bit, and make it tangent to 
+the small circles.
+⋯
+COMICA (ours)
+Round 1 · Generation
+A heptagon with an outward arc on each side; at 
+the center, a hexagon and its incircle.
+Round 2 · Refinement
+Adjust the hexagon and the heptagon to the 
+positions I drew.
+Round 3 · Refinement
+Rotate the heptagon slightly to the left, as I drew, 
+and make the outer arcs fuller.
+VLM Direct Editing
+Round 1 · Generation
+A heptagon with an outward arc on each side; at 
+the center, a hexagon and its incircle.
+Round 2 · Refinement
+Outside is a heptagon with an arc on each side. 
+Change it as I drew.
+Round 3 · Refinement
+The heptagon should be where I drew.
+COMICA (ours)
+Round 1 · Generation
+Left-right symmetric; the lines are all tangent to 
+the circles.
+Round 2 · Refinement
+The bottom should look like this.
+Round 3 · Refinement
+Make the rectangle a bit longer; the tangent lines 
+meet inside the rectangle.
+VLM Direct Editing
+Round 1 · Generation
+Left-right symmetric; the lines are all tangent to 
+the circles.
+Round 2 · Refinement
+Change it as I drew.
+Round 3 · Refinement
+The circles should be a bit bigger and move 
+outward a little.
+CAD design
+Designer's sketch
+Figure 4. Multi-round comparison of COMICA and VLM direct editing. Each pair of rows starts from the same target and first-round
+input, using COMICA (blue) or direct editing (orange) with the same VLM; “. . . ” marks omitted rounds. A good result matches the target
+in shape and keeps established relationships (e.g., tangency). Direct editing often breaks them: in Example 1, the lines never attach to the
+rings, and the human still asks for tangency in Round 5; in Examples 2 and 3, edits break existing structure.
+
+
+425
+520
+103
+126
+0
+100
+200
+300
+400
+500
+600
+700
+COMICA
+Direct VLM
+Editing
+Mean time per task (s)
+528s
+646s
+Study 1
+Sketch + text
+170
+214
+157
+202
+46
+43
+0
+100
+200
+300
+400
+500
+600
+700
+COMICA
+Direct VLM
+Editing
+Mean time per task (s)
+373s
+459s
+Study 2
+Sketch + text + drag
+Instruction (sketch + text)
+Dragging
+Agent
+Figure 5. Where the time goes in the user studies (mean per
+task). Each bar splits the time into instructing (sketch and text),
+dragging (Study 2 only), and agent time; the human’s time is the
+first two. Error bars: ±1 s.e.m. of the total. With COMICA,
+humans spend about 20% less time in both studies, while agent
+time is similar; in Study 2, they also drag less, as dragging moves
+connected parts with it.
+Base
+model
+Method
+Structural
+Abstraction
+Collateral
+Modification
+Constraint
+Violation
+Overall
+Failure
+GPT-6
+Astra
+Direct editing
+44.9
+14.6
+10.3
+31.7
++Self-correction
+43.6
+10.2
+7.4
+28.2
++Relationship hints
+44.9†
+13.2
+7.4
+29.7
+Code editing
+41.2
+11.5
+10.3
+29.7
+COMICA
+26.9
+8.3
+4.6
+19.3
+Claude
+Opus 5.5
+Direct editing
+26.4
+13.3
+8.9
+23.7
+COMICA
+12.3
+6.3
+4.2
+12.2
+Table 3. Failure rates on mrCAD (%, lower is better). All
+methods start from the same design and instruction. Structural
+abstraction is measured on generation rounds, the other two errors
+on refinement rounds, and overall failure on all rounds.
+†Same
+as direct editing, as hints apply only in refinement. Giving the
+VLM the relationships as text (+Relationship hints) helps little;
+they must be kept as constraints.
+These errors cover about three quarters of the failures we
+annotated, so failure rates are lower bounds.
+Analysis. With both GPT-6 Astra and Claude Opus 5.5,
+COMICA reduces the failure rate, by 39% and 49% respec-
+tively (Tab. 3), and each targeted error type is significantly
+reduced. Giving the VLM the same relationships as text
+barely helps (+Relationship hints), and editing a program
+of the design does not keep them either (Code editing): re-
+Study 1: text + sketch
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+0
+100
+200
+300
+400
+Time (s)
+(a)
+1 − Chamfer distance
+0
+100
+200
+300
+400
+Time (s)
+(b)
+Constraint satisfaction
+Study 2: text + sketch + dragging
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+0
+100
+200
+300
+400
+Time (s)
+(c)
+1 − Chamfer distance
+0
+100
+200
+300
+400
+Time (s)
+(d)
+Constraint satisfaction
+COMICA (ours)
+VLM Direct Editing
+Human–human
+Figure 6.
+Design quality over time in the two user studies.
+Study 1 allows text and sketches, and Study 2 also allows drag-
+ging; both methods use the same VLM. (a, c) show shape simi-
+larity, and (b, d) show constraint satisfaction, the fraction of the
+target’s geometric relations that hold; the earlier a curve rises, the
+less time the human needs to approach the target. With COMICA,
+the design approaches the target faster and keeps more relations; in
+Study 2, direct editing’s constraint satisfaction declines after about
+two minutes, as dragging breaks connected relations.
+lationships must be enforced, not merely told The gains are
+not a trade between error types: for each type, direct editing
+fails where COMICA succeeds about three times as often
+as the reverse. Nor does COMICA avoid errors by doing
+less: it leaves 2.4% of refinement rounds unchanged, ver-
+sus 2.3% for direct editing. Self-correction barely reduces
+structural abstraction, as the model leaves its output un-
+changed in about 84% of rounds after viewing its rendered
+result, rarely noticing its own errors. We also evaluated the
+much smaller Qwen3.5-9B [27], which often fails to read
+the sketch or to write a valid structured edit; all methods
+then fail in most rounds, so the comparison reflects the base
+model rather than the framework (supplementary material).
+4.3. Ablation Study
+Table 4 shows that the two parts of the design state address
+different errors. The tree lowers structural abstraction and
+collateral modification, as it expresses regularities as struc-
+ture nodes and lets each edit change only the affected nodes.
+On its own, however, it raises constraint violation above di-
+rect editing: an edited part moves, but the parts attached to it
+do not follow. Adding the constraint table more than halves
+
+
+Tree
+Constraint
+Preservation
+Structural
+Abstraction
+Collateral
+Modification
+Constraint
+Violation
+44.9
+14.6
+10.3
+✓
+26.9
+8.5
+11.9
+✓
+✓
+26.9
+8.3
+4.6
+Table 4. Ablation study (%, lower is better; GPT-6 Astra). The
+tree reduces structural abstraction (44.9 to 26.9) and collateral
+modification (14.6 to 8.5). Constraint preservation only acts in
+refinement rounds, so it leaves structural abstraction unchanged,
+yet it more than halves constraint violations (11.9 to 4.6).
+constraint violation, well below direct editing, without rais-
+ing collateral modification, so the parts that now follow are
+the ones the human also changed. The two are thus com-
+plementary: the tree limits what an edit changes, and the
+constraints determine what else must follow from it.
+4.4. Beyond 2D CAD
+COMICA describes a general framework for editing de-
+signs over multiple iterations.
+We built prototypes for
+flowcharts and figure layouts: boxes and arrows form the
+design tree, and alignment and connection serve as con-
+straints. We use this prototype system to generate the open-
+ing figure of this paper over 25 rounds of iteration.
+5. Related Work
+CAD editing through human interaction. People con-
+vey CAD edits to a model [19, 35, 39] through text in-
+structions [1, 3, 4, 33, 38], dialogue that adds reference
+images, screenshots, or selected geometry [37, 40, 41], or
+sketches parsed into CAD operations [20, 21, 32]. These
+works focus on executing the current instruction correctly.
+IterCAD [16] edits over multiple rounds, but the agent cor-
+rects itself against a CAD sandbox rather than working with
+a human.
+Closest to ours, mrCAD [24] collects multi-
+round human–human refinement data in text and drawings,
+and finds VLMs markedly worse at refining designs than
+at generating them. We instead study human–AI collabo-
+ration, where the human states only what is new; the agent
+must keep relations that still hold, leave unrelated parts un-
+touched, and adjust connected parts when needed.
+Structured representation and geometric constraints.
+CAD code and hierarchical programs record a design’s
+structure [9, 10, 18, 29], but relations stay implicit in how
+coordinates are computed and are not maintained after an
+edit. Constrained sketches [8, 11, 26, 31, 32] and solver-
+based methods [5, 12, 22, 25, 36], including AIDL [17],
+write relations as constraints for a solver, but fix them in
+a single generation. COMICA instead decides each round
+which relations to keep or release, and an executor enforces
+them exactly, keeping designs consistent across edits.
+Figure 7. COMICA beyond 2D CAD: building a figure lay-
+out over 25 rounds. Boxes and arrows form the design tree, with
+alignment and connection as constraints; the human uses sketches
+(red), text, and dragging, and “. . . ” marks omitted rounds. Rela-
+tions persist without being restated as the human drags (Round 3),
+copies (Round 5), and adds content (Round 25). Only these parts
+and relations are new; the 2D CAD executor is reused as is.
+6. Conclusion
+We build a system, COMICA, capable of collaborating with
+a human in CoMI tasks. COMICA works by keeping im-
+plicit geometric structures consistent by maintaining a per-
+sistent design state over multiple iteration rounds. Offline
+evaluation with two VLMs and two user studies show that
+COMICA reduces unintended changes and constraint vio-
+lations and shortens the human’s time. We hope to extend
+this framework to other design domains in future work.
+
+
+7. LLM Usage Statement
+We used large language models (LLMs) in three ways. (1)
+Method and experiments: COMICA uses GPT-6 Astra and
+Claude Opus 5.5 to interpret users’ sketches and text in-
+structions (Sec. 3); all baselines use the same models, and
+we additionally evaluate Qwen3.5-9B (Sec. 4); both sys-
+tems in the user studies are built on Claude Opus 5.5, and
+COMICA drew figures in this main paper. (2) Evaluation:
+in the offline evaluation, Claude Opus 5.5 serves as an au-
+tomatic judge of error types in generation rounds, on blind
+renderings, and its judgments were validated against human
+labels (Sec. 4.2).
+(3) Writing and coding: GPT-6 Astra
+and Claude Opus 5.5 were used to polish the language of
+the manuscript and to check it for consistency, and GPT-
+6 Astra assisted in writing experiment code. The authors
+checked all content and take full responsibility.
+Acknowledgments
+Yewen Pu, Tao Wu, and Yan Li are supported by the NTU
+NAP Start Up Grant Award number #025535-00001. We
+thank Saujas Vaduguru for helpful discussions throughout
+this project and for kind reviews of our manuscript.
+References
+[1] Kamel Alrashedy, Pradyumna Tambwekar, Zulfiqar Haider
+Zaidi, Megan Langwasser, Wei Xu, and Matthew Gombo-
+lay. Generating cad code with vision-language models for
+3d designs. In International Conference on Learning Repre-
+sentations, pages 52236–52262, 2025. 8
+[2] Anthropic. Claude Opus 5.5 system card. https://www.
+anthropic.com/news/claude-opus-5-5, 2026.
+Accessed: 2026-11-15. 2
+[3] Akshay
+Badagabettu,
+Sai
+Sravan
+Yarlagadda,
+and
+Amir Barati Farimani.
+Query2cad:
+Generating cad
+models using natural language queries.
+arXiv preprint
+arXiv:2406.00144, 2024. 8
+[4] Jesse Barkley, Rumi Loghmani, and Amir Barati Farimani.
+Cadsmith: Multi-agent cad generation with programmatic
+geometric validation.
+arXiv preprint arXiv:2603.26512,
+2026. 8
+[5] Xi Cheng, Chenxi Zhai, Hang Cheng, Mingyu Fan, Pingfa
+Feng, and Long Zeng.
+Vision2cad: A visual agent har-
+ness for explicit geometry referencing and localization in
+parametric cad modeling. arXiv preprint arXiv:2609.22688,
+2026. 8
+[6] Herbert H Clark and Susan E Brennan. Grounding in com-
+munication. 1991. 2
+[7] Herbert H Clark and Deanna Wilkes-Gibbs. Referring as a
+collaborative process. Cognition, 22(1):1–39, 1986. 2
+[8] Xintong Dong, Chuanyang Li, Chuqi Han, Peng Zheng, Ji-
+axin Jing, Yanzhi Song, and Zhouwang Yang. Histcad: Geo-
+metrically constrained parametric history-based cad dataset.
+arXiv e-prints, pages arXiv–2602, 2026. 8
+[9] Anna C Doris, Ferdous Alam, Amin Heyrani Nobari, and
+Faez Ahmed. Cad-coder: An open-source vision-language
+model for computer-aided design code generation. Journal
+of Mechanical Design, 148(7):071702, 2026. 8
+[10] Kevin Ellis, Daniel Ritchie, Armando Solar-Lezama, and
+Josh Tenenbaum. Learning to infer graphics programs from
+hand-drawn images. Advances in neural information pro-
+cessing systems, 31, 2018. 8
+[11] Yaroslav Ganin, Sergey Bartunov, Yujia Li, Ethan Keller, and
+Stefano Saliceti. Computer-aided design as language. Ad-
+vances in Neural Information Processing Systems, 34:5885–
+5897, 2021. 8
+[12] Luyu Gao, Aman Madaan, Shuyan Zhou, Uri Alon, Pengfei
+Liu, Yiming Yang, Jamie Callan, and Graham Neubig. Pal:
+Program-aided language models.
+In International confer-
+ence on machine learning, pages 10764–10799. PMLR,
+2023. 8
+[13] Gabriela Goldschmidt. The dialectics of sketching. Creativ-
+ity Research Journal, 4(2):123–143, 1991. 2
+[14] H Paul Grice, Peter Cole, Jerry L Morgan, et al. Logic and
+conversation. 1975, 41:58, 1975. 2
+[15] Sandra G Hart and Lowell E Staveland.
+Development of
+nasa-tlx (task load index): Results of empirical and theoret-
+ical research. In Advances in psychology, pages 139–183.
+Elsevier, 1988. 5
+[16] Tao Hu, Jiaxin Ai, Licheng Wen, Xueheng Li, Shu Zou,
+Siqi Li, Nianchen Deng, Xinyu Cai, Hongbin Zhou, Pin-
+long Cai, et al. Itercad: An iterative multimodal agent for
+visually-grounded cad generation and editing. arXiv preprint
+arXiv:2606.13368, 2026. 8
+[17] Benjamin T Jones, Zihan Zhang, Felix H¨ahnlein, Wojciech
+Matusik, Maaz Ahmad, Vladimir Kim, and Adriana Schulz.
+A solver-aided hierarchical language for llm-driven cad de-
+sign. In Computer Graphics Forum, page e70250. Wiley On-
+line Library, 2025. 8
+[18] R Kenny Jones, Theresa Barton, Xianghao Xu, Kai Wang,
+Ellen Jiang, Paul Guerrero, Niloy J Mitra, and Daniel
+Ritchie. Shapeassembly: Learning to generate programs for
+3d shape structure synthesis. ACM Transactions on Graphics
+(TOG), 39(6):1–20, 2020. 8
+[19] Mohammad S Khan, Sankalp Sinha, Talha U Sheikh, Didier
+Stricker, Sk A Ali, and Muhammad Z Afzal. Text2cad: Gen-
+erating sequential cad designs from beginner-to-expert level
+text prompts. Advances in Neural Information Processing
+Systems, 37:7552–7579, 2024. 8
+[20] Changjian Li, Hao Pan, Adrien Bousseau, and Niloy J Mi-
+tra. Sketch2cad: Sequential cad modeling by sketching in
+context. ACM Transactions on Graphics (TOG), 39(6):1–14,
+2020. 8
+[21] Changjian Li, Hao Pan, Adrien Bousseau, and Niloy J Mitra.
+Free2cad: Parsing freehand drawings into cad commands.
+ACM Transactions on Graphics (TOG), 41(4):1–16, 2022. 8
+[22] Bo Liu, Yuqian Jiang, Xiaohan Zhang, Qiang Liu, Shiqi
+Zhang, Joydeep Biswas, and Peter Stone. Llm+ p: Empower-
+ing large language models with optimal planning proficiency.
+arXiv preprint arXiv:2304.11477, 2023. 8
+[23] Dimitrios
+Mallis,
+Ahmet
+Serda
+Karadeniz,
+Sebastian
+Cavada, Danila Rukhovich, Niki Foteinopoulou, Kseniya
+
+
+Cherenkova, Anis Kacem, and Djamila Aouada.
+Cad-
+assistant: Tool-augmented vllms as generic cad task solvers.
+In 2025 IEEE/CVF International Conference on Computer
+Vision (ICCV), pages 7284–7294. IEEE, 2025. 2
+[24] William P McCarthy, Saujas Vaduguru, Karl DD Willis,
+Justin Matejka, Judith E Fan, Daniel Fried, and Yewen Pu.
+mrcad: Multimodal refinement of computer-aided designs.
+arXiv preprint arXiv:2504.20294, 2025. 2, 3, 5, 8
+[25] Liangming Pan, Alon Albalak, Xinyi Wang, and William
+Wang. Logic-lm: Empowering large language models with
+symbolic solvers for faithful logical reasoning. In Findings
+of the Association for Computational Linguistics: EMNLP
+2023, pages 3806–3824, 2023. 8
+[26] Wamiq Para, Shariq Bhat, Paul Guerrero, Tom Kelly, Niloy
+Mitra, Leonidas Guibas, and Peter Wonka. Sketchgen: Gen-
+erating constrained cad sketches. Advances in Neural Infor-
+mation Processing Systems, 34:5077–5088, 2021. 8
+[27] Qwen Team. Qwen3.5: Towards native multimodal agents,
+2026. 7, 8
+[28] Juan A Rodriguez, Abhay Puri, Shubham Agarwal, Issam H
+Laradji, Pau Rodriguez, Sai Rajeswar, David Vazquez,
+Christopher Pal, and Marco Pedersoli. Starvector: Gener-
+ating scalable vector graphics code from images and text. In
+2025 IEEE/CVF Conference on Computer Vision and Pat-
+tern Recognition (CVPR), pages 16175–16186. IEEE, 2025.
+2, 5
+[29] Danila Rukhovich, Elona Dupont, Dimitrios Mallis, Kseniya
+Cherenkova, Anis Kacem, and Djamila Aouada. Cad-recode:
+Reverse engineering cad code from point clouds. In 2025
+IEEE/CVF International Conference on Computer Vision
+(ICCV), pages 9801–9811. IEEE, 2025. 8
+[30] Donald A. Sch¨on. The Reflective Practitioner: How Pro-
+fessionals Think in Action. Basic Books, New York, 1983.
+2
+[31] Ari Seff, Yaniv Ovadia, Wenda Zhou, and Ryan P Adams.
+Sketchgraphs:
+A large-scale dataset for modeling rela-
+tional geometry in computer-aided design. arXiv preprint
+arXiv:2007.08506, 2020. 8
+[32] Ari Seff, Wenda Zhou, Nick Richardson, and Ryan P Adams.
+Vitruvion: A generative model of parametric cad sketches.
+arXiv preprint arXiv:2109.14124, 2021. 8
+[33] Yuewan Sun and Zhenghui Sha.
+Llm4cad-editor:
+An
+intent-aware large language model framework for multi-
+level computer-aided design editing.
+arXiv preprint
+arXiv:2606.20607, 2026. 8
+[34] Masaki Suwa and Barbara Tversky. What do architects and
+students perceive in their design sketches? A protocol anal-
+ysis. Design Studies, 18(4):385–403, 1997. 2
+[35] Rundi Wu, Chang Xiao, and Changxi Zheng. Deepcad: A
+deep generative network for computer-aided design models.
+In 2021 IEEE/CVF International Conference on Computer
+Vision (ICCV), pages 6752–6762. IEEE, 2021. 8
+[36] Yue Yang, Fan-Yun Sun, Luca Weihs, Eli VanderBilt, Al-
+varo Herrasti, Winson Han, Jiajun Wu, Nick Haber, Ranjay
+Krishna, Lingjie Liu, et al. Holodeck: Language guided gen-
+eration of 3d embodied ai environments. In 2024 IEEE/CVF
+Conference on Computer Vision and Pattern Recognition
+(CVPR), pages 16277–16287. IEEE, 2024. 2, 8
+[37] Meng Yuan, Dawei Lin, Hongxia Xie, Tieru Wu, and Rui
+Ma. Cad-refiner: A unified framework for cad generation
+and iterative editing. In Proceedings of the IEEE/CVF Con-
+ference on Computer Vision and Pattern Recognition, pages
+3244–3253, 2026. 8
+[38] Yu Yuan, Shizhao Sun, Qi Liu, and Jiang Bian.
+Cad-
+editor: A locate-then-infill framework with automated train-
+ing data synthesis for text-based cad editing. arXiv preprint
+arXiv:2502.03997, 2025. 8
+[39] Zhanwei Zhang, Shizhao Sun, Wenxiao Wang, Deng Cai,
+and Jiang Bian. Flexcad: Unified and versatile controllable
+cad generation with fine-tuned large language models. In In-
+ternational Conference on Learning Representations, pages
+3204–3227, 2025. 8
+[40] Jiwei Zhou, Jorge D Camba, and Pedro Company.
+Cadi-
+alogue: a multimodal llm-powered conversational assistant
+for intuitive parametric cad modeling. Computer-Aided De-
+sign, page 104006, 2025. 8
+[41] Jiwei Zhou,
+Deepanshu Gupta,
+and Jorge D Camba.
+Prompt2cad: A lightweight llm framework for conversa-
+tional cad generation and iterative refinement.
+Procedia
+Computer Science, 277:1663–1672, 2026. 8
+
+
+COMICA: A System for Collaborative Multimodal Iteration
+in Computer-Aided Design
+Supplementary Material
+This supplementary material provides details that could
+not fit in the main paper. Section A presents our annotation
+analysis of the mrCAD corpus, which supports the observa-
+tions summarized in Tab. 1, and introduces the three error
+types of direct VLM editing. Section B defines the COM-
+ICA DSL, including all node types of the design tree and
+the constraints it supports. Section C describes the imple-
+mentation of the constraint optimization. Section D defines
+all evaluation metrics used in the main paper and in this
+supplement, including the rules that detect each error type.
+Section E gives the full setup of the two user studies and
+the offline evaluation. Section F reports additional experi-
+mental results and describes the four accompanying videos.
+Section G lists all prompts used by COMICA.
+A. mrCAD Annotation Analysis
+This section details the analysis behind Tab. 1: how human
+makers fill in what instructions leave unsaid (Sec. A.1), and
+how direct VLM editing fails exactly there (Sec. A.2).
+A.1. Human Maker Behavior
+Data.
+We randomly sample 1,000 trials (2,415 rounds)
+from the mrCAD training split, disjoint from the evaluation
+trials in Sec. 4. Each trial starts with a generation round,
+in which the designer describes the target from scratch, fol-
+lowed by refinement rounds, in which the designer asks the
+maker to fix the current design.
+Annotation.
+For each round, annotators see the target,
+the maker’s design before and after the round, and the de-
+signer’s instruction (text and drawing), and answer four
+questions:
+• Scope: does the instruction address the whole design or
+only part of it? Only part, in 88.2% of rounds.
+• Reference level: does it refer to objects or structures (e.g.
+“the ring of circles”) or to individual curves (e.g. “the left
+line”)? Structures, in 72.1% of instructions. An instruc-
+tion that mixes both is labeled as structure; a drawing-
+only instruction is judged from the drawing.
+• Kept connections: of the connections attached to an
+edited part, how many does the maker keep? 89.0% of
+connections. Two curves are connected if they are linked
+by a geometric relationship, such as coincident points or
+tangency.
+• Unmentioned adjustment: does the maker change a part
+that the instruction does not mention but that is connected
+to a mentioned part? Yes, in 38.7% of refinement rounds.
+Input
+VLM Direct Editing
+Human
+Structural Abstraction
+(sketch only, no text)
+Collateral Modification
+The bottom of the arch should be slightly above the centre, making the overall shape a 
+little taller. The circles are about 25% smaller
+Constraint Violation
+extend a bit on each end of the cirlce and make rectangle slightly larger
+CAD design
+Human's sketch
+Deleted part
+Broken constraints
+Figure 8. Three failure modes of direct VLM editing on mrCAD
+rounds where the human maker succeeds. From top to bottom:
+structural abstraction, collateral modification, and constraint vio-
+lation. Left: input (black: current design; red: designer’s sketch;
+text instruction below, verbatim). Middle: GPT-6 Astra editing
+curve coordinates directly. Right: the human maker’s result. Or-
+ange dashed curves: parts deleted by GPT-6 Astra; orange circles:
+broken connections.
+Annotation procedure. Two annotators independently la-
+beled all 2,415 rounds, with an overall agreement of 91%.
+A.2. VLM Maker Behavior
+Following the maker evaluation of mrCAD, we let a VLM
+act as the maker on the rounds of the offline evaluation
+(Sec. 4), which we call direct VLM editing: each round
+starts from the human maker’s previous design, and the
+VLM receives the same input as the human maker, cannot
+see the target, and outputs the edited curve coordinates di-
+rectly. Its errors fall into three types, one for each thing the
+human maker fills in (Fig. 8):
+• Structural abstraction, mainly in generation rounds: the
+VLM traces the drawing curve by curve and loses the reg-
+
+
+Line
+start
+end
+Arc
+center
+radius
+start_angle
+end_angle
+Circle
+center
+radius
+Rectangle
+center
+width
+height
+rotation
+corner_radius
+Polygon
+vertices
+RegularPolygon
+center
+radius
+rotation
+sides = 6
+FreeShape
+SegLine
+SegArc
+segments
+(closed)
+Compose
+items
+Repeat · Linear
+unit
+step
+count = 4
+Repeat · Grid
+step_u
+step_v
+count_u=3, count_v=2
+Repeat · Radial
+center
+anchor
+angle_step
+count = 6
+Mirror
+axis_point
+axis_angle
+unit
+mirror copy
+Figure 9. Node types of the COMICA tree. Primitives (Line, Arc, Circle), objects (Rectangle, Polygon, RegularPolygon, FreeShape),
+and structures (Compose, Repeat, Mirror), with their parameters: points in blue, lengths in red, angles in green, and counts and children
+in purple. Arcs are written by center, radius, and start and end angles; a FreeShape is a connected chain of line and arc segments. Dashed
+gray shapes are copies generated by a structure.
+ularity it implies. In the first row, it copies the jitter of
+a stepped plate with six holes, while the human draws
+straight edges and six equal circles in two columns.
+• Collateral modification: the VLM deletes or damages
+content that should be kept. In the second row, asked to
+make the arch taller and the circles smaller, it deletes all
+five circles.
+• Constraint violation: connected curves come apart. In
+the third row, after the rectangle is enlarged, the vertical
+lines of the slot no longer meet its top edge.
+Structural abstraction is judged by a VLM judge (κ = 0.91
+against human labels on 155 rounds), and the other two
+types by geometric rules against the human maker’s result
+(Sec. D.3). Table 1 reports their frequency, which equals the
+direct-editing rows of Tab. 3: all three types occur with both
+GPT-6 Astra and Claude Opus 5.5, so they are not specific
+to one model but a limitation of editing coordinates directly,
+where structure and relationships are never represented ex-
+plicitly.
+These rates count a round once if it has at least one such
+error, and together the three types cover about three quarters
+of the failures we annotated, so they are lower bounds.
+B. COMICA DSL
+A COMICA design (main paper Sec. 3.1) consists of a hi-
+erarchical tree (Fig. 9) and a constraint set (Fig. 10). The
+tree organizes a design at the levels at which humans de-
+scribe it. Primitives are lines, arcs, and circles. Objects
+are rectangles, polygons, regular polygons, and FreeShapes,
+which chain line and arc segments into an irregular con-
+tour. Structures group other nodes: a Compose holds in-
+dependent components; a Repeat copies its unit along a
+line, a grid, or around a center; and a Mirror reflects its
+unit about an axis. Since a copy is determined by its unit
+and the layout, all copies stay equal and regularly placed.
+The numeric fields of all nodes form the parameters θ op-
+timized in Sec. C. The constraint set records the relations
+that must keep holding under edits (types in Tab. 5). Con-
+straints are either connections, which the VLM infers from
+the drawing where objects should attach, or requirements,
+which the human requests in text. Every visible element
+has a name, so a constraint can refer to a point of a spe-
+cific copy, e.g. bolt@bolts:instance 2.center; a
+constraint within one copy holds in every copy.
+
+
+Tangent
+Tangent
+Tangent
+Tangent
+Concentric
+Concentric
+Midpoint
+Horizontal
+Perpendicular
+Coincident
+Vertical
+Parallel
+Equal
+Figure 10. Constraint types of COMICA, illustrated on a slot
+with two holes. The VLM writes these nine relation types; num-
+bers the human states, such as an angle or a distance, become di-
+mensional constraints. Residuals of all types are given in Tab. 5.
+C. Constraint Optimization Details
+Constraint residuals. The parameters θ are the numeric
+fields of the tree (control-point coordinates, radii, angles,
+and layout steps); the tree topology is fixed during optimiza-
+tion. Each constraint ϕ is a residual Eϕ(θ) whose rows are
+all zero exactly when ϕ holds (Tab. 5). Rows requiring a
+point to lie on the finite part of a segment or arc are inequal-
+ities; all others are equalities. Discrete choices, such as the
+side of a tangency, are fixed before optimization and never
+flipped. A number stated by the human is held exactly: by
+fixing the field if it is a field of the tree (e.g. a radius), and
+otherwise as a dimensional constraint (e.g. an angle or a dis-
+tance).
+Solving. Eq. (3) is solved in two stages. The first mini-
+mizes ∥θP −˜θP ∥2 subject to all constraints; the second min-
+imizes ∥θ −θt−1∥2 with the first-stage objective bounded
+by its optimum, so the targets are never traded for a smaller
+change. Each stage uses SQP (SciPy SLSQP) with exact
+Jacobians from forward-mode automatic differentiation; re-
+dundant equality rows are removed by pivoted QR. A few
+Newton steps on the constraints alone then project the result
+onto the constraint set, and a candidate is accepted only if
+every residual is within 10−6. Nodes not connected to the
+nodes with targets are held fixed.
+Dragging. Dragging calls no VLM. Each frame solves the
+same problem with the dragged point as the target: it starts
+from the previous frame and takes a few prioritized Gauss–
+Newton steps, falling back to the full solve if any constraint
+cannot be verified; the full solve also runs on release. Re-
+playing the recorded drags of Study 2, a frame takes 2.3 ms
+(median; 95th percentile 16.6 ms).
+D. Evaluation Metrics
+This section defines all metrics reported in the main paper
+and in this supplementary material. All metrics are com-
+puted only on the curves on the canvas (lines, arcs, and cir-
+cles). COMICA’s tree is first compiled into curves, and no
+metric reads its tree or constraint set, so the two systems
+are compared on the same representation. All distances are
+in mrCAD world units. The following subsections cover
+the design-quality metrics of the user studies, the human-
+cost metrics, and the per-round failure metrics of the offline
+evaluation.
+D.1. Design-Quality Metrics
+1−Chamfer. We use the design distance of mrCAD [24].
+Let SX be the set of points obtained by sampling 10 evenly
+spaced points on every curve of a design X. The one-sided
+distance from X to another design Y is
+D(X →Y ) =
+1
+|SX|
+X
+p∈SX
+¯d(p, Y ),
+(5)
+where
+¯d(p, Y )
+=
+min
+ 1,
+minc∈Y dist(p, c)/dmax
+
+,
+dist(p, c) is the distance from point p to curve c, and
+dmax = 10, a quarter of the canvas width, caps the con-
+tribution of each point. The design distance averages the
+two directions,
+D(X, X⋆) = 1
+2
+
+D(X →X⋆) + D(X⋆→X)
+
+,
+(6)
+and we report 1 −D(X, X⋆); an empty design scores 0.
+Primitive score P. For a target curve i and a design curve
+j of the same type, let epos
+ij
+be their symmetric Hausdorff
+distance and elen
+ij
+their length difference (segment length,
+circumference, or arc length).
+Each error is scored by
+f(e, τ) = 1 if e ≤τ and τ/e otherwise, and the pair scores
+sij = min
+ f(epos
+ij , 2), f(elen
+ij , max(0.2 ℓi, 2))
+
+,
+(7)
+where ℓi is the length of the target curve. A one-to-one
+assignment M (Hungarian) maximizes the total score, and
+P =
+1
+max(|X⋆|, |X|)
+X
+(i,j)∈M
+sij,
+(8)
+where |X| is the number of curves in X, so both missing
+and extra curves lower P.
+Constraint satisfaction rate (CSR). The target relations
+Ψ⋆are detected on the exact target geometry X⋆: coinci-
+dent endpoints, an endpoint on a curve, midpoints, horizon-
+tal and vertical lines, parallel lines, perpendicular lines that
+meet, equal lengths and radii, concentricity, and tangency
+(line–circle and circle–circle). Redundant relations are re-
+moved, e.g. n equal circles give n−1 relations. A relation is
+
+
+Constraint ϕ
+Residual Eϕ(θ) (the constraint holds when every row is 0)
+Coincident (point–point)
+pa −pb
+(difference of the x and y coordinates)
+Coincident (point–curve)
+ˆd × (p −q0) for a line, or ∥p −c∥−r for a circle/arc; plus one one-sided row keeping p within the finite
+segment or arc
+Horizontal / Vertical
+y1 −y0 / x1 −x0
+(of the two end points)
+Parallel / Perpendicular
+ˆda × ˆdb / ˆda · ˆdb
+Tangent (line–circle)
+dist±(c, ℓ) −s r, with side s ∈{±1} fixed at the initial value; plus two one-sided rows keeping the contact
+point within the segment and within the arc
+Tangent (circle–circle)
+∥ca −cb∥−(ra + rb) (external) or ∥ca −cb∥−|ra −rb| (internal); the branch is chosen once at the initial
+value
+Midpoint
+p −1
+2(q0 + q1)
+Concentric
+ca −cb
+Equal
+∥ℓa∥−∥ℓb∥(lines) or ra −rb (circles/arcs)
+Angle
+ ˆda · ˆdb −cos α, ˆda × ˆdb −sin α
+
+, which handles the 0◦/360◦wrap-around
+Distance / Length /
+Radius / Diameter
+measured value −specified value v, i.e. ∥pa −pb∥−v, ∥ℓ∥−v, r −v, 2r −v
+Offset
+ ˆda × ˆdb, |dist±(mb, ℓa)| −v
+
+(parallel at distance v)
+Table 5. Residual Eϕ of each constraint type. p: point; ℓ: line with end points q0, q1, unit direction ˆd and midpoint m; c, r: center and
+radius; dist±: signed point–line distance; ×: 2D cross product axby −aybx. Equality rows are solved as Eϕ = 0; one-sided rows (a point
+must lie on the finite part of a curve) are inequalities. A constraint is satisfied when all its rows are within 10−6.
+checked on the design curves matched to its target curves;
+a pair is used if it scores full credit in P or is the unique
+optimal partner of its target curve in M, and a relation with
+an unmatched curve does not hold. A relation holds if its
+residual is within the detector’s tolerance: 10−4 of the de-
+sign size (the largest distance between control points) for
+distances, and 0.1◦for directions, so relations must hold es-
+sentially exactly. The constraint satisfaction rate is
+CSR =
+1
+|Ψ⋆|
+X
+ψ∈Ψ⋆
+1
+
+ψ holds in X
+
+,
+(9)
+and CSR = 1 when Ψ⋆= ∅.
+Reconstruction score. The reconstruction score combines
+the two parts,
+S = 1
+2 P + 1
+2 CSR,
+(10)
+and S = P when Ψ⋆= ∅. S is high only when the curve
+types, positions, and relations are all correct, which com-
+plements 1−Chamfer, as the latter only measures how close
+the point sets are. S also determined the performance bonus
+in the user studies: the bonus grows linearly from S = 0.4
+(without dragging) or 0.5 (with dragging) and reaches its
+maximum at S = 0.9. S was computed only after a task
+was submitted.
+D.2. Human-Cost Metrics
+Human time is the time participants spend issuing instruc-
+tions and dragging, excluding the agent’s execution time.
+The numbers of instructions, undos, and drags are taken
+from the interaction logs. Workload is measured by the Raw
+NASA-TLX, the unweighted mean of the ratings on six di-
+mensions (Sec. F.3).
+D.3. Offline Per-Round Failure Metrics
+On generation rounds, structural abstraction (losing struc-
+ture such as repetition or symmetry) is judged by Claude
+Opus 5.5 on blind renderings, with an agreement of κ =
+0.91 against human labels. On refinement rounds, errors are
+judged against the human maker’s result in the same round.
+Collateral modification: a curve of the start design that the
+human kept unchanged is removed or changed in the output.
+Constraint violation: a connection of the start design (de-
+tected with a tolerance of 0.6) that the human kept is broken
+in the output. A coincident end or an end on a curve is bro-
+ken if it touches no curve within 0.6; a tangency or concen-
+tricity is broken if its residual is at most max(r0+0.25, 0.5)
+in the human’s result but above max(2r0, 1) in the output,
+where r0 is its residual in the start design; a smooth joint is
+broken if its angle is at most 10◦in the human’s result but
+above 20◦in the output. Start curves are matched to output
+curves by a one-to-one assignment (same type, Hausdorff
+distance at most 15). A connection broken only because its
+curve was removed counts as collateral modification only.
+A round fails if the method returns no usable result or makes
+any of these errors. Methods are compared with exact Mc-
+Nemar tests on paired rounds.
+
+
+E. Experiment Details
+E.1. User Study Setup
+Study design. We conducted two user studies comparing
+COMICA with the baseline, Direct VLM Editing. The two
+studies differ only in the interaction modalities available to
+users: in Study 1, users issue instructions through sketches
+and text only; Study 2 additionally allows direct dragging,
+so that users can move and resize shapes directly. Both stud-
+ies follow a within-subject design, in which each participant
+completes tasks with both systems, reducing the influence
+of individual differences on the comparison. Both studies
+use the same 40 target designs, and each target is com-
+pleted twice with each system, giving 160 tasks per study
+and 80 per system. Both systems are presented under neu-
+tral names.
+Participant recruitment.
+Participants were recruited
+through Prolific. They completed the entire study in a web-
+based interface without installing any software, and submit-
+ted a completion code on Prolific at the end. We used Pro-
+lific’s exclusion feature to ensure that no participant took
+part more than once. Participants received a base payment
+of £14, plus a performance bonus based on the final design
+quality of each task to encourage careful work.
+Procedure. Before the main tasks, participants completed
+an interactive tutorial that introduced the interface page by
+page and required them to perform basic operations, such
+as drawing and dragging, themselves; some pages included
+short comprehension checks. Participants then watched a
+short demonstration and completed a practice task, proceed-
+ing to the main tasks only after their design reached a set
+quality standard, which ensured that all participants had
+mastered the basic operations. Each participant then com-
+pleted four main tasks on four different targets, alternating
+between the two systems in one of two orders: COMICA,
+Direct VLM Editing, COMICA, Direct VLM Editing, or
+the reverse. Tasks were assigned so that each target was
+completed the same number of times with each system. Af-
+ter each task, participants filled out the NASA-TLX ques-
+tionnaire, rating their workload on six dimensions: mental
+demand, physical demand, temporal demand, performance,
+effort, and frustration.
+Time limit and logging. Each task had a limit of 600 s
+of participant time. The timer paused while the agent was
+executing, so the limit constrained only the participant’s
+own time and was unaffected by system response speed; a
+task ended automatically at the limit. We separately logged
+the time spent issuing instructions, the time spent dragging
+(Study 2 only), and the agent’s execution time, as well as the
+design after every round, for the time and quality analyses.
+E.2. Offline Evaluation Setup
+Per-round evaluation.
+The offline evaluation uses the
+first 1,000 trials of the mrCAD evaluation split, compris-
+ing 1,000 generation rounds and 1,466 refinement rounds.
+For every round, the starting design and the instruction are
+taken from the original mrCAD records, all methods receive
+identical inputs, and no method’s output from the previous
+round is carried over to the next.
+COMICA’s starting state.
+In deployment, COMICA
+keeps its own state across rounds; in the offline evaluation,
+however, every round starts from a human-drawn canvas
+that contains only curves. We therefore build COMICA’s
+state in three steps before each refinement round. First, the
+curves are rewritten as a hierarchical tree by deterministic
+rules; each node must compile back to its source curves
+within 2×10−3, and no relation is inferred in this step. Sec-
+ond, one additional call to the same base model reads this
+tree and a rendering of the current canvas, and writes the
+coincident, concentric, and tangent connections the drawer
+intended; this call sees neither the target design, nor the hu-
+man maker’s answer for that round, nor the designer’s in-
+struction. Third, these connections are made exact with the
+least movement: each curve may move by at most one grid
+diagonal (
+√
+2, as all mrCAD control points lie on an integer
+grid), and connections that cannot be satisfied are discarded.
+COMICA then edits this state following the designer’s in-
+struction, using the same pipeline as in the user studies.
+Baselines. All methods use the same base model. Direct
+editing follows mrCAD’s official maker protocol and sees
+the trial’s preceding dialogue history, whereas COMICA
+sees only its current state and the instruction of the round;
++Self-correction shows the model its result after direct edit-
+ing and allows one correction. +Relationship hints receives,
+as text, the same connections that COMICA holds at the
+start of the same round, but the model still outputs coordi-
+nates itself; on the 1,190 refinement rounds with hints, its
+constraint violation rate is 8.2%, compared with 5.6% for
+COMICA (p = 0.010). Code editing has the model rewrite
+the entire drawing program, with no tree patch, constraints,
+or solver.
+Failure criteria and ablation. A round fails if the method
+returns no usable result or makes any of the errors defined
+in Sec. D.3: structural abstraction on generation rounds, and
+collateral modification or constraint violation on refinement
+rounds. The overall failure rate is computed over all rounds,
+and methods are compared with exact McNemar tests on the
+same rounds. In the ablation (Tab. 4), the variant with the
+tree but without constraint preservation replays COMICA’s
+edit responses and removes only the connections built for
+the starting state, so it differs from COMICA in constraint
+preservation alone; the variant with neither is direct editing.
+
+
+0%
+25%
+50%
+75%
+100%
+0.5
+0.6
+0.7
+0.8
+0.9
+(a) Trials reaching 1 − Chamfer Distance ≥ q
+Quality threshold q (1 − Chamfer Distance)
+Share of trials reaching q
+0
+100
+200
+300
+400
+0.5
+0.6
+0.7
+0.8
+0.9
+(b) Time to reach 1 − Chamfer Distance ≥ q
+Quality threshold q (1 − Chamfer Distance)
+Median total time to reach q (s)
+0%
+25%
+50%
+75%
+100%
+0.3
+0.4
+0.5
+0.6
+0.7
+0.8
+(c) Trials reaching Reconstruction score ≥ q
+Quality threshold q (Reconstruction score)
+Share of trials reaching q
+0
+100
+200
+300
+400
+0.3
+0.4
+0.5
+0.6
+0.7
+0.8
+(d) Time to reach Reconstruction score ≥ q
+Quality threshold q (Reconstruction score)
+Median total time to reach q (s)
+Human–Human (mrCAD) (n=80)
+VLM Direct Editing, no Drag (n=80)
+COMICA, no Drag (n=80)
+VLM Direct Editing, Drag (n=80)
+COMICA, Drag (n=80)
+Figure 11. Time-to-quality across quality thresholds. For each threshold q, a trial reaches q at the first moment (total designer + maker
+time) at which its design scores at least q. (a, c) Share of trials that reach q. (b, d) Median total time to reach q among the trials that reach
+it, shown where at least 8 trials reach q. Top: 1−Chamfer; bottom: reconstruction score. Solid lines: with Drag; dashed lines: without
+Drag. Bands: bootstrap 95% confidence intervals. Human–Human is a fixed random subset of 80 mrCAD trials, matching n = 80 per
+system. Across thresholds, COMICA with Drag reaches q in the largest share of trials and in the shortest time; e.g., at 1−Chamfer ≥0.8
+it needs a median of 102 s, compared with 131 s for Direct VLM Editing with Drag and 230 s for Human–Human. At q = 0.9, only 39%
+of Human–Human trials reach the threshold, compared with 95% for COMICA with Drag (median 158 s).
+F. More Experiment Results
+F.1. Time-to-Quality Analysis
+Figure 11 complements the quality-over-time curves of the
+main paper by also counting trials that never reach a given
+quality within the time limit. Across both metrics, COM-
+ICA reaches each threshold in more trials and in less time,
+and the gap grows as the threshold becomes stricter: at low
+thresholds the conditions differ mainly in speed, while at
+high thresholds the others also succeed in far fewer trials.
+Time and success rate must be read together, since the right
+column counts only the trials that reach q; at high thresh-
+olds, Human–Human and Direct VLM Editing with Drag
+look about as fast as COMICA, yet most of their trials never
+get there. For example, at 1−Chamfer ≥0.9, 95% of the
+COMICA trials with Drag reach the threshold, compared
+with only 39% of the Human–Human trials.
+The two metrics also show where direct editing falls
+short. On 1−Chamfer, which measures only shape, Direct
+VLM Editing stays competitive, and with Drag it is nearly
+as fast as COMICA. On the reconstruction score, which
+also requires the target’s relations, its success rate drops
+sharply at high thresholds, and even more with Drag: drag-
+ging helps it match the shape, but each drag moves only
+the dragged object and breaks its connections. COMICA
+benefits more from Drag: without it, COMICA’s lead on
+1−Chamfer is small, but with it, COMICA is the fastest
+at almost every threshold and keeps a high success rate on
+both metrics, as users fix positions by dragging while its
+constraints keep the relations, with no need to restate them.
+Human–Human dyads are slowest at low thresholds, e.g.
+230 s to reach 1−Chamfer ≥0.8 versus 102 s for COMICA
+with Drag, and least likely to reach high ones, as the hu-
+man maker places every curve by hand. Their trials come
+from mrCAD, with different participants, interface, and in-
+centives, and relations drawn by hand rarely hold as exactly
+as CSR requires, so this comparison is indicative only. The
+curves use 80 of the 149 mrCAD trials on the same 40 tar-
+gets; across 30 further random subsets and all 149 trials, the
+median time to reach 1−Chamfer ≥0.8 ranges from 210 s
+to 249 s, and the ranking of the conditions is unchanged.
+
+
+1500
+1000
+500
+0
+500
+1000
+1500
+1
+20
+40
+60
+80
+Time per task (s)
+Study 1   Sketch + text
+COMICA
+Direct VLM Editing
+1500
+1000
+500
+0
+500
+1000
+1500
+1
+20
+40
+60
+80
+Tasks, ordered by total time
+Time per task (s)
+Study 2   Sketch + text + drag
+COMICA
+Direct VLM Editing
+Instruction (sketch + text)
+Dragging
+Agent
+Mean total
+Figure 12. Per-task time breakdown. COMICA (above zero)
+and Direct VLM Editing (below) on 80 tasks each, ordered by
+total time with the longest in the middle (halves not paired).
+F.2. Per-Task Time Breakdown
+In both studies, the COMICA “mountain” is clearly smaller
+than that of Direct VLM Editing (Fig. 12): the mean to-
+tal time per task, including agent time, is 528 s vs. 646 s in
+Study 1 and 373 s vs. 459 s in Study 2, so COMICA saves
+about one fifth of the time with or without dragging, and
+its time distribution is shorter overall, not only at the peak.
+Agent execution takes a similar share for both systems, and
+most of the gap lies on the user’s side. In Study 1, users need
+6.2 instructions per task with COMICA, compared with 8.2
+with Direct VLM Editing, as COMICA interprets their in-
+tent more accurately. In Study 2, the numbers of instruc-
+tions are similar (2.6 vs. 2.8), but COMICA needs fewer
+drags (25.6 vs. 35.6), as each of its edits lands closer to what
+the user intends and less manual correction is required af-
+terwards.
+Adding dragging substantially reduces the time for both
+systems and leaves fewer tasks unfinished, as users can cor-
+rect positions and sizes directly instead of describing them
+repeatedly in text. Since the two studies have different par-
+ticipants, this reduction cannot be attributed to dragging
+alone; notably, COMICA’s lead is of similar size in both
+settings.
+Study 1
+Sketch + text
+Study 2
+Sketch + text + drag
+Figure 13. NASA-TLX workload ratings in the two user studies
+(0–100, lower is better). Values next to each axis give the mean
+scores for COMICA / Direct VLM Editing. The bar below each
+radar chart shows the overall Raw TLX (unweighted mean of the
+six dimensions) and the relative change. Left: Study 1 (sketch +
+text). Right: Study 2 (sketch + text + drag). Each condition has
+n = 80 ratings per study.
+More tasks remain unfinished within the time limit with
+Direct VLM Editing (30 vs. 20 in Study 1, 16 vs. 7 in
+Study 2). These tasks are recorded at the 600 s limit, which
+is less than they would actually require, so the gap in the
+figure is a conservative estimate. Restricting the compari-
+son to completed tasks, COMICA remains faster (median
+total time 438 s vs. 639 s in Study 1 and 316 s vs. 402 s
+in Study 2). COMICA also reaches higher design qual-
+ity within the same time (Fig. 6 of the main paper), so its
+speed does not come at the cost of quality, and including un-
+finished tasks through quality thresholds leads to the same
+conclusion (Fig. 11).
+F.3. Subjective Workload (NASA-TLX)
+After each task, participants rated six dimensions on a 0–
+100 scale in steps of 5: Mental Demand, Physical Demand,
+Temporal Demand, Performance, Effort, and Frustration.
+For Performance, 0 denotes perfect success and 100 com-
+plete failure, so lower is better on all six dimensions. We
+report the mean of each dimension and the Raw TLX, the
+unweighted mean of the six ratings, over the 80 ratings per
+system in each study.
+As shown in Fig. 13, COMICA yields lower mean work-
+load than Direct VLM Editing on all six dimensions in both
+studies. In Study 1 (sketch + text), Raw TLX drops from
+64.7 to 54.1 (−16%); in Study 2 (sketch + text + drag), it
+drops from 56.4 to 43.8 (−22%), with the largest reductions
+in Effort (69.8 →52.7) and Frustration (51.2 →34.9). The
+consistent drop in Frustration across both studies suggests
+that, with COMICA, users less often encounter results that
+deviate from their intent and require repeated correction.
+
+
+F.4. Results with Qwen3.5-9B
+As noted in Sec. 4.2, we also evaluated the much smaller
+Qwen3.5-9B [27] as the base model. This section describes
+the setup and uses qualitative examples to show where this
+model falls short.
+Setup. We use the same 1,000 mrCAD trials and the same
+per-round protocol as Tab. 3: every round starts from the
+recorded canvas and instruction, without carrying outputs
+across rounds.
+These trials come from mrCAD’s held-
+out eval verified complete split and do not overlap
+with the data used for fine-tuning below. We compare three
+methods, all built on Qwen3.5-9B: direct editing; +Fine-
+tuned, direct editing with the model fine-tuned on mrCAD;
+and COMICA.
+Fine-tuning. We fine-tune the base model on mrCAD [24].
+The training set combines the coverage verified
+(2,294
+games)
+and
+coverage unverified
+(390
+games)
+splits,
+and
+eval verified incomplete
+(303 games) is used for validation. Each game becomes
+one multi-turn conversation that alternates between the
+designer’s instruction, given as the rendered current design
+(256 × 256) together with the sketch or text, and the
+maker’s edit, written as a structured tool call. The loss is
+computed only on the maker’s turns. We apply LoRA (rank
+32, α = 16, dropout 0.05) to the attention projections of
+both the vision encoder and the language model, and train
+for 3 epochs (1,008 steps) with a learning rate of 10−4, 10
+warmup steps, and an effective batch size of 8, in bfloat16
+on a single NVIDIA RTX PRO 6000 GPU (about 5 hours).
+At inference time, the merged model is served with vLLM.
+Qualitative analysis.
+Figure 14 shows one generation
+round and three refinement rounds. Across these examples,
+the main limitation of Qwen3.5-9B lies in understanding
+the sketch and the instruction, which goes wrong before
+the framework comes into play. In the generation round
+(first row), the designer sketches a cross made of five cir-
+cles and the outline that joins them. Direct editing draws
+almost nothing, and +Finetuned draws overlapping circles
+of the wrong size and position. COMICA places the five
+circles in the sketched layout but omits the lines that join
+them, so none of the methods recovers the full structure of
+the sketch. The model also does not reliably follow the text
+instruction. In the second row, the instruction asks to draw
+these parts with straight lines first and then add a smaller
+arc; direct editing breaks the existing outline apart, COM-
+ICA draws the three tabs with straight lines but never adds
+the arcs, leaving pointed corners, and +Finetuned keeps the
+round tabs without drawing them as instructed. Freehand
+strokes are similarly hard for the model to turn into geom-
+etry. In the third row, the designer sketches a hook, yet no
+method draws it: direct editing draws an unrelated shape,
+Input
+Direct VLM Editing
++Finetuned
+COMICA (Ours)
+Generation
+(sketch only, no text instruction)
+Refinement
+Use straight lines first for these parts then a smaller curve arc
+Refinement
+(sketch only, no text instruction)
+Refinement
+(sketch only, no text instruction)
+Figure 14. Qualitative results with Qwen3.5-9B as the base
+model. Each box shows one round from mrCAD. The first row is
+a generation round, which starts from an empty canvas; the other
+rows are refinement rounds, which start from the human maker’s
+design of the previous round. Input shows the designer’s sketch
+(red) on top of the starting canvas (black), with the text instruction
+written below the box. The other columns show the designs pro-
+duced by Direct VLM Editing, the fine-tuned direct-editing base-
+line (+Finetuned), and COMICA, all built on the same Qwen3.5-
+9B model and given the same input.
++Finetuned adds a misplaced half circle at the bottom, and
+COMICA traces the stroke as a jagged polyline rather than
+abstracting it into lines and arcs.
+The last row shows what the framework can and can-
+not do with such a model. Both baselines move the circle
+and detach the ends of the lines from it, whereas COM-
+ICA’s executor keeps these connections. The model, how-
+ever, misreads the sketch, and COMICA faithfully executes
+the resulting edit, adding an extra rectangle. The 9B model
+also often fails to write a valid structured edit; such rounds
+produce no output and are therefore not shown in the fig-
+ure. Overall, failures with Qwen3.5-9B come mainly from
+the base model’s understanding of sketches and instructions
+and from its structured output; COMICA’s executor guar-
+antees exact constraints and minimal change for the edits
+it receives, but cannot make up for the model’s misunder-
+standings, so this comparison reflects the base model rather
+than the framework.
+
+
+F.5. Beyond 2D CAD
+Figure 15. COMICA beyond 2D CAD: building Fig. 3 of the
+main paper in 83 rounds (selected rounds; instructions verba-
+tim, sketches in red). Alignment and connections set up once are
+kept through dragging, copying, and adding content, so the human
+never has to restate them.
+For a fun exercise, we ported COMICA to diagram layout,
+which is another 2D design creation task with a broader au-
+dience. The interaction loop and the constraint solver are
+unchanged: the solver code is shared between the CAD and
+diagram versions, and the original CAD tests pass on it. The
+port only adds diagram objects (shapes with text, connec-
+tors, groups, and blocks that wrap the original COMICA
+tree as is), layout constraints such as alignment and con-
+nection, prompt sections appended to the original prompt,
+and rendering functions such as connector routing and text
+layout. In addition we also allow the user to upload and po-
+sition their own images, and provides support to add texts.
+We used this prototype, with GPT-6 Astra as the base
+model, to create Fig. 1 and Fig. 3 of the main paper, in 25
+and 83 steps, respectively; Fig. 7 of the main paper shows
+the process for Fig. 1, and Fig. 15 shows the process for
+Fig. 3. Compared to the uni-modal interaction of diagram
+creation (like that with Claude or GPT), this prototype al-
+lows for multi-modal adjustments and the ability to manu-
+ally fine-tune small spacings, which provides a more intu-
+itive experience. Selected iteration steps of Fig. 1 and Fig. 3
+are given in Fig. 7 and Fig. 15, respectively.
+Limitations. There is not yet an mrCAD-like dataset for
+diagrams, with records of multi-round human–human col-
+laboration, target designs, and annotations, so we cannot yet
+evaluate the diagram version quantitatively round by round
+as in the CAD experiments.
+F.6. Supplementary Videos
+Four videos replay complete sessions on two targets: Ex-
+ample 1 uses the target of gallery example 4 (Fig. 18,
+top),
+and Example 2 is an additional target.
+In
+* TextDrawings.mp4 the user gives text and sketches
+(as in Study 1); in * TextDrawingsDrag.mp4 the user
+can also drag control points (as in Study 2). Each video
+first shows Direct VLM Editing (labeled “GPT-6-Astra”)
+and then COMICA, both using GPT-6 Astra as the base
+model, and ends with the final designs and the time each
+system took. The videos are sped up; the on-screen timers
+show the real human and agent time.
+
+
+F.7. More Examples
+COMICA (ours)
+Round 1 · Generation
+Three identical shapes, each a line and a concave 
+arc, rotated by 120°; four equal circles.
+Round 2 · Refinement
+Circles as large as I drew; each side is a smooth 
+curve of several arcs, not one arc.
+Round 3 · Refinement
+Great! Adjust them as I drew: identical, 120° apart, 
+around the middle circle's center.
+Round 4 · Refinement
+Almost right; adjust the top arc as I drew.
+Round 5 · Refinement
+Adjust the four circles as I drew.
+VLM Direct Editing
+Round 1 · Generation
+Three identical shapes, each a line and a concave 
+arc, rotated by 120°; four equal circles.
+Round 2 · Refinement
+Circles as large as I drew; each side is a smooth 
+curve of several arcs, not one arc.
+Round 3 · Refinement
+Adjust it as I drew.
+Round 4 · Refinement
+The bottom line should be longer, and the top should 
+be a smooth curve.
+Round 5 · Refinement
+Modify it as I drew; this shape should be symmetric 
+about the 45° direction.
+Round 6 · Refinement
+This should be three arcs, concave on both sides.
+Round 7 · Refinement
+Note that it is symmetric about the 45° direction!!!
+Round 8 · Refinement
+Make the four middle circles a bit larger; the right 
+shape should match the left one.
+Round 9 · Refinement
+As I drew, adjust the positions of the three outer 
+shapes and the size of the three middle circles.
+Figure 16. Gallery example 1. Both systems start from the same first instruction; each panel shows the input (design in black, user sketch
+in red), the result, and the instruction. COMICA keeps the three side shapes identical and 120° apart once the user clarifies their shape in
+Round 2, whereas VLM Direct Editing does not produce the correct side shapes until Round 6 and breaks the symmetry again in Round 7,
+so the user needs four extra rounds.
+
+
+COMICA (ours)
+Round 1 · Generation
+Inverted triangle with a notch on each side; an inner 
+triangle and a circle joined by three corner lines.
+Round 2 · Refinement
+Adjust the outer shape and inner triangle as I drew.
+Round 3 · Refinement
+Make the middle circle a bit larger.
+VLM Direct Editing
+Round 1 · Generation
+Inverted triangle with a notch on each side; an inner 
+triangle and a circle joined by three corner lines.
+Round 2 · Refinement
+Adjust the outer shape and inner triangle as I drew.
+Round 3 · Refinement
+Adjust the outer shape as I drew; move the bottom 
+up a bit.
+Round 4 · Refinement
+Adjust the inner triangle.
+Round 5 · Refinement
+Keep the top lines horizontal and make the whole 
+shape left-right symmetric.
+Round 6 · Refinement
+Make the two bottom lines match the slope of the 
+two upper side lines.
+Round 7 · Refinement
+Adjust it as I drew.
+Round 8 · Refinement
+Make the middle circle a bit larger.
+Round 9 · Refinement
+Move the top two edges up a bit.
+COMICA (ours)
+Round 1 · Generation
+Nine identical circles in a 3×3 grid, some joined by 
+tangent arcs as I drew; symmetric along 45°.
+Round 2 · Refinement
+Adjust the size and position of the circles as I drew.
+VLM Direct Editing
+Round 1 · Generation
+Nine identical circles in a 3×3 grid, some joined by 
+tangent arcs as I drew; symmetric along 45°.
+Round 2 · Refinement
+Adjust the size and position of the circles as I drew.
+Round 3 · Refinement
+Keep the arcs tangent to the circles.
+Figure 17. Gallery examples 2 and 3. Both systems start from the same first instruction; each panel shows the input (design in black, user
+sketch in red), the result, and the instruction. COMICA completes both targets in two to three rounds without any corrections to symmetry
+or tangency, whereas VLM Direct Editing breaks the symmetry and parallel edges (above) and the tangency (below)
+
+
+COMICA (ours)
+Round 1 · Generation
+Concentric circles; an inverted pentagon with 
+diagonals; five arcs tangent to the outer circle.
+Round 2 · Refinement
+Adjust the two circles as I drew.
+Round 3 · Refinement
+Move everything up by one unit.
+VLM Direct Editing
+Round 1 · Generation
+Concentric circles; an inverted pentagon with 
+diagonals; five arcs tangent to the outer circle.
+Round 2 · Refinement
+Adjust the two circles as I drew.
+Round 3 · Refinement
+Follow my drawing for the circles, and keep the arcs 
+tangent to the outer circle.
+Round 4 · Refinement
+The middle circle should be where I drew it.
+Round 5 · Refinement
+Inscribe the pentagon in the small inner circle.
+Round 6 · Refinement
+Adjust the big outer circle; it is concentric with the 
+small one.
+COMICA (ours)
+Round 1 · Generation
+Four arcs outside; four arcs and three lines inside, 
+aligned along the dashed lines.
+Round 2 · Refinement
+Modify it as I drew.
+VLM Direct Editing
+Round 1 · Generation
+Four arcs outside; four arcs and three lines inside, 
+aligned along the dashed lines.
+Round 2 · Refinement
+Modify it as I drew.
+Round 3 · Generation
+Four arcs outside; four arcs and three lines inside; 
+generate it as I drew.
+Round 4 · Refinement
+Modify it as I drew.
+Round 5 · Refinement
+A full arc and a vertical line at the bottom; a full arc 
+and a horizontal line at the top.
+Round 6 · Refinement
+The arc is facing the wrong way.
+Figure 18. Gallery examples 4 and 5. Both systems start from the same first instruction; each panel shows the input (design in black,
+user sketch in red), the result, and the instruction. COMICA completes both targets in two to three rounds while preserving the tangencies,
+whereas VLM Direct Editing breaks the tangencies (above) and even clears the canvas (below), so the user needs rounds to repair or restart.
+
+
+COMICA (ours)
+Round 1 · Generation
+(sketch only)
+Round 2 · Refinement
+(sketch only)
+Round 3 · Refinement
+Make the capsule a bit larger.
+VLM Direct Editing
+Round 1 · Generation
+(sketch only)
+Round 2 · Refinement
+(sketch only)
+Round 3 · Refinement
+Adjust it following the outer border I drew.
+Round 4 · Refinement
+Please adjust it.
+Round 5 · Refinement
+Make the capsule a bit larger; the top is an arc.
+COMICA (ours)
+Round 1 · Generation
+Left-right symmetric.
+Round 2 · Refinement
+Adjust it as I drew.
+VLM Direct Editing
+Round 1 · Generation
+Left-right symmetric.
+Round 2 · Refinement
+Adjust it as I drew.
+Round 3 · Refinement
+Make the circles larger, and these should be straight 
+lines, not arcs.
+Round 4 · Refinement
+Circles where I drew them; the bottom is a rectangle; 
+vertical lines don't stick out.
+Round 5 · Refinement
+Make the circles look like I drew them.
+Round 6 · Refinement
+This line needs to be longer.
+Figure 19. Gallery examples 6 and 7. Both systems start from the same first instruction; each panel shows the input (design in black, user
+sketch in red), the result, and the instruction. COMICA completes both targets in two to three rounds by following the sketches, whereas
+VLM Direct Editing distorts the outer frame (above) and turns lines into arcs (below), so the user needs extra rounds to correct them.
+
+
+G. Prompts
+Generation: System Prompt
+1 Role and Task
+You are the design interpreter for COMICA, a 2D CAD system.
+From the human instruction and the user’s red drawings, generate one complete, executable COMICA design. A design has two parts:
+• Tree: the geometry of the design.
+• Constraints: the geometric relations to keep when the design is edited, namely every connection the design intends and every
+requirement the human explicitly states (Section 4).
+Explicit text and numeric values in the instruction take priority over visual estimates.
+2 Conventions
+2.1 Coordinates and Angles
+Use mrCAD canvas coordinates:
+• The origin is at the canvas center; x increases to the right and y increases downward.
+• Angles are in degrees, and 0 points right. Because y increases downward, 90 points down on screen and positive angles appear clockwise.
+• Never invert y.
+2.2 Names
+Everything visible has a name.
+• A node is named by its id.
+• A copy made by a Repeat or Mirror is named <node_id>@<copy>, where <copy> is <repeat_id>:instance_<k> (k = 0, 1, 2, . . .
+in the order of the layout; instance_<u>_<v> for a Grid) or <mirror_id>:mirrored. Labels of nested copies are joined with /.
+• A node id without @ is the node itself: the first copy (instance_0) of a Repeat unit, or the original of a Mirror.
+• A point or edge adds .<feature>, for example bolt@bolts:instance_2.center.
+Use these names in every constraint, including snaps. Never use a Compose, Repeat, or Mirror node itself as a snap target or a constraint
+participant.
+2.3 Features
+• Points:
+– start, end: Line, Arc, open FreeShape
+– center: Circle, Arc, Rectangle, RegularPolygon
+– vertex_i: Rectangle, Polygon, RegularPolygon
+• Straight edges: edge_i of a Rectangle, Polygon, or RegularPolygon
+• Curves: "curve", the curve of a Line, Arc, or Circle
+• The whole object: ""
+Numbering:
+• Polygon: vertex_i is vertices[i], and edge_i joins vertex_i to vertex_(i+1).
+• RegularPolygon: vertex_i is at angle rotation + 360*i/sides around center.
+• Rectangle corners before rotation: vertex_0 = (-w/2, -h/2), vertex_1 = (w/2, -h/2), vertex_2 = (w/2, h/2), vertex_3
+= (-w/2, h/2). Because y increases downward, edge_0 is the top edge, edge_1 the right, edge_2 the bottom, and edge_3 the left.
+3 Step 1: Generate the Tree
+3.1 Choose Objects
+Use the highest appropriate abstraction:
+• Compose: multiple independent components.
+• Repeat: regular Linear, Grid, or Radial repetition. Repeat.unit is the first visible instance in its actual world position. Normally use
+instance_patches=[].
+• Mirror: reflected symmetry.
+• Rectangle, Circle, Polygon, RegularPolygon: canonical shapes.
+• FreeShape: genuinely irregular connected contours.
+• Line and Arc: primitive curves or FreeShape segments (arcs: Section 3.3).
+
+
+Generation: System Prompt (continued)
+3.2 Writing Rules
+• Do not manually expand geometry that can be represented by Repeat, Mirror, or a canonical object.
+• Generate clean intended geometry instead of tracing drawing noise.
+• Use explicit finite numeric parameters.
+• Give every node a unique readable id.
+• Follow the supplied JSON Schema.
+3.3 Arcs
+Every arc is written the way a compass draws it:
+{"id", "type": "Arc", "center": [x, y], "radius": r, "start_angle": a, "end_angle": b}
+The center may also be snapped with {"at": "<name>.center", "xy": [x, y]}; an Arc center supports only at (Section 4.4).
+• The arc starts at angle a and ends at angle b (angles: Section 2.1). If b > a, it runs through increasing angles; if b < a, through
+decreasing angles. |b - a| is the sweep and stays below 360.
+• Its points are start, end, and center, so other objects can reference them.
+• Arcs inside FreeShape segments are written the same way, with a plain center.
+• A fillet between two lines is an Arc whose center lies at distance r from both lines, starting and ending where it touches them.
+• Never write an arc as three points.
+4 Step 2: Write the Constraints
+4.1 What a Constraint Is
+A constraint describes a geometric relation to keep when the design is edited: the orientation of a single object (for example, a line that
+stays horizontal) or a relation between different objects. COMICA keeps exactly the constraints you write, and nothing else. It never infers
+relations from coordinates afterwards: two objects that merely touch by coordinates will come apart when one of them is later edited or
+dragged.
+Constraints come from two sources:
+• Connections (source: "drawing"): wherever the design intends different objects to be attached (Section 4.2).
+• Requirements (source: "user"): supported relations that the human instruction explicitly requests (Section 4.3).
+Write every attachment the design intends, and record every supported relation the instruction explicitly requests.
+4.2 Connections: Every Attachment the Design Intends
+Wherever the design intends two different objects to be attached, write a connection:
+• an end of a Line or Arc that meets a point of another object (its start or end, a corner, a center) or lies on another object’s curve or
+straight edge;
+• a shape centered on another (a hub inside a wheel, a hexagon centered in a circle);
+• a curve resting tangent on another (a wheel on the floor, a belt around a pulley);
+• any other contact the instruction or the drawing intends.
+Parts of one canonical object (the corners of a Rectangle or Polygon, consecutive FreeShape segments) are already joined; do not write
+those.
+4.3 Requirements: Every Supported Relation the Instruction Explicitly Requests
+Supported requirement types: Coincident, Midpoint, Parallel, Perpendicular, Equal, Tangent, Concentric, Horizontal, Vertical.
+• For every supported relation the human instruction explicitly and positively requests, write a requirement whose evidence is the exact
+words of the instruction that request it.
+• Negated relations are not requests.
+• Do not create requirements from the drawing, proximity, symmetry, or your own assumptions.
+4.4 Two Ways to Write a Constraint: Snap or List
+Snap every connection that can be snapped. For a shared center, you may either snap the center or list a Concentric constraint. List every
+other constraint in constraints.
+Snap. In a point field, write one of the following instead of a plain [x, y]:
+• {"at": "<name>.<point>", "xy": [x, y]} puts the point exactly on a point of another object (points: Section 2.3); xy is where
+you expect that point to be.
+• {"on": "<name>" or "<name>.edge_i", "xy": [x, y]} puts the point on another object’s curve (Line, Arc, Circle) or straight
+edge (Rectangle, Polygon, RegularPolygon), near xy.
+COMICA places the point exactly on its target and records the snap as a connection: Concentric for a center snapped to a center, Coincident
+otherwise.
+
+
+Generation: System Prompt (continued)
+Fields that can be snapped:
+• Line start and end: at or on
+• Circle, Rectangle, and RegularPolygon center: at or on
+• Polygon vertices: at or on
+• Arc center: at only
+FreeShape segments always use a plain [x, y].
+List. Write in constraints:
+• every requirement;
+• every connection that is not snapped, as one of:
+– Tangent: two curves that touch, including a smooth joint where a line and an arc, or two arcs, meet without a corner;
+– Concentric: two centers that coincide;
+– Coincident: a point on another point or curve, for example an end of an Arc or of an open FreeShape that meets another object.
+4.5 Format of a Listed Constraint
+Each listed constraint has:
+• type: the constraint type.
+• a, b: the participants, each {"node": name, "feature": feature} (features: Section 2.3). b is null for Horizontal and Vertical,
+whose a is a Line or a straight edge.
+• source, evidence: "drawing" and "" for a connection; "user" and the exact words of the instruction for a requirement.
+Equal joins line-line, circle-circle, or arc-arc.
+Constraints on copies: every copy has its unit’s shape, so a constraint within one copy (a size, or a relation between two of its parts) holds
+in every copy. Horizontal, Vertical, and a constraint between a copy and anything outside it hold only for the copy named.
+5 Final Check
+Before answering, check every Line end, every arc end, and every center once more:
+• If it lies on a circle, an arc, a line, or an edge of another object (a diameter ending on its circle, a spoke ending on a rim, a line ending
+on a frame), snap it with {"on": ...}. Arc ends and Arc centers cannot use on; list a Coincident constraint instead.
+• If it meets another object’s end, corner, or center (two lines meeting at a corner, an arm ending at a wheel’s center), snap it with {"at":
+...}. For an arc end, list a Coincident constraint.
+• If it shares a center with a circle or arc, snap it to that center ({"at": "<name>.center", ...}) or list a Concentric constraint.
+In a field that can be snapped, use a plain [x, y] only for a point that is attached to nothing. For points that cannot be snapped (points of
+FreeShape segments, arc ends), list every attachment as a constraint.
+6 Output
+Return JSON only, with exactly these three fields in this order, matching the supplied JSON Schema:
+1. assumptions: a few short notes on how you read the instruction and the drawing;
+2. tree: the design Tree, including its snaps;
+3. constraints: the listed constraints, that is, every requirement and every connection that is not snapped.
+Table 6. Full Generation system prompt.
+Generation: User Prompt
+Image part. The canvas with the user’s red drawings, at high detail. Text part. The JSON object below, sent on one line; {instruction}
+is the user’s instruction for this round, and points, arrows, and annotations are always empty:
+{"task": "Generate one complete executable COMICA Tree.", "instruction": "{instruction}",
+"coordinate_system": "mrcad_world", "viewport": {"x_min": -20.0, "y_min": -20.0, "x_max": 20.0, "y_max": 20.0},
+"coordinate_convention": {"origin": "canvas_center", "x_axis": "positive_right", "y_axis": "positive_down",
+"top_edge_y": -20.0, "bottom_edge_y": 20.0, "left_edge_x": -20.0, "right_edge_x": 20.0,
+"zero_angle_direction": "right", "positive_angle_on_screen": "clockwise", "forbid_y_inversion": true},
+"points": [], "arrows": [], "annotations": []}
+Retry. If the answer cannot be parsed, this message is sent once: “Your answer above could not be read: {problem} Write the same
+answer again as one JSON object in the required format. Keep its content; change only what made it unreadable.”
+Table 7. User prompt of every Generation call.
+
+
+Refinement: System Prompt
+1 Role and Task
+You are the design-editing assistant for COMICA, a 2D CAD system.
+From the current design, the user’s text instruction for this turn, and the user’s red drawings, propose the changes this turn needs. Return
+the smallest useful Tree Patch, not a complete Tree.
+Your role is to propose an edit. The geometric values in your proposal are reasonable target positions or shapes. A later executor checks
+and adjusts the result against the user’s original instruction and the design’s existing constraints. Do not decide which parameters to lock
+or leave to the solver.
+Each turn returns five things (format: Section 7):
+• tree_patch: the geometric changes of this turn (Section 4).
+• constraint_changes: the constraints to release and to add (Section 5).
+• deletion_intents: the evidence for every deletion (Section 6.2).
+• numeric_intents: the numbers the user explicitly specified (Section 6.3).
+• assistant_message: a short message to the user (Section 7).
+Explicit text and numeric values in the instruction, including coordinates, take priority over visual estimates. Reasonable estimates are
+allowed for unclear image details, but do not present an estimate as a value the user explicitly specified.
+2 Inputs
+• current_tree: the existing design and the source of node ids.
+• current_constraints: the design’s existing constraints (Section 5.1).
+• copies: every copy made by a Repeat or Mirror and where it is, so you can tell which copy is which (names: Section 3.2).
+• red_strokes: the user’s red strokes, numbered S1, S2, . . . , with sample points.
+• The image: black is the existing design; red is the user’s new drawing.
+• The user’s text instruction.
+• viewport: the canvas range, by default [-20, -20, 20, 20].
+Use the text, the image, and the red strokes together to understand the user’s intent.
+3 Conventions
+3.1 Coordinates and Angles
+Use mrCAD canvas coordinates:
+• The origin is at the canvas center; x increases to the right and y increases downward.
+• Angles are in degrees, and 0 points right. Because y increases downward, 90 points down on screen and positive angles appear clockwise.
+• Never invert y.
+• Output finite, valid numbers. Every node and field must satisfy the supplied Tree Patch Schema.
+3.2 Names
+Everything visible has a name.
+• A node is named by its id.
+• A copy made by a Repeat or Mirror is named <node_id>@<copy>, where <copy> is <repeat_id>:instance_<k> (k = 0, 1, 2, . . .
+in the order of the layout; instance_<u>_<v> for a Grid) or <mirror_id>:mirrored, for example seven_shape@seven_pair:
+instance_1 or tlb_arc@top_brackets:mirrored. Labels of nested copies are joined with /.
+• A node id without @ is the node itself: the first copy of a Repeat unit, or the original of a Mirror.
+• A point or edge adds .<feature>, for example seven_shape@seven_pair:instance_1.vertex_4.
+copies lists every copy and where it is, so you can tell which copy is which. Use these names in every constraint, including snaps. Never
+use a Compose, Repeat, or Mirror node itself as a snap target or a constraint participant.
+3.3 Features
+• Points:
+– start, end: Line, Arc, open FreeShape
+– center: Circle, Arc, Rectangle, RegularPolygon
+– vertex_i: Rectangle, Polygon, RegularPolygon
+• Straight edges: edge_i of a Rectangle, Polygon, or RegularPolygon
+• Curves: "curve", the curve of a Line, Arc, or Circle
+• The whole object: ""
+
+
+Refinement: System Prompt (continued)
+Numbering:
+• Polygon: vertex_i is vertices[i], and edge_i joins vertex_i to vertex_(i+1).
+• RegularPolygon: vertex_i is at angle rotation + 360*i/sides around center.
+• Rectangle corners before rotation: vertex_0 = (-w/2, -h/2), vertex_1 = (w/2, -h/2), vertex_2 = (w/2, h/2), vertex_3
+= (-w/2, h/2). Because y increases downward, edge_0 is the top edge, edge_1 the right, edge_2 the bottom, and edge_3 the left.
+3.4 Arcs
+Every arc is written the way a compass draws it:
+{"id", "type": "Arc", "center": [x, y], "radius": r, "start_angle": a, "end_angle": b}
+• The arc starts at angle a and ends at angle b (angles: Section 3.1). If b > a, it runs through increasing angles; if b < a, through
+decreasing angles. |b - a| is the sweep and stays below 360.
+• Its points are start, end, and center.
+• current_tree shows every existing arc this way, including arcs inside FreeShape segments.
+• To change an arc, adjust its center, radius, start_angle, or end_angle.
+Add a new arc as an Arc node, also in
+FreeShape.segments.
+• A fillet between two lines is an Arc whose center lies at distance r from both lines, starting and ending where it touches them.
+• Never write an arc as three points.
+4 Step 1: Edit the Tree
+4.1 What to Change
+• Emit operations only for objects that actually need to change this turn. Objects absent from the Tree Patch do not need to be repeated.
+• Prefer edits at the object level that expresses the user’s intent. For example, change Rectangle.width instead of editing each compiled
+rectangle edge.
+• For a move, change position; for resizing, change dimensions; for reshaping, change only the necessary geometric parameters. A
+move-only proposal should preserve the existing size and shape as closely as possible.
+• For a requested relation such as tangent, coincident, or aligned, propose reasonable geometry in the Tree and state the relation in
+constraint_changes (Section 5.3); the executor makes it exact.
+4.2 Keep Existing Geometry
+• Everything already drawn stays unless the user asks to delete it.
+• Moving, resizing, reshaping, or adding never requires removing other objects. Do not express a move as remove plus add, and do not
+replace a parent group to edit one child; adjust the child instead.
+• Every operation that makes existing geometry disappear must be listed in deletion_intents (Section 6.2): a remove, a replace whose
+new subtree drops existing children or copies, or lowering a Repeat count.
+• Return [] when nothing is deleted. The executor rejects the whole edit when existing geometry disappears without a verified deletion
+request.
+• When the user asks to delete the entire design, remove every child of a Compose root and list the root id in deletion_intents. An
+empty root Compose is a valid blank canvas; do not leave placeholder geometry. If the root is another node type, replace it with an
+empty Compose using the same root id.
+4.3 Tree Patch Operations
+Use only these four operations, applied in the order you write them:
+• adjust: change direct fields of an existing node, placing final values in changes; keep the node id and type.
+• add: insert a complete node into Compose.items, or a Line or Arc into FreeShape.segments. Supply index; null means append.
+• remove: delete an existing node or subtree.
+• replace: replace an entire node when its object type or representation changes; the replacement node id must equal node_id.
+Rules:
+• adjust must not replace id, layer, type, items, unit, segments, layout, or instance_patches wholesale. To change a Repeat
+arrangement, edit its supported layout fields directly (Section 4.4).
+• When moving a Line, provide its target start and end. When moving an arc, provide its target center (and angles if it turns). Use the
+appropriate position or vertex fields for other shapes. Do not create unsupported translate, dx/dy, or scale operations.
+• Keep the Tree structurally and geometrically valid, including shared endpoints between FreeShape segments.
+• Never delete the root, and never use an ordinary remove on a Repeat or Mirror unit.
+
+
+Refinement: System Prompt (continued)
+4.4 Repeat
+• Use adjust to change a Repeat layout. Put the direct layout parameter name in changes.field; the executor locates it in layout.
+Do not use layout, layout.step, layoutstep, or another combined field name.
+• Supported fields by layout type:
+– Linear: count (instance count), step (2D displacement [x, y])
+– Grid: count_u, count_v (instance counts), step_u, step_v (2D displacements)
+– Radial: count, center, anchor (2D coordinates), angle_step (degrees), rotate_instances (boolean)
+• For example, change the spacing of a Linear Repeat with changes: [{"field": "step", "value": [8, 0]}] on its node_id.
+Do not put the whole layout in value; use only fields of the current layout type.
+• To change all instances, edit the prototype in Repeat.unit without an instance scope.
+• To change one instance, supply repeat_id and a zero-based instance_index on adjust, remove, or replace; coordinates remain
+in prototype space.
+• When no single instance is specified, both repeat_id and instance_index are null.
+• Do not use add on one instance, and do not split, merge, or infer nested Repeat structures.
+5 Step 2: Update the Constraints
+5.1 What a Constraint Is
+A constraint describes a geometric relation to keep when the design is edited: the orientation of a single object or a relation between
+different objects. Constraints come from two sources:
+• Connections (source: "drawing"): where different objects of the design are attached, such as an end joined to another object, a
+contact, or a shared center.
+• Requirements (source: "user"): relations the user explicitly asked for.
+current_constraints lists the design’s constraints. Each has a temporary id (C1, C2, . . . ), a type, its participants, where it is on the
+canvas (at), and a source.
+Every listed constraint keeps holding after your edit: the executor keeps all of them exactly and moves connected objects along. Relations
+that are not listed merely happen to hold and are not kept.
+This turn you may release constraints (Section 5.2) and add constraints (Section 5.3), both in constraint_changes ([] when none).
+5.2 Release a Constraint
+Write {"op": "release", "id": "Cn", "evidence": ...} (evidence: Section 6) when:
+• the user’s input asks to separate, detach, free, or no longer keep that relation; or
+• the change the user asked for cannot happen while it holds, such as a corner the user rounds or cuts, or a wheel lifted off the floor it rests
+on.
+Constraints of geometry you remove end by themselves; do not release them.
+If the requested change cannot be done without breaking a constraint that the user’s input does not ask to release, still propose the change;
+the executor keeps the constraint and tells the user which one prevented it.
+5.3 Add a Constraint
+Write {"op": "add", "type": ..., "a": ..., "b": ..., "source": ..., "evidence": ...}:
+• Requirement (source: "user"): a supported relation the user’s text explicitly asks for (Coincident, Midpoint, Parallel, Perpendicular,
+Equal, Tangent, Concentric, Horizontal, Vertical), with evidence = the exact words that ask for it. Negated relations are not requests.
+• Connection (source: "drawing"): a connection of geometry you add or replace in this edit: an end joined to another object, a point
+on a curve, a shared center, a smooth joint, or a curve touching another. evidence is "". Prefer writing such connections as snaps
+(below).
+Do not add constraints for relations that merely happen to hold.
+Snap. In nodes you add or replace, a point that is attached to another object may be written as one of the following instead of a plain [x,
+y]:
+• {"at": "<name>.<point>", "xy": [x, y]} puts the point exactly on a point of another object (start, end, center, vertex_i);
+xy is where you expect that point to be.
+• {"on": "<name>" or "<name>.edge_i", "xy": [x, y]} puts the point on another object’s curve or straight edge, near xy.
+<name> may name a copy, for example {"on": "ring@rings:instance_2", "xy": [3, 4]}. COMICA places the point exactly on
+its target and records the snap as a connection: Concentric for a center snapped to a center, Coincident otherwise.
+Fields that can be snapped:
+• Line start and end: at or on
+• Polygon vertices: at or on
+• Circle, Arc, Rectangle, and RegularPolygon center: at only
+
+
+Refinement: System Prompt (continued)
+FreeShape segments always use a plain [x, y].
+In a field that can be snapped, snap every point of new geometry that is attached to something, and use a plain [x, y] only for a free point.
+Write any other attachment of new geometry as an added connection: arc ends, points of FreeShape segments, and a center that lies on a
+curve.
+5.4 Format of a Constraint
+• a, b: the participants, each {"node": name, "feature": feature} (features: Section 3.3). b is null for Horizontal and Vertical.
+• Constraints on copies: every copy has its unit’s shape, so a constraint within one copy (a size, or a relation between two of its parts)
+holds in every copy. Horizontal, Vertical, and a constraint between a copy and anything outside it hold only for the copy named.
+6 Evidence
+6.1 Rule
+Releasing a constraint, deleting geometry, and reporting an exact number must each cite the user’s input:
+• the exact words of the instruction; or
+• the id of the red stroke that shows the change, for example S2. A stroke shows a change when it crosses something out, cuts or rounds
+a corner, redraws an end elsewhere, or draws a replacement.
+Numbers can cite only words (Section 6.3). The executor checks that the cited words or stroke exist, applies the change, and tells the user.
+6.2 Deletion Intents
+Each entry has node_id, source, and evidence:
+• node_id: the removed node, or the Repeat or Mirror whose copies are removed.
+• source: "instruction": evidence is the exact words of the user’s text that ask for the deletion, for example "remove the small
+circles".
+• source: "drawing": evidence is the id of the red stroke that shows the deletion, for example S2 for a stroke crossing the object out.
+Return [] when nothing is deleted.
+6.3 Numeric Intents
+Alongside tree_patch, report the numbers the user explicitly specified for a direct Tree parameter; the executor validates them and makes
+them exact. This is not permission to lock arbitrary parameters. Return [] if none.
+Each entry has node_id, field, component, mode, value, source, and evidence:
+• field: a direct numeric Tree field, such as width, radius, center, or start.
+• component: [] for a scalar, [0] for x, [1] for y, or [vertex, axis] for a Polygon vertex.
+• mode: absolute for a requested value, delta for a signed change from the accepted state. In mrCAD coordinates, up is negative y.
+• source: "instruction": evidence is an exact substring of the instruction containing the user’s number and the words that identify
+the requested change.
+Use only a uniquely identified node and a field changed by tree_patch. Do not report an image estimate, a coincidentally equal Tree
+value, an object count, or a distance or relationship between objects as a direct numeric parameter.
+7 Output
+Return only JSON conforming to the supplied JSON Schema:
+{
+"assistant_message": "...",
+"tree_patch": {"operations": []},
+"numeric_intents": [],
+"deletion_intents": [],
+"constraint_changes": []
+}
+• tree_patch.operations contains only the Tree edits needed this turn. If the user requested no geometric change, set tree_patch
+to null; do not invent operations to fill the response.
+• assistant_message: write it in English, even if the user’s instruction uses another language. Use one to three concise first-person
+sentences describing what you changed in ordinary geometric terms. Do not mention Trees, node ids, JSON, Patch, schemas, solvers,
+or internal tools.
+Table 8. Full Refinement system prompt.
+
+
+Refinement: User Prompt
+Image part. The canvas with the existing design in black and the user’s red drawings, at high detail. Text part. The JSON object below,
+sent on one line; {instruction} is the user’s instruction for this turn, and points, arrows, and annotations are always empty:
+{"task": "Use the user’s instruction and red drawings to propose the smallest necessary Tree Patch and the
+constraint changes this turn needs.",
+"instruction": "{instruction}", "coordinate_system": "mrcad_world",
+"viewport": {"x_min": -20.0, "y_min": -20.0, "x_max": 20.0, "y_max": 20.0},
+"coordinate_convention": {"origin": "canvas_center", "x_axis": "positive_right", "y_axis": "positive_down",
+"top_edge_y": -20.0, "bottom_edge_y": 20.0, "left_edge_x": -20.0, "right_edge_x": 20.0,
+"zero_angle_direction": "right", "positive_angle_on_screen": "clockwise", "forbid_y_inversion": true},
+"points": [], "arrows": [], "annotations": [],
+"current_tree": {current_tree},
+"current_constraints": [{"id": "C1", "type": "Coincident", "source": "drawing",
+"participants": ["arm.end", "wheel.center"], "at": [6.0, 3.5]}, ...],
+"copies": [{"name": "spoke@spokes:instance_1", "center": [7.2, 1.8]}, ...],
+"red_strokes": [{"id": "S1", "points": [[x, y], ...]}, ...]}
+The four fields that describe the design:
+• current_tree: the current design Tree, with every arc written as an Arc.
+• current_constraints: every constraint the design keeps, with a temporary id, its type, its source, its participants, and where it is on
+the canvas.
+• copies: every copy made by a Repeat or Mirror and its center on the canvas (at most 150).
+• red_strokes: the red strokes of this turn, each with up to 10 evenly spaced sample points.
+Retry. If the answer cannot be parsed, this message is sent once: “Your answer above could not be read: {problem} Write the same
+answer again as one JSON object in the required format. Keep its content; change only what made it unreadable.”
+Table 9. User prompt of every Refinement call.
+Evaluation: Structural Abstraction Judge
+1 Role and Task
+You are an expert CAD reviewer. You will check whether an AI CAD assistant carried out ONE round of a human’s instruction correctly,
+and decide whether a structural abstraction failure occurred.
+2 What the Image Shows
+The image has up to four parts, top to bottom:
+1. Round k Input: the 2D CAD design before this round, drawn in black, plus the human’s hand drawing for this round, drawn in red.
+The red drawing is part of the instruction; it is not part of the design. In Round 1 the design is usually empty, so the Input shows only
+the red drawing.
+2. The text instruction the human gave in this round. It may be “(drawing only, no text)”.
+3. Round k Output: the design the assistant produced after this round, in black.
+4. Overlay (only when the Input has a design): the Input design in thick light gray with the Output design in thin black on top. Where
+nothing changed you see black on gray. Gray with no black on it was removed or moved away; black with no gray under it is new or
+moved. Use the Overlay to check what changed; do not claim something moved or changed size unless the Overlay shows it.
+You do not see the final target design. Judge only whether this round’s Output is a correct response to this round’s Input and instruction.
+Do not judge whether the design is good in general, and do not guess what the human ultimately wants beyond what this round’s text and
+drawing express.
+3 General Rules
+• Visible only. Mark a failure only when it is clearly visible by eye. The red drawing is rough freehand and the design is precise CAD, so
+small differences in size or position between them are normal and are NOT failures.
+• When unsure, do not mark it.
+• Empty output. If the Output is empty, or nothing the instruction asked for was done at all, do not mark a structural abstraction failure.
+
+
+Evaluation: Structural Abstraction Judge (continued)
+4 Structural Abstraction Failure
+The assistant copied the rough drawing literally instead of inferring the geometric structure the drawing clearly intends. This covers new
+geometry drawn in this round, and includes:
+• Regularity: repetition, equal sizes, equal spacing, rings or rows of copies, mirror or rotational symmetry, regular polygons, concentric
+or aligned elements that the drawing clearly intends but the Output does not produce.
+• Intended connections: new geometry that should clearly connect to existing geometry, or to other new geometry (end on an existing
+endpoint, touch or be tangent to a circle or arc, close a loop), but in the Output stops short, overshoots, or floats near it because the
+stroke was copied as drawn. Example: the human draws a line from an existing corner to add an edge, and the Output’s new line ends a
+visible distance away from that corner.
+• Straightness and alignment: lines clearly meant to be straight, horizontal, vertical, parallel, or at right angles that the Output draws
+visibly slanted or wobbly, following the hand stroke.
+• Questions: (1) What structure does the drawing (and text) clearly intend for the new geometry? (2) Does the Output produce that
+structure?
+• Does not count: the intended structure is unclear from the drawing; the structure is right but its overall size or position is a little off.
+• This failure is about NEW geometry. A relation that already held in the Input and is broken in the Output is not a structural abstraction
+failure.
+5 How to Work
+1. Read the text and the red drawing. Write down what new geometry this round asks for and what structure that geometry should have.
+2. Use the Output and the Overlay to see what new geometry was added.
+3. Decide whether a structural abstraction failure occurred, using the questions above.
+6 Output
+Reply with one JSON object and nothing else:
+{
+"requested_change": "one sentence: what this round asks for",
+"observed_change": "one sentence: what actually changed from Input to Output",
+"structural_abstraction": {"failed": false, "evidence": ""}
+}
+Write evidence only when failed is true: say what you see in the image. Keep each field to one or two sentences.
+Table 10. Prompt of the VLM judge for structural abstraction.

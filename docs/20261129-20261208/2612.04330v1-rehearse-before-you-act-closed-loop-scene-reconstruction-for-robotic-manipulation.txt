@@ -1,0 +1,1440 @@
+Colab
+November 2026
+Rehearse Before You Act: Closed-Loop Scene
+Reconstruction for Robotic Manipulation
+Yang Yi1,∗
+Heqing Yang1,∗
+Haojun Xu1
+Linjiang Huang1
+Si Liu1
+1Colab, Beihang University
+∗Equal contribution
+(b) Scene refinement from execution feedback
+Original simulation
+Wrist observation
+Updated simulation
+OBSERVATION-GROUNDED SIMULATION
+(a) Simulation–observation alignment
+Execution environment
+Self-built sim
+Execution environment
+Self-built sim
+StageCraft
+Rehearse before you act
+(d) Agent comparison
+Agent (Open excl.)
+SR (%)
+Score / 100
+PyRUA-Lean*
+48.37
+53.94
+StageCraft
+44.12
+53.38
+WorldScape-R²SI
+37.31
+45.93
+GPT-6 Astra
+20.36
+27.63
+DeepSeek V4.1 Flash
+0.84
+2.12
+GPT-5.5
+0.42
+0.70
+StageCraft: weighted est. · * Flagged protocol
+BENCHMARK EVALUATION
+(c) Lift over base agent (SR %)
+GPT-6 Astra
+StageCraft
+WorldScape-R²SI
+Gain
+Generalization · 1.6×
+30.5 → 50.0%
++19.5
+Precision · 9.4×
+4.0 → 37.5%
++33.5
+Long-Horizon · 3.0×
+8.3 → 25.0%
++16.8
+Memory · 1.7×
+38.7 → 66.7%
++28.0
+0%
+25%
+50%
+75%
+0
+30
+60
+(e) Reusable assets and skills
+Asset pool
+Egg holder
+Basket
+Scissors
+Refit to a new scene
+Skill library
+Scene modeling
+Motion planning
+Reuse verified procedures
+ACROSS EPISODES
+StageCraft at a glance. (a) Head-camera views from the execution environment and the reconstructed sandbox. The execution
+environment can be a simulator or a physical setup; the examples shown use native simulation. (b) Feedback corrects scene poses. (c)
+Success rate lift from GPT-6 Astra to StageCraft. (d) Benchmark agent comparison. (e) Assets refit to new scenes, and verified skills enter
+the library.
+Foundation models are evolving from digital agents that use reasoning and tools to complete multi-step tasks into
+agents for Physical AI. In physical environments, success depends on understanding three-dimensional scenes to select
+feasible motions and anticipate their effects. Recent frontier models, including GPT-6 Astra and Claude Fable 5.2, have
+demonstrated manipulation from camera observations in simulation. Yet the spatial assumptions behind a proposed
+motion often remain implicit, making candidate actions difficult to inspect or evaluate before execution. We present
+StageCraft, a training-free agentic framework that makes spatial reasoning explicit through a rehearse-then-execute
+paradigm for robot manipulation. It iteratively reconstructs a task-relevant articulated 3D scene from RGB views, estimated
+depth, object masks, camera calibration, and robot state, and then uses the scene as a resettable sandbox to rehearse
+candidate motions before executing them on the robot. When a rehearsal fails, the agent inspects the failure and revises
+the action or the scene before replanning. A trajectory is sent to the robot only after task-specific review, verification that
+the source observation is still current, and checks that commanded velocities remain within limits. The robot executes
+the approved trajectory under guard, and the resulting observations inform the next scene update. StageCraft’s harness
+also maintains reusable pools of reconstructed assets, articulated models, and skills, adding or updating entries only
+when accumulated rehearsal and execution evidence supports their validity. Later tasks can retrieve these assets and
+procedures when the workspace or manipulation recurs. On 46 benchmark instances across 34 task families, StageCraft
+succeeds on 21 (45.65%) and achieves an instance-averaged native terminal score of 54.02/100 using RGB-estimated depth
+from Depth Anything 3. Of all recorded control steps, 61.6% took place in rehearsal. Compared with Agent-as-Policy on
+shared successes, StageCraft cuts arm-movement commands by 55.7% and memory-task native steps by 12.0%. We expect
+this rehearsal-based approach to support practical deployment in semi-fixed domains such as flexible manufacturing and
+robotic retail, where recurring tasks benefit from accumulated scene and skill knowledge.
+https://colalab.net/projects/stagecraft/
+https://github.com/yy-yi/StageCraft
+1
+arXiv:2612.04330v1  [cs.RO]  2 Dec 2026
+
+
+Rehearse Before You Act: Closed-Loop Scene Reconstruction for Robotic Manipulation
+1
+Observe & ground
+2
+Reconstruct
+3
+Iteratively rehearse
+Self-built
+simulation scene
+4
+Transfer & execute
+Execution environment
+Simulation or hardware
+Task instruction
+“Fill the egg holder, then close the lid.”
+Images
+Object masks
+Depth
+Camera geometry
+Head
+Left wrist
+Right wrist
+01
+Build 3D
+models
+Geometry & collision
+02
+Add
+joints
+Base
+Link
+Attempt k
+Scene reset
+Attempt k+1
+Plan & execute
+in simulation
+Any issues?
+Reset & revise
+Update actions
+Candidate
+trajectory
+Yes
+No issues
+Benchmark simulation
+Transfer joint targets
+Identity & velocity limits
+Execute within step budget
+Observe outcome
+Observation update
+Robot state
+left: [0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 1.00]
+right: [0.19, 1.62, 1.49, -1.45, 0.00, 0.19, 0.60]
+03
+Update scene
+Existing scene
+Latest observation
+model
+obs.
+Refined assets & poses
+Tools
+Perception
+3D modeling
+Simulation
+Motion control
+Skill Pool
+‹/›
+Observe & ground
+‹/›
+Build models & joints
+‹/›
+Plan & rehearse
+‹/›
+Review & execute
+Asset Pool
+Egg holder
+Mug
+Basket
+Scissors
+Figure 1. StageCraft: observation-driven reconstruction and rehearsal-gated execution. The agent builds and updates a sandbox from
+observations, rehearses candidate actions, and sends reviewed trajectories to the execution environment. This environment may be a
+simulator or a physical robot. The egg-holder example shows execution in the benchmark simulator. New observations close the loop,
+while the tools, skill pool, and asset pool support subsequent trials.
+1 Introduction
+Physical AI brings foundation models into environments where actions change the physical world. In robot manipu-
+lation, vision-language-action (VLA) policies map observations directly to actions, with large-scale demonstrations
+supporting increasingly general behaviors (Brohan et al., 2023; Octo Model Team et al., 2024; Kim et al., 2024; Liu
+et al., 2024; Black et al., 2024; Intelligence et al., 2025; Open X-Embodiment Collaboration et al., 2023; Bharadhwaj et al.,
+2023). The field is also moving toward world-action models (WAMs) (Yang et al., 2023; Zhou et al., 2024), which
+model how actions affect the world, and agentic systems that reason over tasks, use tools, and compose skills (Liang
+et al., 2023; Wang et al., 2023). Despite their different formulations, these approaches share a requirement: successful
+physical action depends on understanding three-dimensional scenes, recognizing object affordances, selecting feasible
+motions, and anticipating their effects. This requirement becomes especially important when the scene or task differs
+from those represented in training data (Ma et al., 2024).
+Recent frontier models, including GPT-6 Astra and Claude Fable 5.2, can use camera observations to perform
+manipulation tasks in simulation (Zhang et al., 2026; Anthropic, 2026). Agent frameworks have used such models to
+generate zero-shot action sequences (Si et al., 2026; Gao et al., 2026). However, this spatial knowledge often remains
+implicit in the proposed motions. A plausible action sequence does not expose the geometric assumptions behind it,
+show whether the motion is feasible in the current scene, or predict how the scene will change. Without a way to
+test these assumptions in advance, the robot becomes the first place where a candidate motion is evaluated. When
+execution fails, it can be difficult to determine whether the cause was an inaccurate scene model, an infeasible motion,
+or an incorrect action plan. Such unverified motions can waste execution time, damage objects or hardware, and pose
+safety risks to nearby people.
+Recent work has incorporated world models into robotics to predict how actions may change the environment and
+to support closed-loop interaction (Zhou et al., 2026). These models help agents anticipate action outcomes, but
+accurately representing the geometry of a specific task scene and maintaining scene consistency across predicted
+states remain challenging. As a result, predicted future states may not provide a sufficiently precise and coherent 3D
+representation of the current environment for inspecting a motion’s geometric assumptions or diagnosing mismatches.
+This motivates a complementary approach that explicitly reconstructs the task-relevant scene as an editable 3D
+environment in which candidate motions can be rehearsed and evaluated.
+2
+
+
+Rehearse Before You Act: Closed-Loop Scene Reconstruction for Robotic Manipulation
+Inspired by coding agents that test and debug generated programs before deployment (Chen et al., 2023), we propose
+StageCraft, a training-free manipulation system built on foundation-model agents and 3D scene reconstruction.
+StageCraft reconstructs a task-relevant articulated scene from observations and uses it as a resettable simulation
+sandbox. The agent rehearses candidate motions in this scene, inspects failures, and revises the action or the scene
+before replanning. Only trajectories that pass task-specific review, verification that the source observation is still
+current, and velocity-limit checks are sent to the robot. Execution observations then inform subsequent scene updates.
+By grounding rehearsal in an explicit reconstruction of the observed environment, StageCraft aims to make candidate
+actions easier to inspect before execution and improve task reliability.
+We evaluate StageCraft without task-specific training across 46 RoboDojo manipulation instances, achieving a 45.65%
+success rate and a 54.02 average terminal score while shifting most trial-and-error into the resettable sandbox. Because
+candidate motions are filtered in simulation before deployment, StageCraft substantially reduces the number of
+arm-movement commands issued directly to the robot: on matched successful episodes, it averages 13.2 move
+segments compared with 29.8 arm-movement primitives for Agent-as-Policy (Jia et al., 2026)—while also using fewer
+native control steps on jointly solved memory tasks—and requires markedly fewer direct motion commands than
+direct GPT-6 Astra policies or HexaShell (Gao et al., 2026). By pairing pre-execution rehearsal with per-subgoal
+observation and safety gating, StageCraft keeps direct robot interaction concise and verifiable; full benchmark results
+and cross-baseline motion-command comparisons are detailed in section 4 (table 3).
+More broadly, we hope this rehearse-before-act paradigm offers the community a new research path for verifiable
+embodied reasoning, supporting practical deployment in flexible manufacturing, robotic retail, and safety-critical
+human–robot workspaces where physical trial-and-error is costly.
+2 Related Work
+StageCraft brings together programmatic robot agents, interactive scene reconstruction, simulation-guided planning,
+and reusable experience. The relevant distinction is how these capabilities are connected during execution: an agent
+constructs a task-relevant scene from the current observation, rehearses a bounded action segment, and transfers the
+reviewed joint targets to the source task.
+2.1 Foundation-Model Robot Agents
+Language models can express robot behavior through executable programs. Code as Policies composes perception
+and control APIs into generated policies, while ProgPrompt structures task programs around available actions, objects,
+and execution checks (Singh et al., 2023). Feedback is already central to this literature: Inner Monologue incorporates
+success signals and scene descriptions into replanning (Huang et al., 2023b). Geometric grounding further connects
+language to continuous control. VoxPoser constructs composable 3D value maps for closed-loop trajectory synthesis,
+and ReKep repeatedly solves relational keypoint constraints as the observed scene changes (Huang et al., 2023a,
+2025).
+Recent robot coding harnesses provide richer interfaces for observation, execution, and recovery. PyRUA-Lean exposes
+robot primitives through Python cells with conditional execution and selective observation. HexaShell combines
+persistent Python execution with task skills and dry-run checks for reachability, paths, step cost, and proximity.
+Its execution sandbox isolates a Python worker, which is distinct from simulating interactions in a reconstructed
+physical scene. Auriga adds camera-aligned trajectory previews, execution-divergence detection, and recovery from
+the current state (Wang et al., 2026). These systems establish substantial precedents for feedback and action checking.
+StageCraft focuses on an additional execution resource: a separate, resettable physical scene in which the agent can
+inspect the consequences of candidate interactions before source execution.
+2.2 Interactive Scene and Articulation Reconstruction
+Real-to-sim reconstruction makes observed environments available for robot learning. RialTo combines reconstructed
+meshes with human-specified articulation and physical properties, then uses simulation to robustify manipulation
+policies (Torne et al., 2024). Re3Sim combines collision geometry with Gaussian-splat and mesh rendering to generate
+high-fidelity demonstrations for imitation learning (Han et al., 2026). These approaches show how reconstructed
+environments can support policy learning and transfer; visual realism and large-scale training-data generation are
+different objectives from checking the next action in the current task.
+3
+
+
+Rehearse Before You Act: Closed-Loop Scene Reconstruction for Robotic Manipulation
+Articulated reconstruction supplies the movable structure needed for such interaction. URDFormer predicts articu-
+lated simulation structures from images, and Real2Code reconstructs object parts and generates articulation code
+from geometric descriptions (Chen et al., 2024; Mandi et al., 2025). Articulate-Anything uses vision-language actor–
+critic feedback to refine link placement and joints, while Articulate AnyMesh converts rigid meshes into articulated
+assets (Le et al., 2025; Qiu et al., 2025). Both connect the resulting assets to downstream robot learning. SceneAgent
+extends agentic conversion to 3D and 4D captures, coordinating segmentation, physical modeling, articulation, and
+simulator-based inspection and repair (Hollis et al., 2026). Automatic articulation and iterative scene correction are
+thus established capabilities. Our framework instead uses task-relevant geometric approximations and explicit joints
+inside a running observation–rehearsal–execution loop, updating the scene when the next action segment requires
+additional evidence or detail.
+2.3 Simulation-Guided Planning and Refinement
+Predicting action consequences can use either a learned dynamics representation or an explicitly instantiated simulator.
+V-JEPA 2-AC learns an action-conditioned latent predictor and plans toward image goals (Assran et al., 2025). Scan,
+Materialize, Simulate (SMS) instead reconstructs geometry, estimates material properties, and optimizes candidate
+actions in physics simulation before target execution (Elhafsi et al., 2025). StageCraft uses the latter type of explicit
+representation: editable geometry, collision shapes, and joints loaded into a physics engine. Its planner can use
+inverse kinematics or cuRobo, while rendered outcomes provide evidence for agent review and revision.
+Internal rehearsal and failure-driven refinement also have close precedents. GaP refines computation-graph structure
+and skill parameters through parallel simulation trials for variational automation (Chen et al., 2026a). Its formulation
+assumes a known workcell and object models. RoboSimStudio further enables humans and coding agents to construct
+and revise simulations from observed behavior; its agentic real-to-sim-to-real study combines video-based scene
+construction, GaP policy refinement, hardware execution, and correction from real-world failure (Chen et al., 2026b).
+These results already connect agent-authored simulation with iterative robot behavior improvement. StageCraft
+organizes a more specific task-time protocol: rehearsal starts from the current source state, failed sandbox trials can be
+reset and revised, and a passing scoped review permits export of the recorded joint-target segment. Source identity,
+control rate, target velocity limits, and remaining native steps are checked before that segment is executed. Source
+observations then determine the next modeling and planning step.
+2.4 Reusable Skills and Task-Time Adaptation
+Persistent experience allows agents to reuse earlier solutions. Voyager accumulates executable skills through iterative
+feedback in Minecraft; CaP-X synthesizes shared robot utilities from successful rollouts (Fu et al., 2026). ASPIRE uses
+multimodal execution traces to diagnose and repair robot programs, distilling validated repairs into a reusable skill
+library and exploring alternatives through evolutionary search (Lu et al., 2026). RoboScript studies World In-Context
+Learning: an agent rehearses from a demonstration, freezes the resulting semantic task memory, and deploys that
+memory on new instances (Fang et al., 2026). This differs from rehearsing the current instance and transferring its
+particular candidate joint-target sequence.
+Our framework maintains separate skill and scene-asset pools. Skills store reusable procedural knowledge, while
+assets retain geometry and articulation that must be registered against the current observation before reuse. Run-
+level library versions are frozen, and agent-authored experience is distinguished from independently reproduced
+skills. These mechanisms support reuse without requiring policy-weight updates, while registration and source
+feedback keep current-instance rehearsal grounded in new observations. We evaluate this integrated workflow on a
+multi-capability manipulation benchmark (Chen et al., 2026c), with the evaluation scope and controls described in
+section 4.
+3 Method
+StageCraft executes foundation-model manipulation policies through an iterative observe–reconstruct–rehearse–transfer
+loop rather than issuing exploratory commands directly to the benchmark or physical robot (fig. 1). At each closed-loop
+segment, the policy inspects calibrated visual and proprioceptive observations from the guarded source environment,
+assesses whether an existing physics sandbox remains geometrically aligned or requires scene reconstruction (fig. 2),
+rehearses candidate 14-DoF bimanual motions inside a resettable OpenUSD/PhysX sandbox, and transfers a velocity-
+4
+
+
+Rehearse Before You Act: Closed-Loop Scene Reconstruction for Robotic Manipulation
+checked, single-use trajectory token back to the source world only after a scoped visual and metric review passes
+(fig. 3). Across episodes, a canonical OpenUSD scene-and-asset pool and a three-tier skill-and-experience store
+support reuse while preserving strict provenance and snapshot boundaries (fig. 4).
+3.1 Guarded Source-Environment Contract and Policy Isolation
+Observation identity and camera permissions.
+We consider a bimanual manipulation system with configuration
+𝐪∈ℝ14, ordered on the ARX X5 platform as [𝐪⊤
+L, 𝑔L, 𝐪⊤
+R, 𝑔R]⊤with 6-DoF arm joint vectors 𝐪L, 𝐪R ∈ℝ6 and normalized
+gripper commands 𝑔L, 𝑔R ∈ℝ, following the benchmark action convention. Every observation returned by the source
+wrapper is stamped with an immutable identity tuple
+𝐼𝑡= (world instance, frame, world frame),
+(1)
+where the frame index increments monotonically whenever source-world state advances. Multi-view RGB streams
+from the head and left/right wrist cameras are mapped into a unified optical coordinate convention (+𝑥right, +𝑦
+down, +𝑧forward) via
+𝐓world←opt = 𝐓world←cam diag(1, −1, −1, 1).
+(2)
+To prevent unintended oracle leakage across sensory settings, a permission-filtered camera-geometry layer separates
+private host archives from agent-visible payloads, independently gating camera intrinsics 𝐊𝑐∈ℝ3×3, optical extrinsics
+𝐓world←opt, and metric depth maps 𝐷𝑐. In the reported evaluation, Depth Anything 3 (DA3) (Lin et al., 2026) jointly
+estimates metric optical-axis depth from synchronized head and wrist RGB images, their intrinsics, and their world-to-
+camera transforms. The agent receives no simulator ground-truth depth. When depth capture is disabled while camera
+calibration remains permitted, the camera layer supports depth-free geometric queries via ray–plane intersection,
+two-view stereo ray triangulation, local surface pixel scaling, and finite-difference projection Jacobians. Reconstructed
+sandbox renders carry explicit metadata distinguishing synthetic sandbox depth from depth estimated on source
+RGB.
+Source motion interception and Python sandbox.
+Unlike direct code-as-policy harnesses, the guarded backend
+intercepts all stateful robot primitives on the source handle and raises a runtime exception unless control enters
+through the single gated candidate-execution entry point, so exploratory actions cannot reach the source world
+directly. Policy-authored Python executes inside an in-process sandbox that forbids dynamic code generation and
+introspection, restricts imports to pure-computation modules, and confines filesystem access to the episode’s public
+workspace. In the split-context (Mixed) regime, a role-context coordinator additionally partitions operations between
+a modeler thread (scene assessment, geometry authoring, asset-pool operations) and an executor thread (rehearsal,
+review, reset, candidate transfer), exchanging only schema-validated, length-bounded JSON handoffs. Appendix B
+details these isolation rules.
+3.2 Observation-Driven Articulated Scene Construction and Adaptive Sync
+Prompted 3D localization and metric surface fitting.
+Given public views at identity 𝐼𝑡, the agent localizes task-
+relevant objects, handles, and support surfaces using text-prompted or pixel-coordinate-prompted instance segmen-
+tation, caching low-precision visual embeddings per image and retaining masks above confidence threshold 𝜏seg
+(Kirillov et al., 2023; Ravi et al., 2025). Valid depth pixels (𝑢, 𝑣) inside a mask or region of interest are back-projected
+into the world frame:
+𝐩world(𝑢, 𝑣) = 𝐨𝑐+ 𝐷𝑐(𝑣, 𝑢) 𝐑𝑐𝐊−1
+𝑐[𝑢, 𝑣, 1]⊤,
+𝐓world←opt = [
+𝐑𝑐
+𝐨𝑐
+𝟎⊤
+1 ] .
+(3)
+Tabletop support planes (̂𝐧, 𝑑) are estimated from masked 3D points via outlier-trimmed singular value decomposition.
+Articulated containers (such as multi-drawer cabinets) and manipulands are parameterized either from RGB-D
+surface and handle regions of interest—solving a bounded nonlinear least-squares problem over carcass pose,
+depth/width/height extents, and per-drawer prismatic extension 𝑞𝑗≥0 using surface-normal front-panel classification,
+or through programmatic multi-part authoring. Incremental observation updates associate detected handles and
+5
+
+
+Rehearse Before You Act: Closed-Loop Scene Reconstruction for Robotic Manipulation
+(a) Scene construction & update
+Planned in sim · k
+Centered in prior sim
+→
+Source observation
+Offset at same state
+→
+Updated sim · k+1
+Matched to observation
+(b) Reversible rehearsal in self-built simulation
+Failed trial
+Eggs dropped
+→
+Checkpoint reset
+State restored
+→
+Revised trial
+Grasp subgoal passes
+(c) Dual-loop control flow
+(d) Available tools
+Perception
+SAM3
+Depth Anything 3
+3D back-projection
+Scene modeling
+Python
+OpenUSD
+Articulated fitting
+Validation
+Collision mesh
+Joint consistency
+CPU preview
+Simulation
+Isaac Sim
+MuJoCo
+Checkpoint reset
+Motion & gating
+cuRobo
+IK
+Velocity gate
+Refine scene
+Plan & rehearse
+Scoped review
+Candidate
+Source execution
+Pass
+Action issue · Reset
+Scene mismatch · Rebuild
+Figure 2. Observation-grounded scene refinement and reversible action rehearsal. (a) Camera-matched wrist views from the stack-bowls
+task (Planned in sim, Source observation, Updated sim): the planned motion centers the bowl in prior simulation, real execution at the same
+robot state reveals an offset bowl pose and scale from earlier distant estimation, and updating the simulation re-aligns the scene to the
+latest observation. (b) Recorded egg-task views show a failed trial, checkpoint reset, and revised trial for the grasp subgoal (first two:
+head-camera crops; third: wrist view). (c) Dual-loop control flow: action issues trigger non-refunding reset and action revision; scene
+mismatches return to modeling; passing scoped reviews yield a single-use candidate subject to identity, velocity, and budget checks. (d)
+Tool categories and concrete tools available to the agent across perception, scene modeling, validation, simulation, and motion and gating.
+front panels across depth layers while maintaining honest measurement provenance: any prior joint whose markers
+are occluded in 𝐼𝑡is explicitly flagged as stale rather than recorded as newly measured.
+Self-contained OpenUSD authoring and kinematic validation.
+Authored scenes are compiled into self-contained
+metric OpenUSD stages (1 m/unit, +𝑍up, static/dynamic friction 0.65/0.50, zero restitution, and convex-hull collision
+approximations) (Alliance for OpenUSD, 2024), rejecting any external file references or sublayers. Each rigid or
+articulated object is represented as a tree of rigid parts connected by fixed, prismatic, or revolute physics joints with
+finite stiffness, damping, and travel limits [𝑞𝑗,min, 𝑞𝑗,max]. Closed polyhedral convex-mesh primitives are verified before
+export to have strictly positive convex-hull volume, outward-oriented planar faces, and manifold edge degree two.
+For every articulated joint connecting parent part 𝑝and child part 𝑐with local joint frames 𝐅𝑝, 𝐅𝑐∈SE(3), zero-pose
+kinematic consistency is enforced prior to simulation startup:
+‖‖𝐓𝑝,0𝐅𝑝−𝐓𝑐,0𝐅𝑐‖‖∞≤10−7.
+(4)
+Orthographic and camera-matched CPU preview renders allow visual verification of part placement and joint axes
+before launching GPU physics (fig. 2).
+Adaptive assessment: rebuild versus zero-step reuse.
+Every new source observation 𝐼𝑡invalidates prior planning
+readiness, review gates, and unconsumed candidates (fig. 2, scene loop). The policy must first assess the new
+observation 𝐼𝑡with public evidence to choose between rebuilding geometry and reusing the active sandbox:
+∙Scene import: Launches an isolated self-built simulation sandbox from the newly authored OpenUSD stage
+matched to 𝐼𝑡, and verifies initial robot state parity against the source baseline:
+‖‖𝐪sbx −𝐪src‖‖∞≤10−5,
+‖‖̇𝐪sbx −̇ 𝐪src‖‖∞≤10−5.
+(5)
+∙Sandbox reuse: Avoids OpenUSD rebuild and simulator startup when static and articulated geometry remain
+6
+
+
+Rehearse Before You Act: Closed-Loop Scene Reconstruction for Robotic Manipulation
+consistent, requiring both joint proximity and agent-measured task-landmark agreement {𝜖𝓁}:
+‖‖𝐪sbx −𝐪src‖‖∞≤0.02,
+0 ≤𝜖𝓁≤0.02 m ∀𝓁.
+(6)
+Upon passing eq. (6), the sandbox synchronizes (𝐪sbx,̇ 𝐪sbx) to the source state with zero physics steps and records
+a fresh checkpoint 𝑘while noting that unobserved object velocities are retained as priors rather than measured
+quantities.
+In bimanual evaluations, both branches additionally verify tool-center-point (TCP) and wrist-camera extrinsics
+alignment within 0.15 m position and 60◦geodesic rotation tolerances before declaring the sandbox ready.
+3.3 Resettable Sandbox Rehearsal, Motion Synthesis, and Candidate Gate
+Collision-aware motion synthesis and bounded PhysX rollout.
+Once the sandbox is declared ready at checkpoint
+𝑘, the policy plans and tests actions solely on the sandbox robot interface. For collision-free arm motion, the agent
+uses GPU-accelerated cuRobo trajectory optimization (Sundaralingam et al., 2023) over the 12 arm degrees of freedom
+while holding both grippers fixed, modeling up to 64 workspace obstacles as oriented base-frame cuboids. Generated
+trajectories (Cartesian or joint-space, with speed scaling 𝛼∈(0, 1]) are interpolated to the controller frequency 𝑓𝑐,
+verified to match the current start configuration within 10−3 rad, and combined with damped-least-squares inverse
+kinematics and gripper schedules for contact-rich phases. Each sandbox execution accepts 𝑇∈{1, … , 300} finite
+14-DoF absolute joint targets within joint limits [𝐪min −10−4, 𝐪max + 10−4], advances PhysX while charging 𝑇steps to
+the cumulative session counter 𝐵sim, and marks an effect as pending.
+Scoped review, non-refunding checkpoint reset, and velocity-gated transfer.
+While an effect is pending, further
+sandbox motion and candidate export are blocked until the policy submits a scoped review of the current post-rollout
+sandbox observation. A valid review must declare an explicit scope (a named subgoal or the full task), finite numeric
+measurements, public visual and geometric evidence, and a boolean verdict. Crucially, this verdict is recorded as an
+agent self-review, not an independent collision oracle or hardware safety certificate.
+∙A failed review prevents candidate export. For an action error, the agent calls reset to restore 𝑘(joint positions
+and velocities checked within 10−5), clears the trial and revises its motion. If the modeled scene is at fault, the
+agent reassesses and rebuilds it before replanning. Neither path rewinds the source episode or refunds consumed
+sandbox steps.
+∙If the verdict is positive, candidate export verifies that the sandbox has not drifted since review and checks
+finite-difference arm velocities across the accumulated trial sequence 𝐐= (𝐪0, 𝐪1, … , 𝐪𝑀) with 𝐪0 = 𝐪src:
+max
+1≤𝑚≤𝑀
+||𝐪𝑚,−𝐪𝑚−1,|| 𝑓𝑐≤̇ 𝐪max,+ 10−5,
+(7)
+where = {0, … , 5} ∪{7, … , 12} indexes the 12 arm joints.
+Passing eq. (7) emits an unconsumed candidate token bound to source identity 𝐼𝑡and control rate 𝑓𝑐(fig. 3). Executing
+a candidate verifies that the live source environment still matches (𝐼𝑡, 𝑓𝑐) and that the configured budget permits
+the segment. The session consumes the token before dispatch, applies targets in stored order until the sequence
+ends or the source terminates, and logs each executed target. Further motion requires a fresh source observation
+(algorithm 1).
+3.4 Canonical Scene-Asset Pool and Versioned Skill Memory
+Canonical OpenUSD asset pool with SE(3) registration.
+To amortize 3D modeling across episodes without assum-
+ing identical layouts, the scene-asset pool stores reusable whole scenes and standalone rigid or articulated object
+fragments (fig. 1). Before indexing, each authored specification is mapped to a pose- and state-invariant canonical
+representation by stripping world translations, yaw offsets, dynamic joint positions, and edit history, enabling exact
+structural deduplication alongside flattened, self-contained OpenUSD layers. Archiving into the pool is provenance-
+gated: assets are saved automatically upon native source-world task success. Without success, only individual assets
+can be saved, and only with structured evidence that the failure was unrelated to their geometry. To load an archived
+entry into a new episode, the agent must supply an explicit SE(3) registration 𝐓scene←pool, current joint states, and
+public alignment evidence against 𝐼𝑡.
+7
+
+
+Rehearse Before You Act: Closed-Loop Scene Reconstruction for Robotic Manipulation
+Self-built sandbox
+Source environment
+1 Failed rollout
+Bowl slipped
+Dropped bowl · empty gripper
+2 Reset checkpoint
+Grasp restored
+Revise actions · budget retained
+3 Revised rollout
+Scoped subgoal passed
+Single-use joint targets
+4 Source execution
+Source subgoal observed
+Identity · velocity · budget
+Figure 3. A recorded rehearsal-to-source sequence. The same stack-bowls segment shows a slipped bowl during long transit, checkpoint
+reset, revised shorter-transit rollout, and matched source-environment outcome; insets magnify the marked regions. Reset changes only
+the sandbox and refunds no budget. A scoped agent self-review produces a single-use candidate subject to identity, velocity (eq. (7)),
+and budget checks. The source frame shows the left bowl held squarely above the central bowl: evidence for this subgoal, not full-task
+success or hardware transfer.
+Algorithm 1 StageCraft Closed-Loop Episode Execution with Guarded Candidate Transfer
+Require: Guarded source world src, asset pool , optional skill library 𝑟, budgets (𝐵src, 𝐵sim)
+1: Observe 𝑂0 with source identity 𝐼0; load a frozen skill snapshot only if cross-episode reuse is enabled
+2: while not episode done and 𝐵src, 𝐵sim not exhausted do
+3:
+𝑑←assess(𝐼𝑡, evidence)
+⊳Invalidate prior candidate; choose rebuild vs. reuse
+4:
+if 𝑑= rebuild then
+5:
+Localize masks via prompted segmentation, back-project depth (eq. (3)), optionally instantiate with SE(3) pose, and
+author/fit OpenUSD (eq. (4))
+6:
+𝑘←import scene enforcing 𝓁∞state parity ≤10−5 (eq. (5)) and TCP/wrist alignment
+7:
+else
+8:
+𝑘←reuse scene(𝐼𝑡, {𝜖𝓁}) enforcing ‖Δ𝐪‖∞≤0.02 and 𝜖𝓁≤0.02 m (eq. (6))
+9:
+end if
+10:
+Plan and rehearse a motion in 𝑘; charge its steps to 𝐵sim
+11:
+Review the scoped effect using sandbox observations and measurements
+12:
+if review passes then
+13:
+Check arm velocities (eq. (7)); bind a single-use candidate to (𝐼𝑡, 𝑓𝑐)
+14:
+Verify live source identity, rate and budget; execute the candidate and observe 𝑂𝑡+1
+15:
+else
+16:
+Reset the sandbox and revise the action, or reassess and rebuild a mismatched scene
+17:
+end if
+18: end while
+19: Archive validated assets on native success; if shared memory is enabled, grade consulted skills and record experience
+Three-tier separation of skills, proposals, and episodic notes.
+Inspired by iterative skill synthesis and verification,
+the skill store maintains strict epistemic separation across three memory tiers. Tier 1 binds each episode to an
+immutable run-frozen library snapshot; every consulted section must receive an evidence-backed verdict before
+the run closes, and strongly evidenced negative verdicts withdraw the offending revision from future snapshots.
+Tier 2 keeps new or edited skills inactive until they pass an isolated CPU check and an independent coordinator-
+scheduled reproduction in which a fresh verifier run succeeds on at least 4/5 distinct native world instances. Tier 3
+separates explicitly unverified episodic strategy notes from task-indexed failure records. Strategy-note sanitation
+rejects credentials, paths, URLs, and raw trajectory arrays; failure records separately preserve the reported reason,
+evidence, and resolution status. Appendix C gives the full governance rules.
+8
+
+
+Rehearse Before You Act: Closed-Loop Scene Reconstruction for Robotic Manipulation
+(a) Canonical asset pool
+(b) Three-tier skill & experience memory
+Solved episode
+Failed episode
+X
+Y
+Z
+Canonicalize & validate
+Pose-invariant spec
+OpenUSD layer
+Asset pool
+Full scenes
+Rigid objects
+Articulated models
+Local (X,Y)
+R, t
+θ
+Scene frame
+SE(3) pose & joint refit
+New episode scene
+TIER 2 · PROPOSAL
+Verification gate
+CPU check
+≤ 60 s
+Replay
+≥ 4/5 worlds
+TIER 1 · ACTIVE
+Versioned skill pool
+v1
+Built-in guides
+v2
+Promoted skills
+New episode
+TIER 3 · UNVERIFIED
+Episodic store
+Sanitized strategy notes
+Task-indexed failure records
+Scene & objects
+Object only · geometry OK
+Promote
+Snapshot
+Negative verdict · withdraw revision
+EPISTEMIC BOUNDARY (UNVERIFIED)
+Log notes
+Figure 4. Canonical asset pool and three-tier skill governance. (a) Validated scenes and objects from successful episodes are archived
+with a canonical pose-invariant specification and a self-contained OpenUSD layer; a failed episode can contribute an individual object
+when evidence shows its geometry did not cause the failure, and reuse refits the asset via SE(3) registration and joint states. (b) Proposed
+procedures pass a Tier 2 CPU check and independent replay (≥4/5 worlds) before promotion to the Tier 1 versioned skill pool; each
+episode loads a run-frozen snapshot, evidenced negative verdicts withdraw faulty revisions, and unverified episodic notes remain isolated
+in Tier 3.
+4 Experiments
+4.1 Experimental setup
+We evaluate GPT-6-Astra at high reasoning effort on 34 non-Open RoboDojo task families. Each of the 12 generalization
+families has a standard and a randomized variant; each remaining family has one entry. We evaluate each of the
+resulting 46 entries once at layout 0 and seed 0. The native evaluator determines success and the terminal score on a
+0–100 scale. The head and two wrist RGB images, camera intrinsics and camera poses condition Depth Anything 3
+(DA3) to estimate metric depth for reconstruction. The policy receives estimated depth without access to simulator
+depth maps. All 46 entries run under a unified DA3 bimanual configuration with atomic scoped review, built-in skill
+guidance, and task scoring criteria.
+4.2 Native outcomes
+Table 1 summarizes StageCraft’s native outcomes across the four capability groups, including both entry-equal (micro)
+and capability-equal (macro) aggregates. Without task-specific training or simulator depth, StageCraft solves nearly
+half of the benchmark entries and makes measurable progress (positive terminal score) on more than two-thirds.
+Micro and macro summaries closely agree—as does the planned-frequency estimate in section A—showing that
+overall performance is insensitive to how the larger Generalization split is weighted.
+Performance varies systematically across capabilities. Memory and Generalization achieve the strongest success rates,
+where explicit scene representation and resettable rehearsal align well with tracking object state and handling layout
+variation. Precision and Long-Horizon represent the main bottlenecks, but for distinct reasons reflected in the gap
+between terminal score and success rate. In Long-Horizon, terminal score substantially exceeds success rate because
+most unsuccessful episodes still earn partial credit: the agent completes early subgoals reliably, while residual errors
+compound over longer action chains and prevent full completion. In Precision, by contrast, terminal score is the
+lowest across all four capabilities alongside a modest success rate, pointing to tighter sensitivity to depth-estimation
+error and contact tolerances.
+Table 2 contextualizes StageCraft against published agent baselines reporting four-capability macro results, PyRUA-
+Lean (marked with an asterisk in the RoboDojo evaluation records for deviating from the updated agent protocol),
+and three representative simulation policies (WAM and VLA) for cross-track context. Because StageCraft evaluates a
+single layout and seed per entry, matching capability weights supports a descriptive comparison rather than a strict
+matched-episode ranking; the accompanying CSV contains the complete selection and identifies score-only reference
+entries.
+Three conclusions emerge from this comparison. First, explicit scene reconstruction and pre-execution rehearsal
+9
+
+
+Rehearse Before You Act: Closed-Loop Scene Reconstruction for Robotic Manipulation
+Table 1. Native outcomes by capability. Partial denotes an unsuccessful episode with positive terminal score.
+Capability
+Entries
+Solved
+Partial
+Zero
+SR (%)
+Score
+Generalization
+24
+12
+5
+7
+50.00
+55.83
+Precision
+8
+3
+2
+3
+37.50
+43.13
+Long-Horizon
+8
+2
+4
+2
+25.00
+50.00
+Memory
+6
+4
+0
+2
+66.67
+66.67
+All entries (micro)
+46
+21
+11
+14
+45.65
+54.02
+Capability macro
+—
+—
+—
+—
+44.79
+53.91
+Table 2. Published RoboDojo benchmark results and the StageCraft mini set. All columns are percentages except terminal score (0–100).
+Macro averages weight the four non-Open capabilities equally. Within Generalization, the benchmark protocol averages its standard
+and randomized splits. Best results per column are in bold and second-best are underlined. ∗Marked in RoboDojo evaluation records for
+deviating from the updated agent protocol.
+Method
+Track
+Gen. SR
+Prec. SR
+Long-hor. SR
+Mem. SR
+Macro SR
+Macro score
+Motubrain 2.0
+WAM
+39.17
+35.83
+35.75
+52.89
+40.91
+49.95
+Era0-Preview
+VLA
+36.06
+31.83
+38.42
+53.89
+40.05
+46.23
+VPP2
+WAM
+29.50
+35.17
+37.00
+55.56
+39.31
+47.93
+PyRUA-Lean∗
+Agent
+43.17
+38.25
+43.75
+68.33
+48.37
+53.94
+WorldScape-R2SI
+Agent + WAM
+35.83
+15.50
+34.25
+63.67
+37.31
+45.93
+GPT-6 Astra
+Agent
+30.50
+4.00
+8.25
+38.67
+20.36
+27.63
+DeepSeek V4.1 Flash
+Agent
+1.67
+0.00
+0.00
+1.67
+0.84
+2.12
+GPT-5.5
+Agent
+0.00
+0.00
+0.00
+1.67
+0.42
+0.70
+StageCraft
+Agent (mini set)
+50.00
+37.50
+25.00
+66.67
+44.79
+53.91
+yield a substantial gain over the underlying foundation model: built on GPT-6 Astra, StageCraft more than doubles
+its base model’s macro success rate and improves across every capability, with the largest relative lifts on Precision
+and Long-Horizon where direct image-conditioned agent baselines struggle most. Second, among structured agent
+systems, StageCraft outperforms the public agent-plus-world-model baseline WorldScape-R2SI overall—driven by
+clear margins in Precision and Generalization where explicit 3D geometry provides tighter contact grounding than
+learned rollouts, while WorldScape-R2SI retains an edge on Long-Horizon completion. Relative to PyRUA-Lean∗,
+StageCraft matches macro terminal score and leads on Generalization, while trailing in macro success rate mainly
+because its Long-Horizon episodes more often terminate with partial credit rather than full completion. Third, relative
+to the separately listed trained WAM and VLA policies, StageCraft reaches competitive aggregate performance on this
+mini set without task-specific demonstrations, supporting rehearsal-based planning as a training-free complement to
+learned policies.
+4.3 Performance across tasks
+Memory has the highest observed success rate (4/6). Six of eight long-horizon tasks earned a positive score, but
+only two reached native success. For instance, organizing the table and playing tic-tac-toe each earn 75/100 without
+satisfying the success condition. Within Generalization, six standard and six randomized variants succeed. A single
+seed per variant limits inference about robustness to unseen layouts.
+The 46 records contain 34,753 native steps and 55,722 sandbox steps. Median elapsed episode time is 88.8 minutes for
+successes and 133.2 minutes for failures. These are observed wall times including tool calls, simulation and waiting.
+Trial-level results and configuration provenance appear in section A and table 4.
+4.4 Real-environment motion-command efficiency
+To quantify how rehearsal before execution reduces direct interaction with the target robot, we compare StageCraft’s
+real-environment control steps and motion-command invocations against three public RoboDojo agent references
+(table 3).
+First, matching episodes by task variant, layout 0, and seed 0 against the released trajectories of Agent-as-Policy (Jia
+et al., 2026), StageCraft uses fewer native control steps on every one of the four jointly solved Memory instances
+(averaging 681 versus 774, a 12.0% reduction). Across the 17 shared successes among all 46 matched instances,
+10
+
+
+Rehearse Before You Act: Closed-Loop Scene Reconstruction for Robotic Manipulation
+0
+1
+2
+3
+4
+5
+Elapsed time (h)
+0.0
+0.5
+1.0
+Fraction of outcome group
+Success (n=21); median 1.48 h
+Failure (n=25); median 2.22 h
+0
+1000
+2000
+Native control steps
+0
+1000
+2000
+3000
+Sandbox steps
+Success (21)
+Partial (11)
+Zero (14)
+(a) Time to terminal outcome
+(b) Rehearsal and execution steps
+Figure 5. Runtime and control workload for 46 DA3 instances. (a) Empirical elapsed-time distributions for successful and unsuccessful
+instances, with median hours per group. (b) Each point pairs the native control steps and sandbox steps recorded for one instance. Partial
+credit denotes an unsuccessful instance with positive terminal score.
+Table 3. Summary of real-environment motion command invocations per episode on RoboDojo across public agent references. Top:
+head-to-head on identical layout-0/seed-0 shared successes. Bottom: overall averages across each method’s evaluated episodes (solved
+/ all; unmatched protocols across sources).
+Method
+Scope
+Action / API calls
+Arm-move (move/goto)
+Paired head-to-head on shared layout-0/seed-0 successes
+StageCraft vs. Agent-as-Policy (Jia et al., 2026)
+17 shared
+23.6 vs. 38.5
+13.2 vs. 29.8
+StageCraft vs. GPT-6 Astra (direct)
+2 shared
+26.5 vs. 162.0
+12.5 vs. 162.0
+StageCraft vs. 𝜋0.5+GPT-6 Astra
+4 shared
+25.8 vs. 68.5
+14.0 vs. 68.5
+Overall summary across evaluated episodes (solved / all)
+StageCraft (ours)
+46 episodes
+25.0 / 27.5
+13.4 / 15.2
+Agent-as-Policy (Jia et al., 2026)
+46 matched
+41.4 / 49.3
+32.5 / 39.6
+GPT-6 Astra (direct)
+50 episodes
+144.5 / 154.6
+144.5 / 154.6
+𝜋0.5 + GPT-6 Astra
+50 episodes
+51.2 / 75.5
+51.2 / 75.5
+HexaShell (no skills / skills) (Gao et al., 2026)
+1,020 all
+161.6 / 134.3
+≈66–69 / ≈55–58
+StageCraft averages 23.6 atomic native dispatches per episode—of which 13.2 are move segments (approach, transport,
+or withdrawal)—compared with 38.5 primitive action commands (29.8 arm-movement commands, excluding gripper-
+only actions) for Agent-as-Policy, reducing direct arm-movement commands by 55.7%.
+Second, matching against the released RoboDojo rollout records (10 tasks × 5 cases) of direct GPT-6 Astra and
+𝜋0.5+GPT-6 Astra, direct GPT-6 Astra averages 162.0 action decisions (176 and 148; 144.5 across solved cases) on the
+two shared layout-0/seed-0 successes versus StageCraft’s 26.5 atomic dispatches (12.5 move). On the four shared
+successes with 𝜋0.5+GPT-6 Astra, the baseline averages 68.5 decisions (51.2 across solved cases) versus StageCraft’s
+25.8 atomic dispatches (14.0 move).
+Third, as an unmatched paper-level aggregate over 1,020 non-Open test episodes, HexaShell (Gao et al., 2026) reports
+161.6 robot calls per episode without skills (134.3 with skills), of which 41%–43% are goto arm moves (≈66–69
+without skills and ≈55–58 with skills), compared with StageCraft’s 46-instance overall mean of 27.5 atomic native
+dispatches (15.2 move) and 25.0 dispatches (13.4 move) across solved instances. Across both paired shared-success
+comparisons and overall summaries, rehearsing trajectories in a self-built simulation consistently cuts direct robot
+action and arm-movement commands while preserving per-subgoal observation and safety gating.
+5 Discussion
+The native evaluator distinguishes progress from task completion. For example, the long-horizon group contains
+six episodes with positive scores but only two successes. A rehearsal can validate a grasp or another local objective
+while later steps remain unresolved. This distinction matters when selecting a candidate for execution: passing a
+11
+
+
+Rehearse Before You Act: Closed-Loop Scene Reconstruction for Robotic Manipulation
+segment review is evidence about that segment, whereas success is scored on the resulting task state.
+The 46 episodes cover one layout and seed per entry under a unified DA3 bimanual configuration. They establish
+what the system achieved with calibrated RGB views and estimated depth under those conditions. Testing whether
+cross-episode experience accumulation reduces setup time or improves success requires repeated tasks with and
+without access to a growing shared library.
+6 Conclusion
+We presented StageCraft, a training-free manipulation agent framework that makes 3D spatial reasoning explicit
+through a closed-loop “rehearse before you act” paradigm: the agent reconstructs a task-relevant, articulated 3D scene
+from camera observations as a resettable physics sandbox, rehearses and revises candidate actions before dispatching
+trajectories that pass task-specific review, source-identity verification, and command-velocity limits, and accumulates
+reusable assets and verified skills across tasks. On RoboDojo, using calibrated RGB views with Depth Anything 3
+depth estimates and zero task-specific training, StageCraft solves 21 of 46 instances spanning 34 task families (45.65%
+micro success rate, 54.02/100 mean terminal score), more than doubles the four-capability macro success rate of its
+base model GPT-6 Astra (from 20.36% to 44.79%), and achieves a leading 50.00% success rate on Generalization;
+meanwhile, it shifts 61.6% of all control steps into the resettable sandbox, cuts direct robot arm-movement commands
+by 55.7% on paired shared successes versus Agent-as-Policy (13.2 vs. 29.8 per episode), and uses 12.0% fewer native
+control steps on jointly solved memory tasks.
+Beyond benchmark evaluation, because depth estimation, articulated reconstruction, and physics rehearsal operate
+directly on arbitrary camera observations without requiring pre-built maps, simulator ground-truth depth, or fixed
+task templates, StageCraft extends naturally to flexible manufacturing workcells, robotic retail, and human–robot
+collaborative environments where physical trial-and-error is costly or safety-critical. Combining explicit pre-execution
+safety guardrails with a growing pool of reusable 3D assets and verified skills, it serves as a model-agnostic 3D
+pre-execution verification harness whose practical impact scales directly with advances in frontier foundation models.
+References
+Alliance for OpenUSD. Universal scene description (OpenUSD) specification and UsdPhysics schema. https://openusd.org,
+2024.
+Anthropic. Claude Fable 5.2 and Mythos 5.2. https://www.anthropic.com/claude-fable-and-mythos-5-2, 2026.
+Mido Assran, Adrien Bardes, David Fan, et al. V-JEPA 2: Self-supervised video models enable understanding, prediction and
+planning. arXiv preprint arXiv:2506.09985, 2025. URL https://arxiv.org/abs/2506.09985.
+Homanga Bharadhwaj, Jay Vakil, Mohit Sharma, Abhinav Gupta, Shubham Tulsiani, and Vikash Kumar. RoboAgent: Generalization
+and efficiency in robot manipulation via semantic augmentations and action chunking. arXiv preprint arXiv:2309.01918, 2023.
+URL https://arxiv.org/abs/2309.01918.
+Kevin Black, Noah Brown, Danny Driess, Adnan Esmail, Michael Equi, Chelsea Finn, Niccolo Fusai, Lachy Groom, et al. 𝜋0: A
+vision-language-action flow model for general robot control. arXiv preprint arXiv:2410.24164, 2024. URL https://arxiv.org/
+abs/2410.24164.
+Anthony Brohan, Noah Brown, Justice Carbajal, Yevgen Chebotar, Xi Chen, Krzysztof Choromanski, Tianli Ding, Danny Driess,
+et al. RT-2: Vision-language-action models transfer web knowledge to robotic control. arXiv preprint arXiv:2307.15818, 2023.
+URL https://arxiv.org/abs/2307.15818.
+Kaiyuan Chen, Shuangyu Xie, Letian Fu, Justin Yu, William Pacini, Sandeep Bajamahal, Hudson Kim, Jaimyn Drake, Daehwa
+Kim, Haoru Xue, Jonathan Francis, Christian Juette, Peter Schaldenbrand, Muhammet Yunus Seker, Ruwan Wickramarachchi,
+Uksang Yoo, Guanzhi Wang, Adithyavairavan Murali, Balakumar Sundaralingam, S. Shankar Sastry, Spencer Huang, Yuke Zhu,
+Linxi Fan, and Ken Goldberg. GaP: A graph-as-policy multi-agent self-learning harness for variational automation (VA) tasks.
+In Conference on Robot Learning, 2026a. URL https://arxiv.org/abs/2607.05369v3.
+Kaiyuan Chen, Shuangyu Xie, Uksang Yoo, Xinyue Zhu, Cael Magner, Alvin Zhu, Daehwa Kim, Eric Heiden, Erwin Coumans, Miles
+Macklin, Spencer Huang, and Ken Goldberg. RoboSimStudio: An interactive toolkit for rapid Real2Sim of robot manipulation
+tasks. arXiv preprint arXiv:2610.18835, 2026b. URL https://arxiv.org/abs/2610.18835v2.
+12
+
+
+Rehearse Before You Act: Closed-Loop Scene Reconstruction for Robotic Manipulation
+Qiuyu Chen, Aaron Walsman, Marius Memmel, Kaichun Mo, Alex Fang, Dieter Fox, and Abhishek Gupta. URDFormer: A
+pipeline for constructing articulated simulation environments from real-world images. In Proceedings of Robotics: Science and
+Systems, 2024. doi: 10.15607/RSS.2024.XX.124. URL https://www.roboticsproceedings.org/rss20/p124.html.
+Tianxing Chen, Yue Chen, Zixuan Li, et al. RoboDojo: A unified sim-and-real benchmark for comprehensive evaluation of
+generalist robot manipulation policies. arXiv preprint arXiv:2607.04434, 2026c. URL https://arxiv.org/abs/2607.04434.
+Xinyun Chen, Maxwell Lin, Nathanael Schärli, and Denny Zhou. Teaching large language models to self-debug. arXiv preprint
+arXiv:2304.05128, 2023. URL https://arxiv.org/abs/2304.05128.
+Amine Elhafsi, Daniel Morton, and Marco Pavone. Scan, materialize, simulate: A generalizable framework for physically grounded
+robot planning. arXiv preprint arXiv:2505.14938, 2025. URL https://arxiv.org/abs/2505.14938.
+Heng Fang, Zehui Guo, Yuehan Zhang, Mingyang Du, Dingkang Liang, and Xiang Bai. World in-context learning for agentic
+robot manipulation. arXiv preprint arXiv:2611.12885, 2026. URL https://arxiv.org/abs/2611.12885.
+Letian Fu, Justin Yu, Karim El-Refai, Ethan Kou, Haoru Xue, Huang Huang, Wenli Xiao, Guanzhi Wang, Dantong Niu, Fei-Fei
+Li, Guanya Shi, Jiajun Wu, Shankar Sastry, Yuke Zhu, Ken Goldberg, and Linxi Fan. CaP-X: A framework for benchmarking
+and improving coding agents for robot manipulation. arXiv preprint arXiv:2603.22435, 2026. URL https://arxiv.org/abs/
+2603.22435v2.
+Hongcheng Gao, Jianshu Zeng, Alex Zhou, Shijia Ge, Xuan Shangguan, Yazhe Wang, Yexing Wan, Zelin Zheng, Jay Zhu, Xiping
+Li, Di Wu, Yongli Wang, Lingyu He, Zhiqi Jia, Sihang Wu, and Xiao He. HexaShell: A universal harness for robot coding agents
+in simulation and the real world. arXiv preprint arXiv:2610.23479v3, 2026. URL https://arxiv.org/abs/2610.23479v3.
+Xiaoshen Han, Junqiu Yu, Minghuan Liu, Yilun Chen, Xiaoyang Lyu, Yang Tian, Bolun Wang, Weinan Zhang, and Jiangmiao
+Pang. Re3Sim: Generating high-fidelity simulation data via 3D-photorealistic real-to-sim for robotic manipulation. In 2026
+IEEE International Conference on Robotics and Automation, 2026. doi: 10.1109/ICRA57385.2026.11695858. URL https://re3sim.
+github.io/.
+Luke Hollis, Tianxing Fan, and Heng Yang. SceneAgent: An agentic pipeline from 3D and 4D captures to simulation environments.
+arXiv preprint arXiv:2610.34745, 2026. URL https://arxiv.org/abs/2610.34745.
+Wenlong Huang, Chen Wang, Ruohan Zhang, Yunzhu Li, Jiajun Wu, and Li Fei-Fei. VoxPoser: Composable 3D value maps for
+robotic manipulation with language models. In Proceedings of The 7th Conference on Robot Learning, volume 229 of Proceedings of
+Machine Learning Research, pages 540–562. PMLR, 2023a. URL https://proceedings.mlr.press/v229/huang23b.html.
+Wenlong Huang, Fei Xia, Ted Xiao, Harris Chan, Jacky Liang, Pete Florence, Andy Zeng, Jonathan Tompson, Igor Mordatch,
+Yevgen Chebotar, Pierre Sermanet, Tomas Jackson, Noah Brown, Linda Luu, Sergey Levine, Karol Hausman, and Brian
+Ichter. Inner monologue: Embodied reasoning through planning with language models. In Proceedings of The 6th Conference
+on Robot Learning, volume 205 of Proceedings of Machine Learning Research, pages 1769–1782. PMLR, 2023b. URL https:
+//proceedings.mlr.press/v205/huang23c.html.
+Wenlong Huang, Chen Wang, Yunzhu Li, Ruohan Zhang, and Li Fei-Fei. ReKep: Spatio-temporal reasoning of relational keypoint
+constraints for robotic manipulation. In Proceedings of The 8th Conference on Robot Learning, volume 270 of Proceedings of Machine
+Learning Research, pages 4573–4602. PMLR, 2025. URL https://proceedings.mlr.press/v270/huang25g.html.
+Physical Intelligence, Kevin Black, Noah Brown, James Darpinian, Karan Dhabalia, Danny Driess, Adnan Esmail, Michael Equi,
+et al. 𝜋0.5: A vision-language-action model with open-world generalization. arXiv preprint arXiv:2504.16054, 2025. URL
+https://arxiv.org/abs/2504.16054.
+Mengzhao Jia, Yang Lin, Xixin Zhang, Zhihan Zhang, and Meng Jiang. Agent as policy for robotic manipulation. arXiv preprint
+arXiv:2609.12541, 2026.
+Moo Jin Kim, Karl Pertsch, Siddharth Karamcheti, Ted Xiao, Ashwin Balakrishna, Suraj Nair, Rafael Rafailov, et al. OpenVLA:
+An open-source vision-language-action model. arXiv preprint arXiv:2406.09246, 2024. URL https://arxiv.org/abs/2406.
+09246.
+Alexander Kirillov, Eric Mintun, Nikhila Ravi, Hanzi Mao, Chloe Rolland, Laura Gustafson, Tete Xiao, Spencer Whitehead,
+Alexander C. Berg, Wan-Yen Lo, Piotr Dollár, and Ross Girshick. Segment anything. In 2023 IEEE/CVF International Conference
+on Computer Vision, pages 4015–4026, 2023.
+13
+
+
+Rehearse Before You Act: Closed-Loop Scene Reconstruction for Robotic Manipulation
+Long Le, Jason Xie, William Liang, Hung-Ju Wang, Yue Yang, Yecheng Jason Ma, Kyle Vedder, Arjun Krishna, Dinesh Jayaraman,
+and Eric Eaton. Articulate-anything: Automatic modeling of articulated objects via a vision-language foundation model. In
+International Conference on Learning Representations, 2025. URL https://articulate-anything.github.io/.
+Jacky Liang, Wenlong Huang, Fei Xia, Peng Xu, Karol Hausman, Brian Ichter, Pete Florence, and Andy Zeng. Code as policies:
+Language model programs for embodied control. In 2023 IEEE International Conference on Robotics and Automation, 2023. doi:
+10.1109/ICRA48891.2023.10160591. URL https://arxiv.org/abs/2209.07753.
+Haotong Lin, Sili Chen, Jun Hao Liew, Donny Y. Chen, Zhenyu Li, Yang Zhao, Sida Peng, Hengkai Guo, Xiaowei Zhou,
+Guang Shi, Jiashi Feng, and Bingyi Kang.
+Depth anything 3: Recovering the visual space from any views.
+In C. Von-
+drick, B. Hariharan, C. Raffel, L. Pinto, D. Yang, and A. Faust, editors, International Conference on Learning Representa-
+tions, volume 2026, pages 141261–141285, 2026. URL https://proceedings.iclr.cc/paper_files/paper/2026/file/
+e4cd50120b6d7e8daff1749d6bbaa889-Paper-Conference.pdf.
+Songming Liu, Lingxuan Wu, Bangguo Li, Hengkai Tan, Huayu Chen, Zhengyi Wang, Ke Xu, Hang Su, et al. RDT-1B: A diffusion
+foundation model for bimanual manipulation. arXiv preprint arXiv:2410.07864, 2024. URL https://arxiv.org/abs/2410.
+07864.
+Runyu Lu, Yubo Wu, Ethan Kou, Haotian Lin, Letian Fu, Wenli Xiao, Ajay Mandlekar, Yinzhen Xu, Guanya Shi, Ken Goldberg,
+Ang Chen, Mosharaf Chowdhury, Jan Kautz, Yuke Zhu, Linxi Fan, and Guanzhi Wang. ASPIRE: Agentic /skills discovery for
+robotics. arXiv preprint arXiv:2607.00272, 2026. URL https://arxiv.org/abs/2607.00272v2.
+Yueen Ma, Zixing Song, Yuzheng Zhuang, Jianye Hao, and Wei Ye. A survey on vision-language-action models for embodied AI.
+arXiv preprint arXiv:2405.14093, 2024. URL https://arxiv.org/abs/2405.14093.
+Zhao Mandi, Yijia Weng, Dominik Bauer, and Shuran Song. Real2Code: Reconstruct articulated objects via code generation.
+In International Conference on Learning Representations, 2025. URL https://proceedings.iclr.cc/paper_files/paper/
+2025/file/028fcbcf85435d39a40c4d61b42c99a4-Paper-Conference.pdf.
+Octo Model Team, Dibya Ghosh, Homer Walke, Karl Pertsch, Kevin Black, Oier Mees, Sudeep Dasari, Joey Hejna, et al. Octo: An
+open-source generalist robot policy. arXiv preprint arXiv:2405.12213, 2024. URL https://arxiv.org/abs/2405.12213.
+Open X-Embodiment Collaboration, Abby O’Neill, Abdul Rehman, Abhinav Gupta, Abhiram Maddukuri, Abhishek Gupta,
+Abhishek Padalkar, Abraham Lee, et al. Open X-Embodiment: Robotic learning datasets and RT-X models. arXiv preprint
+arXiv:2310.08864, 2023. URL https://arxiv.org/abs/2310.08864.
+Xiaowen Qiu, Jincheng Yang, Yian Wang, Zhehuan Chen, Yufei Wang, Tsun-Hsuan Wang, Zhou Xian, and Chuang Gan. Articulate
+anymesh: Open-vocabulary 3D articulated objects modeling. In Proceedings of The 9th Conference on Robot Learning, volume 305
+of Proceedings of Machine Learning Research, pages 4585–4606. PMLR, 2025. URL https://proceedings.mlr.press/v305/
+qiu25b.html.
+Nikhila Ravi, Valentin Gabeur, Yuan-Ting Hu, Ronghang Hu, Chaitanya Ryali, Tengyu Ma, Haitham Khedr, Roman Rädle, Chloe
+Rolland, Laura Gustafson, Eric Mintun, Junting Pan, Kalyan Vasudev Alwala, Nicolas Carion, Chao-Yuan Wu, Ross Girshick,
+Piotr Dollár, and Christoph Feichtenhofer. SAM 2: Segment anything in images and videos. In International Conference on
+Learning Representations, 2025.
+Ruiyang Si, Jianxin Bi, Shunyu Yang, Rui Ni, Wenbo Huang, Qiang Wang, Shulong Jiang, Yintianrun Zhang, Feixiang Ruan,
+Kewei Zhang, Duomin Wang, Xiuyu Li, Haiwen Feng, Zhen Dong, and Daquan Zhou. Fewer tokens, better action: GPT-
+6 Astra robot agents with 14% higher success rate but 65% fewer tokens. arXiv preprint arXiv:2610.01939v2, 2026. URL
+https://arxiv.org/abs/2610.01939v2.
+Ishika Singh, Valts Blukis, Arsalan Mousavian, Ankit Goyal, Danfei Xu, Jonathan Tremblay, Dieter Fox, Jesse Thomason, and
+Animesh Garg. ProgPrompt: Generating situated robot task plans using large language models. In 2023 IEEE International
+Conference on Robotics and Automation, pages 11523–11530, 2023. URL https://arxiv.org/abs/2209.11302.
+Balakumar Sundaralingam, Siva Kumar Sastry Hari, Adam Fishman, Caelan Garrett, Karl Van Wyk, Valts Blukis, Alexander
+Millane, Helen Oleynikova, et al. cuRobo: Parallelized collision-free minimum-jerk robot motion generation. arXiv preprint
+arXiv:2310.17274, 2023. URL https://arxiv.org/abs/2310.17274.
+Marcel Torne, Anthony Simeonov, Zechu Li, April Chan, Tao Chen, Abhishek Gupta, and Pulkit Agrawal. Reconciling reality
+through simulation: A real-to-sim-to-real approach for robust manipulation. In Proceedings of Robotics: Science and Systems, 2024.
+doi: 10.15607/RSS.2024.XX.015. URL https://www.roboticsproceedings.org/rss20/p015.html.
+14
+
+
+Rehearse Before You Act: Closed-Loop Scene Reconstruction for Robotic Manipulation
+Chengcheng Wang, Yuheng Shi, Siyu Xu, Yutong Wang, Jinjing Zhao, Chenghao Xia, Jinqi Liao, Jiankun Peng, Ligong Bi, Yuechuan
+Ma, Jiaqi Liu, Wenbo Wang, Zijian Wang, Yuemin Wu, Minjing Dong, Xiu Su, Tao Huang, Jianyuan Guo, Chengbin Du, Yunke
+Wang, and Chang Xu. Auriga technical report: A task-agnostic agent harness for zero-shot embodied manipulation. arXiv
+preprint arXiv:2611.01112, 2026. URL https://arxiv.org/abs/2611.01112.
+Guanzhi Wang, Yuqi Xie, Yunfan Jiang, Ajay Mandlekar, Chaowei Xiao, Yuke Zhu, Linxi Fan, and Anima Anandkumar. Voyager:
+An open-ended embodied agent with large language models. arXiv preprint arXiv:2305.16291, 2023. URL https://arxiv.
+org/abs/2305.16291.
+Sherry Yang, Yilun Du, Kamyar Ghasemipour, Jonathan Tompson, Leslie Kaelbling, Dale Schuurmans, and Pieter Abbeel. Learning
+interactive real-world simulators. arXiv preprint arXiv:2310.06114, 2023. URL https://arxiv.org/abs/2310.06114.
+Wenbo Zhang, Kaixuan Wang, Yutao Ouyang, Xiaoyu Huang, Liyang Li, Kailun Su, Weiyang Jin, Wenhao Chai, Haotian Liang,
+Zhiyang Dou, Yue Chen, and Tianxing Chen. An unexpected robot policy: Early evaluations of GPT-6 Astra on RoboDojo and
+beyond. arXiv preprint arXiv:2609.24170, 2026.
+Pengfei Zhou, Shengcong Chen, Jiaxu Wang Di Chen, Rongjun Jin, Bingwen Zhu, Yike Pan, Songen Gu, Kuanning Wang,
+Shufeng Nan, Xingyu Qiu, et al. 𝜏0-wm: A unified video-action world model for robotic manipulation, 2026. arXiv preprint
+arXiv:2606.01027, 2026. URL https://arxiv.org/abs/2606.01027.
+Siyuan Zhou, Yilun Du, Jiaben Chen, Yandong Li, and Dit-Yan Yeung. RoboDreamer: Learning compositional world models for
+robot imagination. arXiv preprint arXiv:2404.12377, 2024. URL https://arxiv.org/abs/2404.12377.
+A Evaluation records and configuration
+We evaluate one completed native episode for each selected architecture, model, task, layout, and seed configuration.
+All episodes use the self-built simulation for rehearsal. Thirty entries support graded scoring. For the other 16, the
+native result files record binary terminal scores of 0 or 100.
+The planned evaluation schedule assigns each of the 24 generalization variants weight 25 and each of the 22 remaining
+entries weight 50. Applying these planned frequencies to the observed outcomes gives 44.12% success and 53.38/100.
+The weight sum of 1,700 counts planned evaluations, while the observed sample remains 46. The source table is
+data/experiments/robodojo-da3-scene0.csv.
+Table 4. Native terminal outcomes and recorded workload, layout 0 and seed 0 for every entry.
+Task entry
+Solved
+Score
+Native steps
+Sandbox steps
+Minutes
+arrange_largest_number
+1
+100
+745
+997
+88.8
+arrange_largest_number_random
+0
+30
+1049
+1976
+138.0
+build_tower
+0
+30
+1049
+1283
+144.5
+classify_objects
+1
+100
+771
+1084
+124.9
+cover_blocks
+1
+100
+465
+863
+82.1
+deposit_coin
+1
+100
+261
+382
+47.8
+fasten_screws
+1
+100
+1891
+2068
+230.8
+fill_egg_holder
+0
+10
+699
+973
+108.3
+fill_pen_holder
+0
+0
+1099
+1785
+174.7
+fold_clothes
+1
+100
+484
+798
+59.0
+fold_clothes_random
+0
+0
+495
+895
+133.2
+hang_mugs
+0
+15
+799
+2650
+170.2
+hang_mugs_random
+0
+0
+799
+1398
+115.7
+imitate_sorting_sequence
+1
+100
+1233
+1523
+113.0
+insert_key
+0
+15
+299
+555
+60.8
+insert_tubes
+1
+100
+487
+693
+115.4
+make_kong
+0
+0
+599
+1160
+96.9
+make_toast
+0
+0
+1399
+2908
+216.6
+make_toast_random
+0
+25
+1399
+2288
+144.9
+match_and_pick_from_conveyor
+1
+100
+465
+603
+44.2
+organize_table
+0
+75
+999
+1509
+220.9
+15
+
+
+Rehearse Before You Act: Closed-Loop Scene Reconstruction for Robotic Manipulation
+Task entry
+Solved
+Score
+Native steps
+Sandbox steps
+Minutes
+pack_objects_into_box
+0
+50
+1299
+1989
+193.8
+pack_objects_into_box_random
+1
+100
+1135
+1519
+93.5
+play_Xylophone
+0
+0
+499
+654
+102.1
+play_stacking_toy
+1
+100
+1191
+1371
+258.9
+play_tic_tac_toe
+0
+75
+1099
+1364
+123.1
+plug_in_charger
+0
+0
+399
+436
+72.7
+pour_balls_into_vase
+0
+0
+599
+1122
+109.7
+pour_liquid_into_cup
+0
+0
+399
+1304
+92.0
+pour_liquid_into_cup_random
+1
+100
+254
+841
+62.3
+press_by_number
+0
+0
+443
+668
+78.4
+push_T
+1
+100
+222
+252
+51.9
+push_T_random
+1
+100
+483
+780
+90.8
+put_bottles_into_dustbin
+0
+40
+699
+1319
+110.7
+sort_nesting_dolls_by_size
+1
+100
+939
+1290
+102.4
+sort_nesting_dolls_by_size_random
+1
+100
+964
+1451
+100.1
+stack_blocks
+1
+100
+402
+485
+50.1
+stack_blocks_random
+1
+100
+470
+666
+50.8
+stack_bowls
+1
+100
+492
+981
+66.8
+stack_bowls_random
+1
+100
+724
+1070
+90.9
+store_laptop_and_headphones
+0
+0
+799
+1463
+156.6
+store_laptop_and_headphones_random
+0
+20
+799
+1127
+161.0
+swap_T
+0
+0
+399
+610
+70.5
+swap_blocks
+1
+100
+560
+715
+77.3
+sweep_blocks
+0
+0
+999
+2393
+203.2
+sweep_blocks_random
+0
+0
+999
+1461
+136.1
+B Guarded Backend Sandboxing and Role Isolation Details
+This appendix details the isolation rules summarized in section 3.1. Policy-authored Python cells execute inside
+an in-process AST and builtin sandbox that forbids dynamic code generation, evaluation, and compilation, blocks
+Python frame and class-hierarchy introspection, restricts imports to pure-computation modules and workspace files,
+and confines filesystem access to the episode’s public workspace. When configured in the split-context (Mixed)
+regime, the role-context coordinator partitions operations between a modeler thread (restricted to scene assessment,
+geometry authoring, fitting, import/reuse, and asset-pool operations) and an executor thread (restricted to rehearsal,
+review, reset, and candidate transfer), exchanging only schema-validated JSON handoffs bounded to 3,000 characters
+without sharing raw role transcripts. Interception covers single-step and multi-step motion commands, gripper
+actuation, and the native reset primitive; all raise immediate runtime exceptions unless control enters through the
+gated candidate-execution entry point.
+C Skill Governance Rules
+This appendix details the three-tier governance rules summarized in section 3.4. Tier 1 (run-frozen active skills):
+at episode start, each run binds the agent to an immutable library snapshot combining built-in tool guides and
+coordinator-promoted learned skills; every consulted section is logged, and the run must submit an evidence-backed
+verdict (useful, not applicable, misleading, or wrong) before closing, where negative verdicts with at least 40 characters
+of specific evidence withdraw that learned revision from future snapshots without mutating historical runs. Tier 2
+(reproduction-gated proposals): skills authored by a discoverer run remain inactive until they pass (i) an isolated
+CPU-only check (timeout ≤60 s, GPU disabled) and (ii) independent coordinator-scheduled reproduction in which
+a fresh verifier run executes at most two program attempts across five distinct native simulator world instances; a
+proposal becomes promotable only if reading compliance holds, the check outcome is sound, and at least one attempt
+achieves ≥4/5 native successes. Tier 3 (scrubbed episodic records): generalizable strategy notes and task-indexed
+failure records reside in separate, explicitly unverified tables; all text entries pass static sanitizers that reject credentials,
+filesystem paths, URLs, and raw numeric trajectory arrays.
+16

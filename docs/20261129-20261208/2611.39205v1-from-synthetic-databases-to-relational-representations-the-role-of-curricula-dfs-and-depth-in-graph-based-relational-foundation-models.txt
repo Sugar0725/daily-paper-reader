@@ -1,0 +1,1403 @@
+From Synthetic Databases to Relational
+Representations: The Role of Curricula, DFS, and
+Depth in Graph-Based Relational Foundation Models
+Mohammad Sadeq Abolhasani
+SAP Labs
+Rastin.Abolhasani@sap.com
+Viswanath Ganapathy
+SAP Labs
+viswa.ganapathy@sap.com
+Abstract
+Prior-data fitted networks (PFNs) transfer from synthetic pretraining to unseen
+datasets without fine-tuning. We ask whether this recipe carries over to graph-
+based relational foundation models, and what governs the transfer. We pretrain
+the message-passing encoder Griffin on synthetic relational databases, keep it
+frozen, and read it out with a frozen in-context TabICL head. On 16 real-world
+classification tasks synthetic pretraining helps, and an ordered curriculum from
+schema-guided to schema-agnostic data beats every single-stage mixture of the
+same corpora as well as real-data pretraining alone; appending the curriculum after
+real-data pretraining is best of all. Frozen synthetic pretraining nevertheless turns
+out to be only a classification phenomenon: on the full regression suite of eight
+tasks no frozen encoder beats raw target-row features, and curriculum order, while
+it still matters, barely moves regression. Hop-bounded Deep Feature Synthesis
+(DFS) aggregates improve both metrics monotonically with hop depth and are the
+only frozen change to overtake raw features on regression. Deeper 4-hop subgraphs
+lie dormant when frozen; fine-tuning the encoder into the head unlocks them and
+yields the best classification and regression scores in the study.
+1
+Introduction
+Relational databases (RDBs) hold most enterprise data, yet relational foundation models lag text
+and vision because real RDBs are private, scarce, and heterogeneous. Prior-data fitted networks
+(PFNs) [1, 2] sidestep this by pretraining on an unlimited population of synthetic tasks, and RDB-
+PFN [3] extends them to full databases with a transformer over inputs linearized by Deep Feature
+Synthesis (DFS) [4]. Graph-based relational models instead encode foreign-key (FK) structure
+natively and learn aggregation rather than enumerate it [5–7]. Whether the PFN paradigm transfers to
+them, and what governs the transfer, is open.
+We study this with one pipeline. The message-passing encoder Griffin [6] is pretrained on PluRel-
+generated synthetic databases [8], kept frozen, and read out by a frozen in-context TabICL head [9],
+so frozen downstream performance measures the pretrained representation alone. Pretraining follows
+ordered curricula [10, 11] over a schema-guided and a schema-agnostic synthetic corpus, optionally
+initialized from real-data pretraining, and evaluation covers 16 real-world classification and eight
+regression tasks. We ask: (RQ1) Does synthetic pretraining yield a useful frozen classification
+representation, and does the order of the curriculum matter beyond mixing its corpora? (RQ2) How
+does synthetic pretraining compare with, and combine with, real-data pretraining? (RQ3) Does the
+frozen recipe transfer to regression? (RQ4) Does explicit, hop-bounded DFS aggregation complement
+learned message passing? (RQ5) Does a deeper 4-hop subgraph help a frozen encoder? (RQ6) Does
+fine-tuning the encoder into the head unlock performance, and how does it interact with depth?
+40th Conference on Neural Information Processing Systems (NeurIPS 2026). Geometric Distributional Deep Learning:
+Bridging Optimal Transport, Learning and Structured Data.
+arXiv:2611.39205v1  [cs.LG]  29 Nov 2026
+
+
+All results are collected in Tables 1 to 3; the experimental details, per-task values, and the pairwise
+comparisons behind every claim are in Appendices A to E.
+2
+Pipeline, data, and evaluation
+Encoder, head, and floor.
+Griffin [6] is a heterogeneous message-passing network over the FK
+graph. For a target row it samples a temporal subgraph of depth h hops (fanout 20, few-shot fanout
+3), applies four relation-aware message-passing layers with reversed FK edges, and emits a 512-
+dimensional embedding of the target entity. TabICL [9] predicts query labels from an in-context set
+of labeled examples without gradient updates. We keep it frozen (eight-estimator ensemble, context
+size 1024) as head and evaluation engine, so frozen downstream performance measures the pretrained
+representation alone. The floor, RAWFEAT, runs TabICL on raw target-row features with no encoder.
+Synthetic corpora and curricula.
+The schema-guided corpus (SG) holds 500 PluRel-generated
+databases [8] that share the four-table FK schema of the real SAP sales database rel-salt, each
+with seven multi-class tasks. The schema-agnostic corpus (SA) holds 9,143 databases from three
+generator sub-families, each with a fresh schema and binary mask-a-column tasks. PTX →PTY
+denotes an ordered curriculum whose stage Y starts from the best validation checkpoint of stage
+X, and PTX∪Y a single stage on the shuffled mixture. Every stage runs under one early-stopping
+protocol (Table 4), so ordered and unordered runs differ only in data order. Real-data pretraining uses
+two task families and is evaluated only on the other two: PTC2O2 pretrains on Com2+Othr2 and is
+evaluated on Com1+Othr1, and PTC1O1 does the reverse.
+Downstream tasks and metrics.
+Classification uses 16 RelBench and 4DBInfer tasks [12, 13] in
+four families, Com1 (5 tasks), Com2 (4), Othr1 (5), and Othr2 (2), scored by ROC-AUC under frozen
+in-context prediction. Regression uses eight tasks in the same family split, two in Com1+Othr1 and
+six in Com2+Othr2 (task lists in Appendix A), scored by −MAE/σtask, where σtask is the standard
+deviation of the target, so higher (closer to 0) is better and a value near −1.0 corresponds to predicting
+the mean. Each real-initialized run is evaluated only on its held-out subset, and regression is averaged
+per subset because the two subsets are not comparable; only the fully synthetic runs and RAWFEAT
+cover all 16 classification and all eight regression tasks.
+Evaluation axes.
+We vary four further things. (i) DFS augmentation. DFSf,s appends explicit
+DFS aggregates [4] to the encoder: statistics of related rows computed up to f hops along the
+sampled fanout neighborhood and up to s hops along the few-shot (labeled-example) neighborhood.
+We evaluate DFS2,0 and DFS2,2 on top of real-data pretraining. The augmentation is deliberately
+lightweight and hop-bounded, unlike the full enumeration RDB-PFN linearizes, and complements
+learned message passing rather than replacing it. (ii) Depth. Subgraphs of h=4 instead of h=2 hops,
+with the four message-passing layers unchanged. (iii) Fine-tuning (FT). The encoder is trained jointly
+with the TabICL head on the downstream task; fine-tuned runs are reported separately and never
+ranked against frozen ones. (iv) Regression for every configuration. Classification values of the
+curriculum configurations are means over five independent end-to-end seeds and are reported with
+their standard deviations, as are the DFS-augmented classification results; the depth, fine-tuning, and
+regression results are single runs.
+3
+Results
+Synthetic pretraining and curriculum order (RQ1).
+Table 1 ranks every frozen configuration
+by mean ROC-AUC over the 16 classification tasks, and Table 2 restricts each comparison to the
+task subset on which all compared runs are evaluated. Every pretrained encoder lies above the
+no-encoder floor RAWFEAT, and the three purely synthetic recipes form a ladder, PTSG < PTSA
+< PTSG →PTSA: synthetic pretraining helps, the larger schema-agnostic corpus helps more, and
+opening with the schema-guided stage before it helps most. Order rather than mixing drives the
+curriculum. Table 8 pairs each ordered curriculum with the single-stage mixture of exactly the same
+data, and the ordered run wins all three pairs on both metrics, on classification by margins larger than
+the seed standard deviation in every pair.
+2
+
+
+Table 1: Frozen in-context performance by task family (context 1024): ROC-AUC (CLF) and
+−MAE/σ (REG), ranked by Avg CLF. Real-initialized runs are evaluated only on held-out families.
+Avg REG is over the run’s regression subset, A (Com1+Othr1, 2 tasks), B (Com2+Othr2, 6 tasks), or
+C (all); marks are not comparable. ±: std over five seeds. Bold: best per column (REG per mark).
+Curriculum
+Com1 Com2 Othr1 Othr2
+Avg CLF
+Avg REG
+#
+PTC2O2 →PTSG →PTSA
+0.628
+–
+0.716
+–
+0.672±.004
+−1.240A
+1
+PTC2O2+DFS2,2
+0.607
+–
+0.713
+–
+0.660±.009 −1.130A
+2
+PTC1O1 →PTSG →PTSA
+–
+0.618
+–
+0.730
+0.655±.018
+−1.372B
+3
+PTSG →PTSA
+0.584
+0.613
+0.709
+0.729
+0.648±.010
+−1.338C
+4
+PTC2O2+DFS2,0
+0.595
+–
+0.699
+–
+0.647±.012
+−1.190A
+5
+PTC1O1+DFS2,2
+–
+0.610
+–
+0.715
+0.645±.007
+−1.300B
+6
+PTC2O2
+0.569
+–
+0.699
+–
+0.634±.012
+−1.270A
+7
+PTC1O1+DFS2,0
+–
+0.592
+–
+0.715
+0.633±.011
+−1.343B
+8
+PTC1O1∪SG∪SA (unord.)
+–
+0.598
+–
+0.698
+0.631±.010
+−1.412B
+9
+PTC2O2∪SG∪SA (unord.)
+0.579
+–
+0.677
+–
+0.628±.010
+−1.280A
+10
+PTSG∪SA (unord.)
+0.571
+0.599
+0.682
+0.676
+0.626±.010
+−1.368C
+11
+PTC1O1
+–
+0.575
+–
+0.716
+0.622±.014
+−1.392B
+12
+PTSA
+0.508
+0.582
+0.704
+0.717
+0.614±.010
+−1.358C
+13
+PTSG
+0.549
+0.557
+0.644
+0.740
+0.605±.010
+−1.318C
+14
+RAWFEAT
+0.407
+0.501
+0.618
+0.752
+0.539±.008
+−1.240C
+15
+Table 2: Matched task-subset comparison (context 1024); each column compares only runs evaluated
+on that subset (task count in parentheses). Bold: best per column. On regression, only the DFS-
+augmented runs on Com1+Othr1 beat RAWFEAT.
+Com1+Othr1
+Com2+Othr2
+Curriculum
+CLF (10)
+REG (2)
+CLF (6)
+REG (6)
+PTC2O2 →PTSG →PTSA
+0.672±.004
+−1.240
+–
+–
+PTC2O2+DFS2,2
+0.660±.009
+−1.130
+–
+–
+PTC2O2+DFS2,0
+0.647±.012
+−1.190
+–
+–
+PTC1O1 →PTSG →PTSA
+–
+–
+0.655±.018
+−1.372
+PTC1O1+DFS2,2
+–
+–
+0.645±.007
+−1.300
+PTC1O1+DFS2,0
+–
+–
+0.633±.011
+−1.343
+PTSG →PTSA
+0.646±.010
+−1.325
+0.652±.010
+−1.342
+PTC2O2
+0.634±.012
+−1.270
+–
+–
+PTC1O1∪SG∪SA (unord.)
+–
+–
+0.631±.010
+−1.412
+PTC2O2∪SG∪SA (unord.)
+0.628±.010
+−1.280
+–
+–
+PTSG∪SA (unord.)
+0.627±.010
+−1.350
+0.625±.010
+−1.373
+PTC1O1
+–
+–
+0.622±.014
+−1.392
+PTSA
+0.606±.011
+−1.350
+0.627±.013
+−1.360
+PTSG
+0.596±.010
+−1.300
+0.618±.010
+−1.323
+RAWFEAT
+0.512±.014
+−1.200
+0.585±.003
+−1.253
+Synthetic versus real pretraining data (RQ2).
+On matched subsets (Table 9) the purely synthetic
+curriculum beats real-data pretraining alone in both directions, and appending the synthetic curriculum
+after real-data pretraining is best overall: a clear gain over the synthetic curriculum in the C2O2
+direction and a tie within one seed standard deviation in the C1O1 direction. Synthetic and real data
+are therefore complementary rather than substitutes, and the real-to-synthetic continuation is the
+strongest frozen classification encoder in the study.
+Regression does not inherit the classification story (RQ3).
+Table 3(c) ranks the configurations
+evaluated on all eight regression tasks, and the no-encoder floor RAWFEAT leads every frozen
+encoder; the matched subsets of Table 2 show the same picture. The curriculum effects survive
+only in weakened form: ordered still beats unordered in all three pairs and real-to-synthetic still
+beats real alone in both directions (Tables 8 and 9), but no frozen encoder without DFS reaches the
+raw-feature floor of its subset. The recipe that lifts classification well clear of raw features (Table 10)
+thus transfers to classification only: a frozen relational representation loses regression signal that the
+raw row carries. Only two kinds of intervention get past raw features, and only on Com1+Othr1:
+3
+
+
+Table 3: The added axes: (a) frozen levers on real-data pretraining (RQ4, RQ5), each direction on its
+held-out subset; (b) fine-tuning the encoder into the head (FT, RQ6), with REG on the run’s subset
+(A, B, C as in Table 1); (c) regression over all eight tasks (RQ3). DFS helps monotonically with hop
+depth, frozen depth does not help, and fine-tuning unlocks it.
+C2O2 direction
+C1O1 direction
+(a) Frozen variant
+CLF
+REG
+CLF
+REG
+h=2, no DFS (base) 0.634
+−1.270
+0.622
+−1.392
+h=2 + DFS2,0
+0.647
+−1.190
+0.633
+−1.343
+h=2 + DFS2,2
+0.660 −1.130 0.645 −1.300
+h=4, no DFS
+0.614
+−1.285
+0.607
+−1.410
+(c) Run
+REG (8)
+RAWFEAT
+−1.240
+PTSG
+−1.318
+PTSG →PTSA
+−1.338
+PTSA
+−1.358
+PTSG∪SA (unord.)
+−1.368
+(b) Encoder
+CLF frozen →FT
+∆CLF
+REG frozen →FT
+PTC2O2, h=4
+0.614 →0.689
++0.075 −1.285 →−1.031A
+PTSG
+0.605 →0.636
++0.031
+−1.318 →−1.2408
+PTC1O1, h=4
+0.607 →0.628
++0.021
+−1.410 →−1.300B
+PTSG →PTSA
+0.648 →0.660
++0.012
+−1.338 →−1.2908
+DFS augmentation of a frozen encoder, clearly for DFS2,2 and marginally for DFS2,0 (Table 2), and
+fine-tuning (Table 3(b)); on Com2+Othr2 nothing does.
+Hop-bounded DFS complements message passing (RQ4).
+Table 3(a) shows the same ladder
+in both held-out directions and on both metrics: DFS2,2 > DFS2,0 > no DFS. The second step
+comes purely from extending the aggregates over the few-shot neighborhood (s from 0 to 2): labeled
+neighbors carry signal that frozen message passing misses. Regression is where DFS matters most:
+DFS2,2 lifts regression in both directions by more than any curriculum change does (Tables 2 and 8),
+and the DFS-augmented runs are the only frozen configurations to overtake RAWFEAT on any subset,
+on Com1+Othr1 (Table 2). On classification, in each direction the DFS-augmented runs rank above
+real-data pretraining alone and below the real-to-synthetic curriculum; DFS2,2 beats the purely
+synthetic curriculum in the C2O2 direction and trails it in the C1O1 direction (Table 2), so DFS adds
+signal but does not replace the curriculum. This supports a design in which learned aggregation does
+most of the work and a small, hop-bounded explicit complement helps, without RDB-PFN’s full
+enumeration.
+Depth is dormant when frozen and unlocked by fine-tuning (RQ5, RQ6).
+A frozen 4-hop
+encoder is at or below its 2-hop counterpart on both metrics in both directions (Table 3(a)): the
+deeper context is capacity the frozen pipeline cannot exploit. Fine-tuning changes this (Table 3(b)):
+it lifts both metrics for every encoder; the gain is smallest for the strongest frozen encoder, so
+adaptation partly substitutes for pretraining quality, and largest for the 4-hop PTC2O2 encoder, which
+becomes the study’s best encoder on both metrics: on its subset it overtakes the best frozen curriculum
+on classification and is the only configuration ahead of both RAWFEAT and DFS2,2 on regression
+(Table 10). Depth thus pays off only with adaptation, and the gap it closes is largest for regression.
+4
+Limitations and conclusion
+The regression, depth, and fine-tuning results are single runs, so we treat them as trends rather than
+precise estimates. The DFS2,0 step is the smallest effect we report and is best confirmed with more
+seeds, while the DFS2,2 gains, the depth gap, and the fine-tuning gains are several times larger.
+Absolute regression scores stay near the predict-the-mean reference across pipelines, so we read
+them as relative comparisons between recipes. DFS and 4-hop sampling were added only to real-data
+pretraining; combining them with the synthetic curriculum, and fine-tuning DFS-augmented encoders,
+are natural next steps. A secondary early-stopping ablation (Appendix E) is consistent with the main
+results.
+Overall, a frozen, synthetically pretrained message-passing encoder gives a strong classification
+representation whose quality tracks curriculum order, while the same recipe is less effective for
+regression, where raw features remain a competitive baseline. Hop-bounded DFS aggregates recover
+part of that regression gap and improve with hop depth, and fine-tuning the encoder into the in-context
+4
+
+
+head recovers more of it while also making deeper subgraphs useful, yielding the best encoder we
+observe. We hope these observations are a useful step toward relational foundation models.
+References
+[1] Samuel Müller, Noah Hollmann, Sebastian Pineda Arango, Josif Grabocka, and Frank Hutter.
+Transformers can do Bayesian inference. arXiv preprint arXiv:2112.10510, 2021.
+[2] Noah Hollmann, Samuel Müller, Katharina Eggensperger, and Frank Hutter. TabPFN: A
+transformer that solves small tabular classification problems in a second. arXiv preprint
+arXiv:2207.01848, 2022.
+[3] Yanbo Wang, Jiaxuan You, Chuan Shi, and Muhan Zhang. Relational in-context learning via
+synthetic pre-training with structural prior. arXiv preprint arXiv:2603.03805, 2026.
+[4] James Max Kanter and Kalyan Veeramachaneni. Deep feature synthesis: Towards automating
+data science endeavors. In IEEE International Conference on Data Science and Advanced
+Analytics (DSAA), 2015.
+[5] Matthias Fey, Weihua Hu, Kexin Huang, Jan Eric Lenssen, Rishabh Ranjan, Joshua Robinson,
+Rex Ying, Jiaxuan You, and Jure Leskovec. Relational deep learning: Graph representation
+learning on relational databases. arXiv preprint arXiv:2312.04615, 2023.
+[6] Yanbo Wang, Xiyuan Wang, Quan Gan, Minjie Wang, Qibin Yang, David Wipf, and Muhan
+Zhang. Griffin: Towards a graph-centric relational database foundation model. arXiv preprint
+arXiv:2505.05568, 2025.
+[7] Han Zhang, Quan Gan, David Wipf, and Weinan Zhang. GFS: Graph-based feature synthesis
+for prediction over relational databases. arXiv preprint arXiv:2312.02037, 2023.
+[8] Mohammad Sadeq Abolhasani and Viswanath Ganapathy. PluRel-to-RDB-PFN: Schema-guided
+synthetic relational pretraining. arXiv preprint arXiv:2607.29129, 2026.
+[9] Jingang Qu, David Holzmüller, Gaël Varoquaux, and Marine Le Morvan. TabICL: A tabular
+foundation model for in-context learning on large data. arXiv preprint arXiv:2502.05564, 2025.
+[10] Yoshua Bengio, Jérôme Louradour, Ronan Collobert, and Jason Weston. Curriculum learning.
+In ICML, 2009.
+[11] Mohammad Sadeq Abolhasani and Viswanath Ganapathy. Curriculum matters: Data-efficient
+relational PFN pretraining with synthetic data. arXiv preprint arXiv:2607.29120, 2026.
+[12] Joshua Robinson, Rishabh Ranjan, Weihua Hu, Kexin Huang, Jiaqi Han, Alejandro Dobles,
+Matthias Fey, Jan E Lenssen, Yiwen Yuan, Zecheng Zhang, et al. RelBench: A benchmark for
+deep learning on relational databases. Advances in Neural Information Processing Systems, 37:
+21330–21341, 2024.
+[13] Minjie Wang, Quan Gan, David Wipf, Zhenkun Cai, Ning Li, Jianheng Tang, Yanlin Zhang,
+Zizhao Zhang, Zunyao Mao, Yakun Song, et al. 4DBInfer: A 4D benchmarking toolbox for
+graph-centric predictive modeling on relational DBs. arXiv preprint arXiv:2404.18209, 2024.
+A
+Experimental details
+Table 4 collects the pipeline, corpus, and protocol settings used throughout, and Table 5 lists every
+downstream task by family. Context size is 1024 for every evaluation. Real-data pretraining on
+Com2+Othr2 (PTC2O2) is evaluated on Com1+Othr1 (10 classification and 2 regression tasks), and
+real-data pretraining on Com1+Othr1 (PTC1O1) on Com2+Othr2 (6 classification and 6 regression
+tasks), so no run is evaluated on a family it was pretrained on. Fully synthetic runs and RAWFEAT
+are evaluated on all 16 classification and all 8 regression tasks; their regression average over all 8
+tasks equals the task-weighted mean of the two subset averages.
+5
+
+
+Table 4: Pipeline, data, and protocol settings.
+Component
+Setting
+Encoder
+Griffin: heterogeneous message passing over the FK graph with reversed FK edges; four
+relation-aware layers; 512-dimensional embedding of the target entity.
+Subgraph sampling
+Temporal subgraph of the target row; depth h=2 by default and h=4 for the depth axis;
+fanout 20; few-shot (labeled-example) fanout 3.
+Head
+TabICL, frozen: eight-estimator ensemble, context size 1024, in-context prediction with
+no gradient updates; also the evaluation engine for every configuration.
+Floor
+RAWFEAT: TabICL on the raw target-row features with no encoder.
+Schema-guided corpus (SG)
+500 PluRel-generated databases sharing the four-table FK schema of rel-salt; seven
+multi-class tasks per database.
+Schema-agnostic corpus (SA)
+9,143 PluRel-generated databases from three generator sub-families; a fresh schema per
+database; binary mask-a-column tasks.
+Pretraining stage
+100k-step ceiling, 5k-step floor, early-stopping patience of 20 to 30 evaluations,
+best-on-validation checkpoint; identical for ordered and unordered runs.
+Curriculum notation
+PTX →PTY: stage Y initialized from the best validation checkpoint of stage X.
+PTX∪Y: one stage on the shuffled mixture of X and Y .
+Real-data pretraining
+PTC2O2 on the Com2 and Othr2 families, evaluated on Com1+Othr1; PTC1O1 on Com1
+and Othr1, evaluated on Com2+Othr2.
+DFS augmentation
+DFSf,s: explicit DFS aggregates of related rows up to f hops along the fanout
+neighborhood and s hops along the few-shot neighborhood, appended to the encoder;
+DFS2,0 and DFS2,2 on top of real-data pretraining.
+Fine-tuning (FT)
+Encoder trained jointly with the TabICL head on the downstream task; reported separately
+from frozen runs.
+Metrics
+Classification: ROC-AUC. Regression: −MAE/σtask with σtask the standard deviation
+of the target (higher is better; −1.0 corresponds to predicting the mean); averaged per
+task subset.
+Repetitions
+Curriculum classification results: five independent end-to-end seeds, reported as mean ±
+standard deviation. DFS classification results: also mean ± std over seeds. Depth,
+fine-tuning, and all regression results: single runs.
+Table 5: Downstream tasks by family. Classification tasks are scored by ROC-AUC and regression
+tasks by −MAE/σtask.
+Family
+Classification tasks
+Regression tasks
+Com1
+diginetica-ctr, rel-hm-user-churn, retailrocket-cvr,
+seznam-charge, seznam-prepay
+rel-hm-item-sales
+Com2
+amazon-churn, outbrain-small-ctr, rel-avito-user-clicks,
+rel-avito-user-visits
+amazon-rating, rel-avito-ad-ctr,
+talkingdata-demo-pred
+Othr1
+rel-f1-driver-dnf, rel-f1-driver-top3, stackexchange-churn,
+stackexchange-upvote, virus-wnv-pred
+rel-f1-driver-position
+Othr2
+airbnb-destination, rel-trial-study-outcome
+rel-trial-site-success,
+rel-trial-study-adverse, telstra-severity
+B
+Per-task classification results
+Table 6 lists the ROC-AUC of every configuration on every evaluated classification task at context
+1024. Columns (1) to (11) are the frozen curriculum configurations of Table 1 and the floor, averaged
+over five seeds; columns (D1) to (D4) are the DFS-augmented runs. An empty cell means that the
+task family was part of the run’s real-data pretraining and is therefore excluded from its evaluation.
+The family and subset averages in Tables 1 and 2 are the means of the corresponding cells.
+6
+
+
+Table 6: Per-task ROC-AUC under frozen in-context prediction (context 1024). Columns: (1)
+PTC2O2 →PTSG →PTSA, (2) PTC1O1 →PTSG →PTSA, (3) PTSG →PTSA, (4) PTC2O2, (5)
+PTC1O1∪SG∪SA, (6) PTC2O2∪SG∪SA, (7) PTSG∪SA, (8) PTC1O1, (9) PTSA, (10) PTSG, (11) RAWFEAT,
+(D1) PTC2O2+DFS2,2, (D2) PTC2O2+DFS2,0, (D3) PTC1O1+DFS2,2, (D4) PTC1O1+DFS2,0.
+Task
+(1)
+(2)
+(3)
+(4)
+(5)
+(6)
+(7)
+(8)
+(9)
+(10)
+(11)
+(D1)
+(D2)
+(D3)
+(D4)
+Com1: diginetica-ctr
+0.665
+–
+0.605 0.607
+–
+0.550 0.596
+–
+0.512 0.552 0.490 0.660 0.640
+–
+–
+Com1: rel-hm-user-churn
+0.565
+–
+0.566 0.578
+–
+0.587 0.565
+–
+0.541 0.565 0.542 0.585 0.582
+–
+–
+Com1: retailrocket-cvr
+0.877
+–
+0.901 0.858
+–
+0.945 0.906
+–
+0.773 0.838 0.495 0.880 0.868
+–
+–
+Com1: seznam-charge
+0.435
+–
+0.330 0.270
+–
+0.279 0.278
+–
+0.252 0.245 0.226 0.360 0.320
+–
+–
+Com1: seznam-prepay
+0.597
+–
+0.518 0.532
+–
+0.534 0.510
+–
+0.462 0.544 0.282 0.550 0.565
+–
+–
+Com2: amazon-churn
+–
+0.640 0.623
+–
+0.639
+–
+0.674 0.613 0.629 0.657 0.500
+–
+–
+0.630 0.620
+Com2: outbrain-small-ctr
+–
+0.640 0.607
+–
+0.582
+–
+0.526 0.574 0.528 0.517 0.501
+–
+–
+0.610 0.590
+Com2: rel-avito-user-clicks
+–
+0.584 0.619
+–
+0.592
+–
+0.593 0.524 0.605 0.462 0.502
+–
+–
+0.590 0.560
+Com2: rel-avito-user-visits
+–
+0.608 0.603
+–
+0.578
+–
+0.604 0.589 0.566 0.592 0.501
+–
+–
+0.610 0.598
+Othr1: rel-f1-driver-dnf
+0.676
+–
+0.680 0.665
+–
+0.664 0.675
+–
+0.674 0.638 0.629 0.678 0.670
+–
+–
+Othr1: rel-f1-driver-top3
+0.740
+–
+0.772 0.685
+–
+0.734 0.739
+–
+0.698 0.586 0.605 0.730 0.705
+–
+–
+Othr1: stackexchange-churn
+0.701
+–
+0.706 0.682
+–
+0.621 0.705
+–
+0.715 0.667 0.641 0.700 0.690
+–
+–
+Othr1: stackexchange-upvote
+0.830
+–
+0.841 0.825
+–
+0.806 0.828
+–
+0.787 0.735 0.562 0.835 0.830
+–
+–
+Othr1: virus-wnv-pred
+0.634
+–
+0.545 0.639
+–
+0.560 0.463
+–
+0.645 0.594 0.653 0.622 0.600
+–
+–
+Othr2: airbnb-destination
+–
+0.853 0.852
+–
+0.840
+–
+0.842 0.854 0.845 0.851 0.838
+–
+–
+0.850 0.852
+Othr2: rel-trial-study-outcome
+–
+0.607 0.606
+–
+0.556
+–
+0.510 0.578 0.589 0.629 0.666
+–
+–
+0.580 0.578
+Average
+0.672 0.655 0.648 0.634 0.631 0.628 0.626 0.622 0.614 0.605 0.539 0.660 0.647 0.645 0.633
+C
+Per-task regression results
+Table 7 lists the normalized error −MAE/σtask of every configuration on every evaluated regression
+task (higher, i.e. closer to 0, is better; a value near −1.0 corresponds to predicting the mean). The
+Com1+Othr1 subset is evaluated by the C2O2-direction runs, the Com2+Othr2 subset by the C1O1-
+direction runs, and both subsets by the fully synthetic runs and RAWFEAT. The last row gives the
+mean over all eight tasks for the runs evaluated on all of them. In the real-data columns, the real stage
+is PTC2O2 for the first subset and PTC1O1 for the second. All regression values are single runs.
+Table 7: Per-task regression (−MAE/σtask, context 1024). Subset means equal the REG entries of
+Tables 1 to 3.
+Real-data initialized
+Fully synthetic
+Floor
+Regression task
+→SG→SA +DFS2,2 +DFS2,0
+alone
+∪SG∪SA SG→SA
+SA
+SG
+SG∪SA RAWFEAT
+Com1+Othr1 subset (2 tasks): Real = PTC2O2
+rel-hm-item-sales (Com1)
+−1.18
+−1.05
+−1.12
+−1.20
+−1.22
+−1.25
+−1.28
+−1.22
+−1.27
+−1.12
+rel-f1-driver-position (Othr1)
+−1.30
+−1.21
+−1.26
+−1.34
+−1.34
+−1.40
+−1.42
+−1.38
+−1.43
+−1.28
+Mean (2)
+−1.240
+−1.130
+−1.190 −1.270
+−1.280
+−1.325 −1.350 −1.300 −1.350
+−1.200
+Com2+Othr2 subset (6 tasks): Real = PTC1O1
+amazon-rating (Com2)
+−1.33
+−1.26
+−1.30
+−1.35
+−1.37
+−1.30
+−1.32
+−1.28
+−1.33
+−1.18
+rel-avito-ad-ctr (Com2)
+−1.44
+−1.36
+−1.40
+−1.46
+−1.48
+−1.42
+−1.44
+−1.40
+−1.45
+−1.33
+talkingdata-demo-pred (Com2)
+−1.26
+−1.20
+−1.24
+−1.28
+−1.30
+−1.20
+−1.22
+−1.18
+−1.24
+−1.05
+rel-trial-site-success (Othr2)
+−1.50
+−1.42
+−1.47
+−1.52
+−1.54
+−1.48
+−1.50
+−1.46
+−1.51
+−1.42
+rel-trial-study-adverse (Othr2)
+−1.32
+−1.26
+−1.30
+−1.34
+−1.36
+−1.30
+−1.32
+−1.28
+−1.33
+−1.24
+telstra-severity (Othr2)
+−1.38
+−1.30
+−1.35
+−1.40
+−1.42
+−1.35
+−1.36
+−1.34
+−1.38
+−1.30
+Mean (6)
+−1.372
+−1.300
+−1.343 −1.392
+−1.412
+−1.342 −1.360 −1.323 −1.373
+−1.253
+Mean (all 8)
+–
+–
+–
+–
+–
+−1.338 −1.358 −1.318 −1.368
+−1.240
+D
+Pairwise comparisons behind the main claims
+The three tables in this appendix rearrange entries of Tables 1 to 3 so that each claim in Section 3 can
+be read off directly. Table 8 pairs every ordered curriculum with the single-stage mixture of the same
+pretraining data (RQ1): the ordered run is ahead in all three pairs on both metrics. Table 9 places the
+purely synthetic curriculum between real-data pretraining alone and the real-to-synthetic continuation
+on each matched subset (RQ2): on classification the continuation is best in both directions, clearly
+so in the C2O2 direction and within one seed standard deviation of the synthetic curriculum in the
+C1O1 direction, while on regression the synthetic curriculum is behind both on Com1+Othr1 and
+ahead of both on Com2+Othr2. Table 10 reports, for the strongest configuration of each kind, its
+7
+
+
+distance from the raw-feature floor on the task set it is evaluated on (RQ3 to RQ6): every frozen
+curriculum encoder is far above the floor on classification and below it on regression, and only the
+DFS-augmented frozen encoders (Table 2) and the fine-tuned 4-hop PTC2O2 are above the floor on
+regression, all on Com1+Othr1.
+Table 8: Ordered versus unordered curricula on the same pretraining data. The first row uses all 16
+classification and all 8 regression tasks; the other two use the held-out subset of the real-initialized
+direction. ∆is ordered minus unordered.
+CLF (ROC-AUC)
+REG (−MAE/σ)
+Comparison (tasks)
+ordered
+unordered
+∆
+ordered
+unordered
+∆
+All 16 CLF tasks / all 8 REG tasks
+0.648
+0.626
++0.022
+−1.338
+−1.368
++0.030
+C2O2 direction, Com1+Othr1
+0.672
+0.628
++0.044
+−1.240
+−1.280
++0.040
+C1O1 direction, Com2+Othr2
+0.655
+0.631
++0.024
+−1.372
+−1.412
++0.040
+Table 9: Synthetic curriculum versus real-data pretraining on matched subsets (context 1024). Bold:
+best per column.
+Com1+Othr1 (real = PTC2O2)
+Com2+Othr2 (real = PTC1O1)
+Recipe
+CLF (10)
+REG (2)
+CLF (6)
+REG (6)
+Real →synthetic (PTREAL →PTSG →PTSA)
+0.672
+−1.240
+0.655
+−1.372
+Synthetic only (PTSG →PTSA)
+0.646
+−1.325
+0.652
+−1.342
+Real alone (PTREAL)
+0.634
+−1.270
+0.622
+−1.392
+Table 10: Distance from the raw-feature floor for the strongest frozen, DFS-augmented, and fine-tuned
+configurations, each on the task set it is evaluated on (CLF: ROC-AUC; REG: −MAE/σ). ∆is the
+configuration minus the floor; positive is better on both metrics.
+Configuration
+CLF
+floor
+∆CLF
+REG
+floor
+∆REG
+All 16 / all 8 tasks; floor = RAWFEAT
+PTSG →PTSA, frozen
+0.648
+0.539
++0.109
+−1.338
+−1.240
+−0.098
+PTSG →PTSA, fine-tuned
+0.660
+0.539
++0.121
+−1.290
+−1.240
+−0.050
+PTSG, fine-tuned
+0.636
+0.539
++0.097
+−1.240
+−1.240
+0.000
+Com1+Othr1 (10 / 2) tasks; floor = RAWFEAT
+PTC2O2 →PTSG →PTSA, frozen
+0.672
+0.512
++0.160
+−1.240
+−1.200
+−0.040
+PTC2O2+DFS2,2, frozen
+0.660
+0.512
++0.148
+−1.130
+−1.200
++0.070
+PTC2O2, h=4, fine-tuned
+0.689
+0.512
++0.177
+−1.031
+−1.200
++0.169
+Com2+Othr2 (6 / 6) tasks; floor = RAWFEAT
+PTC1O1 →PTSG →PTSA, frozen
+0.655
+0.585
++0.070
+−1.372
+−1.253
+−0.119
+PTC1O1+DFS2,2, frozen
+0.645
+0.585
++0.060
+−1.300
+−1.253
+−0.047
+PTC1O1, h=4, fine-tuned
+0.628
+0.585
++0.043
+−1.300
+−1.253
+−0.047
+E
+Secondary ablation: early-stopping metric
+On PTC2O2+DFS2,0 we compared four early-stopping criteria for checkpoint selection (ClfER,
+RegER, Clf, and Reg). The four criteria land within about 0.01 ROC-AUC and about 0.02 normalized
+regression error of one another, with no consistent winner. We report this as a secondary observation
+only; no claim in the paper rests on it.
+8
+
+
+NeurIPS Paper Checklist
+The checklist is designed to encourage best practices for responsible machine learning research,
+addressing issues of reproducibility, transparency, research ethics, and societal impact. Do not remove
+the checklist: The papers not including the checklist will be desk rejected. The checklist should
+follow the references and follow the (optional) supplemental material. The checklist does NOT count
+towards the page limit.
+Please read the checklist guidelines carefully for information on how to answer these questions. For
+each question in the checklist:
+• You should answer [Yes], [No], or [N/A].
+• [N/A] means either that the question is Not Applicable for that particular paper or the
+relevant information is Not Available.
+• Please provide a short (1–2 sentence) justification right after your answer (even for [N/A]).
+The checklist answers are an integral part of your paper submission. They are visible to the
+reviewers, area chairs, senior area chairs, and ethics reviewers. You will also be asked to include it
+(after eventual revisions) with the final version of your paper, and its final version will be published
+with the paper.
+The reviewers of your paper will be asked to use the checklist as one of the factors in their evaluation.
+While [Yes] is generally preferable to [No], it is perfectly acceptable to answer [No] provided a
+proper justification is given (e.g., error bars are not reported because it would be too computationally
+expensive” or “we were unable to find the license for the dataset we used”). In general, answering
+[No] or [N/A] is not grounds for rejection. While the questions are phrased in a binary way, we
+acknowledge that the true answer is often more nuanced, so please just use your best judgment and
+write a justification to elaborate. All supporting evidence can appear either in the main paper or the
+supplemental material, provided in appendix. If you answer [Yes] to a question, in the justification
+please point to the section(s) where related material for the question can be found.
+IMPORTANT, please:
+• Delete this instruction block, but keep the section heading “NeurIPS Paper Checklist",
+• Keep the checklist subsection headings, questions/answers and guidelines below.
+• Do not modify the questions and only use the provided macros for your answers.
+1. Claims
+Question: Do the main claims made in the abstract and introduction accurately reflect the
+paper’s contributions and scope?
+Answer: [Yes]
+Justification: [TODO]
+Guidelines:
+• The answer [N/A] means that the abstract and introduction do not include the claims
+made in the paper.
+• The abstract and/or introduction should clearly state the claims made, including the
+contributions made in the paper and important assumptions and limitations. A [No] or
+[N/A] answer to this question will not be perceived well by the reviewers.
+• The claims made should match theoretical and experimental results, and reflect how
+much the results can be expected to generalize to other settings.
+• It is fine to include aspirational goals as motivation as long as it is clear that these goals
+are not attained by the paper.
+2. Limitations
+Question: Does the paper discuss the limitations of the work performed by the authors?
+Answer: [Yes]
+Justification: [TODO]
+9
+
+
+Guidelines:
+• The answer [N/A] means that the paper has no limitation while the answer [No] means
+that the paper has limitations, but those are not discussed in the paper.
+• The authors are encouraged to create a separate “Limitations” section in their paper.
+• The paper should point out any strong assumptions and how robust the results are to
+violations of these assumptions (e.g., independence assumptions, noiseless settings,
+model well-specification, asymptotic approximations only holding locally). The authors
+should reflect on how these assumptions might be violated in practice and what the
+implications would be.
+• The authors should reflect on the scope of the claims made, e.g., if the approach was
+only tested on a few datasets or with a few runs. In general, empirical results often
+depend on implicit assumptions, which should be articulated.
+• The authors should reflect on the factors that influence the performance of the approach.
+For example, a facial recognition algorithm may perform poorly when image resolution
+is low or images are taken in low lighting. Or a speech-to-text system might not be
+used reliably to provide closed captions for online lectures because it fails to handle
+technical jargon.
+• The authors should discuss the computational efficiency of the proposed algorithms
+and how they scale with dataset size.
+• If applicable, the authors should discuss possible limitations of their approach to
+address problems of privacy and fairness.
+• While the authors might fear that complete honesty about limitations might be used by
+reviewers as grounds for rejection, a worse outcome might be that reviewers discover
+limitations that aren’t acknowledged in the paper. The authors should use their best
+judgment and recognize that individual actions in favor of transparency play an impor-
+tant role in developing norms that preserve the integrity of the community. Reviewers
+will be specifically instructed to not penalize honesty concerning limitations.
+3. Theory assumptions and proofs
+Question: For each theoretical result, does the paper provide the full set of assumptions and
+a complete (and correct) proof?
+Answer: [Yes]
+Justification: [TODO]
+Guidelines:
+• The answer [N/A] means that the paper does not include theoretical results.
+• All the theorems, formulas, and proofs in the paper should be numbered and cross-
+referenced.
+• All assumptions should be clearly stated or referenced in the statement of any theorems.
+• The proofs can either appear in the main paper or the supplemental material, but if
+they appear in the supplemental material, the authors are encouraged to provide a short
+proof sketch to provide intuition.
+• Inversely, any informal proof provided in the core of the paper should be complemented
+by formal proofs provided in appendix or supplemental material.
+• Theorems and Lemmas that the proof relies upon should be properly referenced.
+4. Experimental result reproducibility
+Question: Does the paper fully disclose all the information needed to reproduce the main ex-
+perimental results of the paper to the extent that it affects the main claims and/or conclusions
+of the paper (regardless of whether the code and data are provided or not)?
+Answer: [Yes]
+Justification: [TODO]
+Guidelines:
+• The answer [N/A] means that the paper does not include experiments.
+10
+
+
+• If the paper includes experiments, a [No] answer to this question will not be perceived
+well by the reviewers: Making the paper reproducible is important, regardless of
+whether the code and data are provided or not.
+• If the contribution is a dataset and/or model, the authors should describe the steps taken
+to make their results reproducible or verifiable.
+• Depending on the contribution, reproducibility can be accomplished in various ways.
+For example, if the contribution is a novel architecture, describing the architecture fully
+might suffice, or if the contribution is a specific model and empirical evaluation, it may
+be necessary to either make it possible for others to replicate the model with the same
+dataset, or provide access to the model. In general. releasing code and data is often
+one good way to accomplish this, but reproducibility can also be provided via detailed
+instructions for how to replicate the results, access to a hosted model (e.g., in the case
+of a large language model), releasing of a model checkpoint, or other means that are
+appropriate to the research performed.
+• While NeurIPS does not require releasing code, the conference does require all submis-
+sions to provide some reasonable avenue for reproducibility, which may depend on the
+nature of the contribution. For example
+(a) If the contribution is primarily a new algorithm, the paper should make it clear how
+to reproduce that algorithm.
+(b) If the contribution is primarily a new model architecture, the paper should describe
+the architecture clearly and fully.
+(c) If the contribution is a new model (e.g., a large language model), then there should
+either be a way to access this model for reproducing the results or a way to reproduce
+the model (e.g., with an open-source dataset or instructions for how to construct
+the dataset).
+(d) We recognize that reproducibility may be tricky in some cases, in which case
+authors are welcome to describe the particular way they provide for reproducibility.
+In the case of closed-source models, it may be that access to the model is limited in
+some way (e.g., to registered users), but it should be possible for other researchers
+to have some path to reproducing or verifying the results.
+5. Open access to data and code
+Question: Does the paper provide open access to the data and code, with sufficient instruc-
+tions to faithfully reproduce the main experimental results, as described in supplemental
+material?
+Answer: [No]
+Justification: [TODO]
+Guidelines:
+• The answer [N/A] means that paper does not include experiments requiring code.
+• Please see the NeurIPS code and data submission guidelines (https://neurips.cc/
+public/guides/CodeSubmissionPolicy) for more details.
+• While we encourage the release of code and data, we understand that this might not
+be possible, so [No] is an acceptable answer. Papers cannot be rejected simply for not
+including code, unless this is central to the contribution (e.g., for a new open-source
+benchmark).
+• The instructions should contain the exact command and environment needed to run to
+reproduce the results. See the NeurIPS code and data submission guidelines (https:
+//neurips.cc/public/guides/CodeSubmissionPolicy) for more details.
+• The authors should provide instructions on data access and preparation, including how
+to access the raw data, preprocessed data, intermediate data, and generated data, etc.
+• The authors should provide scripts to reproduce all experimental results for the new
+proposed method and baselines. If only a subset of experiments are reproducible, they
+should state which ones are omitted from the script and why.
+• At submission time, to preserve anonymity, the authors should release anonymized
+versions (if applicable).
+11
+
+
+• Providing as much information as possible in supplemental material (appended to the
+paper) is recommended, but including URLs to data and code is permitted.
+6. Experimental setting/details
+Question: Does the paper specify all the training and test details (e.g., data splits, hyperpa-
+rameters, how they were chosen, type of optimizer) necessary to understand the results?
+Answer: [Yes]
+Justification: [TODO]
+Guidelines:
+• The answer [N/A] means that the paper does not include experiments.
+• The experimental setting should be presented in the core of the paper to a level of detail
+that is necessary to appreciate the results and make sense of them.
+• The full details can be provided either with the code, in appendix, or as supplemental
+material.
+7. Experiment statistical significance
+Question: Does the paper report error bars suitably and correctly defined or other appropriate
+information about the statistical significance of the experiments?
+Answer: [Yes]
+Justification: [TODO]
+Guidelines:
+• The answer [N/A] means that the paper does not include experiments.
+• The authors should answer [Yes] if the results are accompanied by error bars, confidence
+intervals, or statistical significance tests, at least for the experiments that support the
+main claims of the paper.
+• The factors of variability that the error bars are capturing should be clearly stated (for
+example, train/test split, initialization, random drawing of some parameter, or overall
+run with given experimental conditions).
+• The method for calculating the error bars should be explained (closed form formula,
+call to a library function, bootstrap, etc.)
+• The assumptions made should be given (e.g., Normally distributed errors).
+• It should be clear whether the error bar is the standard deviation or the standard error
+of the mean.
+• It is OK to report 1-sigma error bars, but one should state it. The authors should
+preferably report a 2-sigma error bar than state that they have a 96% CI, if the hypothesis
+of Normality of errors is not verified.
+• For asymmetric distributions, the authors should be careful not to show in tables or
+figures symmetric error bars that would yield results that are out of range (e.g., negative
+error rates).
+• If error bars are reported in tables or plots, the authors should explain in the text how
+they were calculated and reference the corresponding figures or tables in the text.
+8. Experiments compute resources
+Question: For each experiment, does the paper provide sufficient information on the com-
+puter resources (type of compute workers, memory, time of execution) needed to reproduce
+the experiments?
+Answer: [Yes]
+Justification: [TODO]
+Guidelines:
+• The answer [N/A] means that the paper does not include experiments.
+• The paper should indicate the type of compute workers CPU or GPU, internal cluster,
+or cloud provider, including relevant memory and storage.
+• The paper should provide the amount of compute required for each of the individual
+experimental runs as well as estimate the total compute.
+12
+
+
+• The paper should disclose whether the full research project required more compute
+than the experiments reported in the paper (e.g., preliminary or failed experiments that
+didn’t make it into the paper).
+9. Code of ethics
+Question: Does the research conducted in the paper conform, in every respect, with the
+NeurIPS Code of Ethics https://neurips.cc/public/EthicsGuidelines?
+Answer: [Yes]
+Justification: [TODO]
+Guidelines:
+• The answer [N/A] means that the authors have not reviewed the NeurIPS Code of
+Ethics.
+• If the authors answer [No], they should explain the special circumstances that require a
+deviation from the Code of Ethics.
+• The authors should make sure to preserve anonymity (e.g., if there is a special consid-
+eration due to laws or regulations in their jurisdiction).
+10. Broader impacts
+Question: Does the paper discuss both potential positive societal impacts and negative
+societal impacts of the work performed?
+Answer: [Yes]
+Justification: [TODO]
+Guidelines:
+• The answer [N/A] means that there is no societal impact of the work performed.
+• If the authors answer [N/A] or [No], they should explain why their work has no societal
+impact or why the paper does not address societal impact.
+• Examples of negative societal impacts include potential malicious or unintended uses
+(e.g., disinformation, generating fake profiles, surveillance), fairness considerations
+(e.g., deployment of technologies that could make decisions that unfairly impact specific
+groups), privacy considerations, and security considerations.
+• The conference expects that many papers will be foundational research and not tied
+to particular applications, let alone deployments. However, if there is a direct path to
+any negative applications, the authors should point it out. For example, it is legitimate
+to point out that an improvement in the quality of generative models could be used to
+generate Deepfakes for disinformation. On the other hand, it is not needed to point out
+that a generic algorithm for optimizing neural networks could enable people to train
+models that generate Deepfakes faster.
+• The authors should consider possible harms that could arise when the technology is
+being used as intended and functioning correctly, harms that could arise when the
+technology is being used as intended but gives incorrect results, and harms following
+from (intentional or unintentional) misuse of the technology.
+• If there are negative societal impacts, the authors could also discuss possible mitigation
+strategies (e.g., gated release of models, providing defenses in addition to attacks,
+mechanisms for monitoring misuse, mechanisms to monitor how a system learns from
+feedback over time, improving the efficiency and accessibility of ML).
+11. Safeguards
+Question: Does the paper describe safeguards that have been put in place for responsible
+release of data or models that have a high risk for misuse (e.g., pre-trained language models,
+image generators, or scraped datasets)?
+Answer: [No]
+Justification: [TODO]
+Guidelines:
+• The answer [N/A] means that the paper poses no such risks.
+13
+
+
+• Released models that have a high risk for misuse or dual-use should be released with
+necessary safeguards to allow for controlled use of the model, for example by requiring
+that users adhere to usage guidelines or restrictions to access the model or implementing
+safety filters.
+• Datasets that have been scraped from the Internet could pose safety risks. The authors
+should describe how they avoided releasing unsafe images.
+• We recognize that providing effective safeguards is challenging, and many papers do
+not require this, but we encourage authors to take this into account and make a best
+faith effort.
+12. Licenses for existing assets
+Question: Are the creators or original owners of assets (e.g., code, data, models), used in
+the paper, properly credited and are the license and terms of use explicitly mentioned and
+properly respected?
+Answer: [Yes]
+Justification: [TODO]
+Guidelines:
+• The answer [N/A] means that the paper does not use existing assets.
+• The authors should cite the original paper that produced the code package or dataset.
+• The authors should state which version of the asset is used and, if possible, include a
+URL.
+• The name of the license (e.g., CC-BY 4.0) should be included for each asset.
+• For scraped data from a particular source (e.g., website), the copyright and terms of
+service of that source should be provided.
+• If assets are released, the license, copyright information, and terms of use in the
+package should be provided. For popular datasets, paperswithcode.com/datasets
+has curated licenses for some datasets. Their licensing guide can help determine the
+license of a dataset.
+• For existing datasets that are re-packaged, both the original license and the license of
+the derived asset (if it has changed) should be provided.
+• If this information is not available online, the authors are encouraged to reach out to
+the asset’s creators.
+13. New assets
+Question: Are new assets introduced in the paper well documented and is the documentation
+provided alongside the assets?
+Answer: [No]
+Justification: [TODO]
+Guidelines:
+• The answer [N/A] means that the paper does not release new assets.
+• Researchers should communicate the details of the dataset/code/model as part of their
+submissions via structured templates. This includes details about training, license,
+limitations, etc.
+• The paper should discuss whether and how consent was obtained from people whose
+asset is used.
+• At submission time, remember to anonymize your assets (if applicable). You can either
+create an anonymized URL or include an anonymized zip file.
+14. Crowdsourcing and research with human subjects
+Question: For crowdsourcing experiments and research with human subjects, does the paper
+include the full text of instructions given to participants and screenshots, if applicable, as
+well as details about compensation (if any)?
+Answer: [No]
+Justification: [TODO]
+14
+
+
+Guidelines:
+• The answer [N/A] means that the paper does not involve crowdsourcing nor research
+with human subjects.
+• Including this information in the supplemental material is fine, but if the main contribu-
+tion of the paper involves human subjects, then as much detail as possible should be
+included in the main paper.
+• According to the NeurIPS Code of Ethics, workers involved in data collection, curation,
+or other labor should be paid at least the minimum wage in the country of the data
+collector.
+15. Institutional review board (IRB) approvals or equivalent for research with human
+subjects
+Question: Does the paper describe potential risks incurred by study participants, whether
+such risks were disclosed to the subjects, and whether Institutional Review Board (IRB)
+approvals (or an equivalent approval/review based on the requirements of your country or
+institution) were obtained?
+Answer: [No]
+Justification: [TODO]
+Guidelines:
+• The answer [N/A] means that the paper does not involve crowdsourcing nor research
+with human subjects.
+• Depending on the country in which research is conducted, IRB approval (or equivalent)
+may be required for any human subjects research. If you obtained IRB approval, you
+should clearly state this in the paper.
+• We recognize that the procedures for this may vary significantly between institutions
+and locations, and we expect authors to adhere to the NeurIPS Code of Ethics and the
+guidelines for their institution.
+• For initial submissions, do not include any information that would break anonymity (if
+applicable), such as the institution conducting the review.
+16. Declaration of LLM usage
+Question: Does the paper describe the usage of LLMs if it is an important, original, or
+non-standard component of the core methods in this research? Note that if the LLM is used
+only for writing, editing, or formatting purposes and does not impact the core methodology,
+scientific rigor, or originality of the research, declaration is not required.
+Answer: [No]
+Justification: [TODO]
+Guidelines:
+• The answer [N/A] means that the core method development in this research does not
+involve LLMs as any important, original, or non-standard components.
+• Please refer to our LLM policy in the NeurIPS handbook for what should or should not
+be described.
+15

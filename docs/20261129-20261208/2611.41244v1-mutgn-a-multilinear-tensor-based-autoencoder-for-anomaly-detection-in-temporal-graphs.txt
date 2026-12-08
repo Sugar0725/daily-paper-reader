@@ -1,0 +1,4222 @@
+MuTGN: A Multilinear Tensor-based Autoencoder for Anomaly
+Detection in Temporal Graphs
+Maryam Rahmani∗
+Univ. Littoral Côte d’Opale
+LISIC - UR 4491
+F-62219 Longuenesse, France
+maryam.rahmani@icam.fr
+Claire Guilloteau
+Univ. Littoral Côte d’Opale
+LISIC - UR 4491
+F-62219 Longuenesse, France
+claire.guilloteau@univ-littoral.fr
+Esteban Bautista
+Univ. Littoral Côte d’Opale
+LISIC - UR 4491
+F-62219 Longuenesse, France
+esteban.bautista@univ-littoral.fr
+Abstract
+Anomaly detection in temporal graphs is an important challenge
+with numerous applications. In recent years, a large number of
+methods for detecting edge, node, and graph-level anomalies have
+been developed. Yet, most methods target anomalies that mani-
+fest at individual timestamps, overlooking window-level anomalies:
+anomalies that may arise from an abnormal temporal ordering of
+graph snapshots. While some tensor-based methods have been pro-
+posed for detecting abnormal windows, existing solutions struggle
+with the sparsity of real-world temporal graphs and neglect the
+nodal attributes. To address these limitations, this work introduces
+MuTGN, a novel tensor-based autoencoder architecture for window
+anomaly detection in attributed temporal graphs. MuTGN leverages
+multilinear algebra to map entire windows of an attributed tempo-
+ral graph into a compact latent core tensor from which both the
+evolving graph topology and time-varying node attributes can be
+reconstructed. Anomalies are then detected by training MuTGN on
+normal data and identifying windows with high reconstruction er-
+rors. In particular, MuTGN is (a) temporally and structurally aware:
+it can assess whether any segment of an attributed temporal graph
+is dynamically and/or topologically abnormal; (b) aggregation-free:
+it is designed to operate directly on highly sparse temporal graphs
+without requiring time aggregates to densify graph snapshots; (c)
+efficient: for a window containing 𝑁nodes, 𝐾timestamps, 𝑀𝐴ob-
+served time-stamped edges, and 𝑀𝑋observed time-node feature
+vectors, its inference time complexity is O(𝐾+ 𝑁+ 𝑀𝐴+ 𝑀𝑋); and
+(d) effective: it significantly outperforms state-of-the-art alternatives
+in detecting a broad range of injected anomalies and successfully
+detects a real-world Internet outage.
+CCS Concepts
+• Computing methodologies →Learning latent representa-
+tions; Anomaly detection; Neural networks; • Information sys-
+tems →Data stream mining.
+∗Also with ICAM, Lille Campus, 6 rue Auber, 59016 Lille Cedex, France.
+Permission to make digital or hard copies of all or part of this work for personal or
+classroom use is granted without fee provided that copies are not made or distributed
+for profit or commercial advantage and that copies bear this notice and the full citation
+on the first page. Copyrights for components of this work owned by others than the
+author(s) must be honored. Abstracting with credit is permitted. To copy otherwise, or
+republish, to post on servers or to redistribute to lists, requires prior specific permission
+and/or a fee. Request permissions from permissions@acm.org.
+Conference’17, Washington, DC, USA
+© 2026 Copyright held by the owner/author(s). Publication rights licensed to ACM.
+ACM ISBN 978-x-xxxx-xxxx-x/YYYY/MM
+https://doi.org/10.1145/nnnnnnn.nnnnnnn
+Keywords
+Anomaly detection, Temporal graphs, Tensor learning, Autoen-
+coders
+ACM Reference Format:
+Maryam Rahmani, Claire Guilloteau, and Esteban Bautista. 2026. MuTGN: A
+Multilinear Tensor-based Autoencoder for Anomaly Detection in Temporal
+Graphs. In . ACM, New York, NY, USA, 21 pages. https://doi.org/10.1145/
+nnnnnnn.nnnnnnn
+1
+Introduction
+Network traffic, road trips, bank transfers, and email communica-
+tions are examples of data that can be naturally modeled as attrib-
+uted temporal graphs. For instance, in network traffic, nodes can
+represent computers, time-stamped edges can represent packets,
+and node attributes can describe device information such as re-
+source utilization and open ports. Similarly, in bank transactions,
+nodes can represent bank accounts, time-stamped edges can rep-
+resent transfers, and node attributes can model information such
+as account balances. Detecting anomalies in these networks is an
+important problem that has attracted considerable attention in re-
+cent years. In particular, numerous methods have been proposed to
+detect anomalous edges [5, 7, 9, 26, 28, 29], nodes [1, 6, 18, 24, 27],
+graph snapshots [10, 13, 15, 31, 32, 42], and specific substructures
+such as communities [17, 37] and subgraphs [2]. Notably, some
+of these methods have been successfully applied in tasks such as
+network intrusion detection [20], Internet disruption monitoring
+[30], and financial fraud detection [19].
+Despite these successes, most algorithms still overlook window-
+level anomalies: anomalies that can arise from an abnormal tem-
+poral ordering of graph snapshots1, even when these snapshots
+can be individually normal. In particular, most algorithms are not
+well suited to detecting such anomalies as they operate by flagging
+individual graphs from the sequence, at individual timestamps, yet
+window anomalies cannot be attributed to any particular graph
+from the sequence. Figure 1 illustrates this phenomenon. The right
+panel shows a temporal graph representing traffic between a client
+and a server. At each timestamp, the graph contains either an out-
+going or an incoming link, both of which occur frequently and
+can thus be considered normal. However, analyzing the traffic over
+sliding windows of length three reveals a window anomaly. The
+left panel shows the different 3-sequences obtained by sliding the
+window, with a stride of one, across the temporal graph. The motifs
+in green occur repeatedly and can be considered normal, while
+the motif in red occurs only once and can be deemed anomalous.
+1In this work a snapshot refers to a time-stamped graph
+arXiv:2611.41244v1  [cs.LG]  30 Nov 2026
+
+
+Conference’17, July 2017, Washington, DC, USA
+Rahmani et al.
+Normal
+Normal
+Normal
+Normal
+Abnormal
+Normal
+3-sequences
+Temporal graph
+Client
+Server
+time
+t1 t2 t3 t4 t5 t6 t7 t8 t9 t10 t11 t12 t13 t14 t15 t16 t17 t18 t19
+Abnormal
+Figure 1: Illustration of a window anomaly. The right panel shows a temporal graph representing communications between a
+client and a server. The left panel shows the 3-sequence motifs obtained by sliding a window of length three. Frequent motifs
+are highlighted in green and a rare/abnormal motif is highlighted in red. The anomaly arises from the temporal ordering of
+the graph snapshots rather than from any individual snapshot.
+Importantly, the three snapshots forming the anomalous window
+also participate in normal windows when the window is shifted one
+timestamp to the left or right. Thus, the window anomaly cannot
+be attributed to any particular graph from the sequence: it is a
+property of the three snapshots when considered collectively. This
+example therefore motivates the development of dedicated methods
+for window anomaly detection.
+In the literature, a few methods for window anomaly detection
+have been proposed [12, 21, 25, 36, 41]. These approaches, in a nut-
+shell, leverage tensor analysis to jointly characterize the structure
+and the dynamics of segments of a temporal graph, assuming that
+a normal segment possesses a low-rank structure and that anom-
+alies disrupt such property. However, these tensor-based methods
+suffer from two main drawbacks. Firstly, they rely on low-rank
+tensor decompositions that often struggle with the high sparsity of
+many real-world temporal graphs, for which they often perform
+time aggregates as a means to densify the graph snapshots, yet
+such aggregation may destroy the signature of a window anomaly.
+Secondly, these approaches omit any available node attributes and
+thus are unable to detect anomalies that manifest in the attributes.
+In order to address these limitations, we introduce MuTGN2, a
+novel temporal graph autoencoder architecture for window anom-
+aly detection in attributed temporal graphs. MuTGN builds upon
+multilinear algebra to develop an encoder that jointly maps the
+adjacency and attribute tensors of each window into a compact
+latent core tensor, from which dedicated decoder heads, also based
+on multilinear operations, are able to reconstruct both tensors. This
+allows MuTGN to detect window anomalies affecting either the
+evolving graph topology or the time-stamped node attributes. In
+sum, our contributions are the following:
+• Window anomalies in attributed temporal graphs: MuTGN is ca-
+pable of detecting both structural and dynamic anomalies that
+manifest in either the graph topology or the node attributes at
+the window level.
+• A novel autoencoder architecture: MuTGN is a novel autoencoder
+architecture based on multilinear algebra that goes beyond stan-
+dard approaches for dynamic graph representation learning by
+2Code available at https://github.com/estbautista/MuTGN.
+embedding entire windows of attributed temporal graphs rather
+than individual edges, nodes, or graph snapshots.
+• Aggregation-free detection: MuTGN is designed to operate directly
+on highly sparse temporal graphs, without requiring temporal
+aggregation to densify graph snapshots.
+• Efficiency: For a window containing 𝑁nodes, 𝐾timestamps,
+𝑀𝐴observed time-stamped edges, and 𝑀𝑋observed time-node
+feature vectors, the inference time complexity of MuTGN is
+O(𝐾+ 𝑁+ 𝑀𝐴+ 𝑀𝑋).
+• Effectiveness: MuTGN significantly outperforms state-of-the-art
+alternatives in an extensive evaluation involving 1 synthetic and
+5 real-world datasets with 11 types of injected window anom-
+alies. MuTGN also demonstrates its practical utility through the
+successful detection of a real-world Internet outage.
+2
+Notations and Related Works
+2.1
+Notations
+Let V denote a set of vertices of size 𝑁= |V|, T = {0, 1, . . . ,𝑇−1} ⊂
+N refer to a discrete time-domain, E ⊆V × V × T be a set of time-
+stamped edges, and P ⊂V × T denote a set of time-stamped nodes.
+We define a discrete-time attributed temporal graph as the sixtu-
+ple G = (V, T, E, P, ℓ,𝑥), where ℓ: E →R+ assigns weights to
+time-stamped edges and 𝑥: P →R𝐹assigns 𝐹-dimensional feature
+vectors to time-stamped nodes. We refer to a consecutive time in-
+terval W = {𝑡0,𝑡0 + 1, . . . ,𝑡0 + 𝐾−1} ⊆T as a window of length
+𝐾, and we let GW = (V, W, EW, PW, ℓW,𝑥W) denote the restriction
+of G to W. We define the adjacency tensor of G as A ∈R𝑁×𝑁×𝑇,
+where A[𝑢, 𝑣,𝑡] = ℓ(𝑢, 𝑣,𝑡) if (𝑢, 𝑣,𝑡) ∈E and zero otherwise.
+Moreover, we let X ∈R𝑁×𝑇×𝐹be the feature tensor of G, in which
+X[𝑢,𝑡, 𝑓] = 𝑥(𝑢,𝑡)[𝑓] if (𝑢,𝑡) ∈P and zero otherwise. The adja-
+cency and feature tensors of GW are defined as AW ∈R𝑁×𝑁×𝐾and
+XW ∈R𝑁×𝐾×𝐹, respectively, where AW[𝑢, 𝑣,𝑘] = A[𝑢, 𝑣,𝑡0 + 𝑘]
+and XW[𝑢,𝑘, 𝑓] = X[𝑢,𝑡0 + 𝑘, 𝑓], for 𝑘∈{0, . . . , 𝐾−1}. Addition-
+ally, we let 𝑀𝐴= |EW| and 𝑀𝑋= |PW|. Given a 𝑃-order tensor
+Z ∈R𝐼1×···×𝐼𝑃and a matrix U ∈R𝐽×𝐼𝑛, the 𝑛-mode product of Z
+and U, denoted Y = Z×𝑛U, where Y ∈R𝐼1×···×𝐼𝑛−1×𝐽×𝐼𝑛+1×···×𝐼𝑃, is
+defined as Y[𝑖1, . . . , 𝑗, . . . ,𝑖𝑃] = Í𝐼𝑛
+𝑖𝑛=1 Z[𝑖1, . . . ,𝑖𝑛, . . . ,𝑖𝑃]U[𝑗,𝑖𝑛].
+
+
+MuTGN: A Multilinear Tensor-based Autoencoder for Anomaly Detection in Temporal Graphs
+Conference’17, July 2017, Washington, DC, USA
+Data
+Anomaly detection
+Edge 
+query
+Context
+Edge 
+Anomalies
+Algorithm
+Anomaly 
+score of
+t1
+t2
+t3
+t4
+t5
+t1
+t2
+t3
+t4
+t5
+t5
+Figure 2: Illustration of the query-context framework for
+anomaly detection in dynamic graphs. Algorithms can be
+seen as black-boxes that assess the anomaly level of a query
+structure based on contextual data. In the example, the query
+consists of a time-stamped edge at 𝑡5, while the context con-
+sists of past graphs.
+Given 𝑃matrices U(𝑝) ∈R𝐽𝑝×𝐼𝑝, 𝑝= 1, . . . , 𝑃, the multilinear prod-
+uct of Z and such collection of matrices is defined as Y = Z ×1
+U(1) ×2 U(2) · · · ×𝑃U(𝑃), where Y ∈R𝐽1×···×𝐽𝑃, and Y[𝑗1, . . . , 𝑗𝑃] =
+Í𝐼1
+𝑖1=1· · · Í𝐼𝑃
+𝑖𝑃=1 Z[𝑖1, . . . ,𝑖𝑃] Î𝑃
+𝑝=1 U(𝑝) [𝑗𝑝,𝑖𝑝].
+2.2
+Related works
+2.2.1
+Anomaly detection in dynamic graphs. The recent work
+of [2] introduced a query-context framework for categorizing anom-
+aly detection algorithms in dynamic graphs. In this framework,
+algorithms are seen as black boxes that receive two inputs, a query
+and a context, and output an anomaly score measuring the extent
+to which the query cannot be explained by the given context. The
+differences between algorithms thus essentially lie in: (i) the types
+of queries they assess; (ii) the contextual information they exploit;
+and (iii) the anomaly criterion they employ. Figure 2 gives an il-
+lustration. Interestingly, this framework can be used to categorize
+the works in the literature according to the types of queries they
+assess, revealing that most approaches tackle queries representing
+structures defined at individual timestamps.
+For instance, although differing in the data they exploit and the
+anomaly criteria they employ, popular methods such as MIDAS
+[5], F-FADE [7], TADDY [29], SEDANSPOT [9], AnomalyLLM [28]
+and COMEDY [26] all aim to detect abnormal time-stamped edge
+queries. Similarly, methods like DSEDN [1], GEABS [18], SLADE
+[24], Flex-GAD [6], and STRIPE [27] all tackle queries made of time-
+stamped nodes. Queries made of time-stamped graph snapshots
+have also been extensively considered. For instance, ANOMRANK
+[42], DYNANOM [13], SPOTLIGHT [10], LAD [15], CADENCE [32],
+and Luo et al. [31] all aim to spot abnormal graph snapshots. We
+stress that these methods differ in the pathway taken towards a
+decision, but they share the query objective. Lastly, detection of
+abnormal time-stamped sub-graphs has been tackled by works like
+Tasnádi et al. [37], TSAD [17] and MAD [2]. However, as discussed
+in the Introduction, these algorithms, which flag structures at indi-
+vidual timestamps, are not well suited for the detection of window
+anomalies.
+A few algorithms based on tensor analysis have been proposed
+to cope with window queries. For instance, DTA [36] sees a tem-
+poral graph as a sequence of tensors. It uses historical tensors to
+train a joint Tucker factorization and flags an incoming query ten-
+sor as abnormal if it cannot be accurately reconstructed via the
+learned factors. TensorSplat [21] applies the PARAFAC decompo-
+sition to the query in order to spot if the factor matrices diverge
+from historical ones. Leggas et al. [25] see the temporal graph as a
+sequence of daily tensors. It applies a modified PARAFAC decompo-
+sition to historical data to extract expected factor behavior, flagging
+a window as abnormal if its factors diverge from such reference.
+WINTENDED [12] assumes that abnormal windows are ones with
+densification events. It applies the CP-APR decomposition to query
+tensors and develops an algorithm to identify traces of subgraphs
+with high activity from the extracted factors. SWTF [41] uses a
+tensor model that accounts for cyclic patterns within windows. It
+assumes that abnormal windows have most of their energy in the
+orthogonal complement of the subspace captured by a low-rank
+Tucker decomposition. However, these methods have two main
+limitations: (i) they omit the node attributes; and (ii) they rely on
+tensor factorizations that tend to perform poorly on highly sparse
+tensors.
+2.2.2
+Dynamic graph representation learning. Anomaly de-
+tection algorithms often build upon dynamic graph representation
+learning methods. These methods aim to map graph structures into
+latent spaces that can be shaped to address the anomaly detection
+problem. However, it is not straightforward to build upon exist-
+ing approaches to develop a window anomaly detector, as most
+methods focus on embedding individual time-stamped nodes, or
+graph snapshots rather than entire temporal windows. Namely,
+methods such as TGCN [44], JODIE [22], EvolveGCN [34], TGAT
+[40], GraphMixer [8], DyGFormer [43], and WinGNN [48] focus on
+learning representations of time-stamped nodes. Other approaches
+like GraphERT [3], tdGraphEmbed [4], Wang et al. [38] and Mel-
+nyk et al. [33] target the embedding of entire graph snapshots. A
+comprehensive survey of dynamic graph representation learning
+approaches can be found in [11].
+In the literature, various tensor-based neural architectures have
+been proposed. These methods could potentially be adapted to em-
+bed entire temporal windows. However, adapting them for anomaly
+detection is not straightforward. For instance, RTGNN [46] is a
+tensor-based model capable of embedding multi-view graphs. How-
+ever, it relies on a supervised training procedure tailored to classifi-
+cation. DSTGNN [16] proposes a tensor network that uses graph
+convolutions to produce graph-informed representations of node
+signals within temporal windows. Yet, the graph is inferred from
+the features and the architecture is significantly oriented toward
+feature-level tasks. MA-NTAE [47] and DATC [39] are tensor-based
+autoencoders designed to learn compact latent representations
+through non-linear projections. However, neither method supports
+a joint encoding of the topology and the attributes. A recent survey
+of neural tensor decompositions can be found in [45].
+
+
+Conference’17, July 2017, Washington, DC, USA
+Rahmani et al.
+2.2.3
+Problem statement. The objective of this work is to de-
+velop an anomaly detection algorithm capable of assigning anomaly
+scores to queries of the form GW, reflecting unusual behavior in
+the graph topology, node attributes, or both. To this end, we aim
+to design an autoencoder that maps inputs of the form GW into a
+compact latent representation H, from which a reconstruction b
+GW
+can be derived. After training on normal instances, anomaly scores
+can be obtained by measuring discrepancies between GW and b
+GW.
+3
+Proposed Method
+In this section, we present MuTGN, a novel autoencoder architec-
+ture for window anomaly detection in attributed temporal graphs.
+MuTGN consists of four main components: (i) an encoder based on
+feature-conditioned projections of the adjacency tensor; (ii) deep
+layers based on residual quadrilinear operations; (iii) topology and
+feature decoder heads based on multilinear projections; and (iv) an
+anomaly scorer assessing discrepancies between observed and re-
+constructed data. The overall architecture of MuTGN is illustrated
+in Figure 3. The following subsections detail its components and
+analyse its computational complexity.
+3.1
+Encoder
+The goal of the encoder is to map each window GW into a compact
+latent representation. Since we assume that all windows come
+from the same temporal graph and that window abnormality is
+independent of their absolute position in time (see Figure 1), then
+we can address the problem by encoding their adjacency and feature
+tensors, AW and XW. In the literature, a standard approach to
+encode AW is to project it into a core tensor H ∈R𝑚1×𝑚2×𝑚3 via
+the multilinear product H = AW ×1 U1 ×2 U2 ×3 U3, where U1 ∈
+R𝑚1×𝑁, U2 ∈R𝑚2×𝑁, U3 ∈R𝑚3×𝐾represent projection matrices.
+This encoding strategy is computationally appealing as the number
+of operations needed to compute the core is proportional to the
+number of nonzeros in AW and there is no need to materialize the
+zeros of AW in memory. Therefore, our aim is to build upon this
+formulation and to extend it to jointly encode AW and XW into a
+core H.
+To this end, we propose (i) to add a fourth mode in H to encode
+feature information; and (ii) to condition the projection matrices
+on XW. More precisely, since the first three modes of H represent
+the projection of information from source nodes, destination nodes
+and time, respectively, we propose to introduce a fourth mode
+that encodes the projection of feature information, yielding H ∈
+R𝑚1×𝑚2×𝑚3×𝑚4. Accordingly, we extend the projection matrices to
+tensors U1 ∈R𝑚1×𝑁×𝑚4, U2 ∈R𝑚2×𝑁×𝑚4, U3 ∈R𝑚3×𝐾×𝑚4, so
+that the core is computed through slice-wise multilinear products:
+H [𝑎,𝑏,𝑐,𝑑] =
+∑︁
+𝑢,𝑣,𝑘
+AW[𝑢, 𝑣,𝑘]U1[𝑎,𝑢,𝑑]U2[𝑏, 𝑣,𝑑]U3[𝑐,𝑘,𝑑],
+(1)
+where 𝑢, 𝑣∈{0, . . . , 𝑁−1} and 𝑘∈{0, . . . , 𝐾−1}. To make H
+aware of XW, we propose to condition U1, U2, U3 on XW. This
+can be naturally achieved by projecting XW into partial cores that
+represent U1, U2 and U3. That is,
+U1[𝑎,𝑢,𝑑] =
+∑︁
+𝑘,𝑓
+XW[𝑢,𝑘, 𝑓]T1[𝑎,𝑘]F1[𝑑, 𝑓]
+(2)
+U2[𝑏, 𝑣,𝑑] =
+∑︁
+𝑘,𝑓
+XW[𝑣,𝑘, 𝑓]T2[𝑏,𝑘]F2[𝑑, 𝑓]
+(3)
+U3[𝑐,𝑘,𝑑] =
+∑︁
+𝑢,𝑓
+XW[𝑢,𝑘, 𝑓]V3[𝑐,𝑢]F3[𝑑, 𝑓]
+(4)
+where T1 ∈R𝑚1×𝐾, T2 ∈R𝑚2×𝐾, V3 ∈R𝑚3×𝑁, F𝑖∈R𝑚4×𝐹, for
+𝑖= 1, 2, 3.
+If the projection matrices above are set as learnable, then Equa-
+tions (1), (2), (3), (4), already define a trainable encoder. However,
+such an encoder risks of overparameterization as the projection
+matrices involve a total of 𝐾(𝑚1 + 𝑚2) + 𝑁𝑚3 + 3𝐹𝑚4 parametrs.
+This implies that increasing the core dimensions incurs a parameter
+cost proportional to 𝑁, 𝐾, or 𝐹, depending on the mode. While 𝐹is
+often moderate, 𝑁and 𝐾can be very large in graphs with many
+nodes and fine-grained time resolution, which makes increases in
+core size very expensive in such regimes. To alleviate this issue,
+we propose to express the vertex and time contraction matrices as
+low-rank matrices that can be factorized as: T1 = Q1P1, T2 = Q2P2,
+V3 = Q3M3, where Q𝑖∈R𝑚𝑖×𝑅, P𝑖∈R𝑅×𝐾, M3 ∈R𝑅×𝑁, with 𝑅
+chosen sufficiently small. Substituting these factorizations in (2),
+(3), (4), results in:
+U1[𝑎,𝑢,𝑑] =
+∑︁
+𝑟
+©­
+«
+∑︁
+𝑘,𝑓
+XW[𝑢,𝑘, 𝑓]P1[𝑟,𝑘]F1[𝑑, 𝑓]ª®
+¬
+Q1[𝑎,𝑟]
+(5)
+U2[𝑏, 𝑣,𝑑] =
+∑︁
+𝑟
+©­
+«
+∑︁
+𝑘,𝑓
+XW[𝑣,𝑘, 𝑓]P2[𝑟,𝑘]F2[𝑑, 𝑓]ª®
+¬
+Q2[𝑏,𝑟]
+(6)
+U3[𝑐,𝑘,𝑑] =
+∑︁
+𝑟
+©­
+«
+∑︁
+𝑢,𝑓
+XW[𝑢,𝑘, 𝑓]M3[𝑟,𝑢]F3[𝑑, 𝑓]ª®
+¬
+Q3[𝑐,𝑟]
+(7)
+Two important consequences arise. Firstly, the low-rank factor-
+ization reduces the parameter count to 𝑅(𝑚1 + 𝑚2 + 𝑚3 + 2𝐾+
+𝑁) + 3𝐹𝑚4. Thus, increasing the core dimensions associated to the
+node and time modes now involves a cost proportional to 𝑅rather
+than 𝑁or 𝐾. Secondly, the terms within the parenthesis can be
+interpreted as a projection of XW into node and time embeddings.
+For instance, the term within the parenthesis in Eq. (5) can be in-
+terpreted as follows: it first projects, through F1, the 𝐹-dimensional
+feature fector of each (node, time) pair into a new 𝑚4-dimensional
+latent vector associated to the same (node, time) pair; then, for each
+node 𝑢, it aggregates the latent vectors associated to node 𝑢over
+time, using P1 as weights that tune the influence of timestamps. For
+a fixed 𝑟, this yields a single 𝑚4-dimensional representation of node
+𝑢. The term within the parenthesis in Eq. (6) also performs a node
+embedding, while the term in Eq. (7) performs a time embedding,
+since M3 performs the weighted aggregation step over nodes.
+The above insights therefore allow us to establish the definitive
+architecture of our encoder. Firstly, we let E𝑛∈R𝑁×𝑅×𝑚4 denote
+a node embedding and E𝑡∈R𝐾×𝑅×𝑚4 denote a time embedding,
+defined as:
+E𝑛[𝑢,𝑟,𝑑] = 1
+Ω𝑢
+∑︁
+𝑘,𝑓
+XW[𝑢,𝑘, 𝑓]P𝑛[𝑟,𝑘]F𝑛[𝑑, 𝑓]
++ u𝑛[𝑢] + r𝑛[𝑟] + d𝑛[𝑑]
+(8)
+
+
+MuTGN: A Multilinear Tensor-based Autoencoder for Anomaly Detection in Temporal Graphs
+Conference’17, July 2017, Washington, DC, USA
+Feature 
+embeddings
+Multilinear
+encoder
+Anomaly scoring
+Feature
+decoder
+Encoder
+Deep layers
+Decoders
+Residual 
+quadrilinear layers
+    
+ 
+ 
+Topology
+decoder
+Inputs
+Recovery
+Figure 3: Architecture of MuTGN. The encoder constructs a latent core tensor through feature-conditioned projections of the
+adjacency tensor, followed by residual quadrilinear layers. Two decoder heads reconstruct the topology and node attributes,
+while reconstruction discrepancies are used for anomaly scoring. Colors distinguish feature-related components (blue), topology-
+related ones (green), latent representations (orange), learnable matrices and tensors (purple), and anomaly scoring (red). Biases
+and auxiliary parameters are omitted for clarity.
+E𝑡[𝑘,𝑟,𝑑] = 1
+Ω𝑘
+∑︁
+𝑢,𝑓
+XW[𝑢,𝑘, 𝑓]M𝑡[𝑟,𝑢]F𝑡[𝑑, 𝑓]
++ k𝑡[𝑘] + r𝑡[𝑟] + d𝑡[𝑑],
+(9)
+where P𝑛∈R𝑅×𝐾, M𝑡∈R𝑅×𝑁, F𝑛, F𝑡∈R𝑚4×𝐹; Ω𝑢= max(1, |{𝑡∈
+W : (𝑢,𝑡) ∈PW}|) and Ω𝑘= max(1, |{𝑢∈V : (𝑢,𝑡0 + 𝑘) ∈PW}|)
+are normalization terms that control dominance of nodes and times
+with more observations; and u𝑛∈R𝑁, k𝑡∈R𝐾, r𝑛, r𝑡∈R𝑅, d𝑛, d𝑡∈
+R𝑚4 are mode-wise bias terms that control the degenerte case in
+which XW = 0. Secondly, we define the projection tensors as:
+U1[𝑎,𝑢,𝑑] =
+∑︁
+𝑟
+E𝑛[𝑢,𝑟,𝑑]Q1[𝑎,𝑟]
+(10)
+U2[𝑏, 𝑣,𝑑] =
+∑︁
+𝑟
+E𝑛[𝑣,𝑟,𝑑]Q2[𝑏,𝑟]
+(11)
+U3[𝑐,𝑘,𝑑] =
+∑︁
+𝑟
+E𝑡[𝑘,𝑟,𝑑]Q3[𝑐,𝑟],
+(12)
+where the node embedding tensor is shared among U1 and U2. The
+matrices Q1, Q2, Q3 here act as filters: they amplify or attenuate
+the contribution of each of the 𝑅embeddings of a node/time when
+computing U1, U2, U3. Lastly, we build upon Eq. (1) to construct
+the core as:
+Z[𝑎,𝑏,𝑐,𝑑] =
+∑︁
+𝑢,𝑣,𝑘
+AW[𝑢, 𝑣,𝑘]U1[𝑎,𝑢,𝑑]U2[𝑏, 𝑣,𝑑]U3[𝑐,𝑘,𝑑]
+(13)
+H (0) = LeakyReLU (LayerNorm (Z)) ,
+(14)
+where LayerNorm plays a double role: (i) it controls dominance
+of windows with more observations; and (ii) it produces a non-
+trivial H (0) in the case where AW = 0. It is worth noting that
+our encoder effectively exploits the sparsity of the input data, as
+E𝑛, E𝑡, and Z can all be computed incrementally by accumulating
+contributions from individual observed feature vectors and edges,
+without needing to materialize the zero entries of AW and XW.
+3.2
+Deep layers
+The goal of the deep layers is to further structure the latent core
+tensor. We hypothesize that H (0) already provides a meaningful
+initial encoding. Thus, we propose that subsequent layers progres-
+sively refine this core while preserving its four-mode organization.
+We achieve this through deep layers based on residual quadrilinear
+transformations:
+Z(ℓ) = LeakyReLU
+
+H (ℓ−1) ×1 S(ℓ) ×2 D(ℓ) ×3 T(ℓ) ×4 F(ℓ) + B(ℓ)
+(15)
+H (ℓ) = H (ℓ−1) + 𝜆(ℓ)Z(ℓ)
+(16)
+where ℓ= 1, . . . , 𝐿denotes the layer index, S(ℓ) ∈R𝑚1×𝑚1, D(ℓ) ∈
+R𝑚2×𝑚2, T(ℓ) ∈R𝑚3×𝑚3, F(ℓ) ∈R𝑚4×𝑚4, are learnable mode-wise
+projection matrices, B(ℓ) ∈R𝑚1×𝑚2×𝑚3×𝑚4 is a learnable bias ten-
+sor, and 𝜆(ℓ) ∈R is a learnable scalar.
+In this formulation, Z(ℓ) represents a refinement extracted from
+H (ℓ−1) through the quadrilinear transformation, while 𝜆(ℓ) controls
+its contribution. We initialize 𝜆(ℓ) to zero, so that each layer initially
+behaves as an identity transformation, allowing the model to pro-
+gressively learn the scope that each refinement layer must have. It
+is worth mentioning that alternative transformations could be used
+to compute the refinement Z(ℓ). A natural approach consists of
+flattening the core, applying a fully connected layer, and reshaping
+the result back into a tensor. However, such an approach would
+require (Î4
+𝑖=1 𝑚𝑖)2 + Î4
+𝑖=1 𝑚𝑖+ 1 learnable parameters, whereas
+
+
+Conference’17, July 2017, Washington, DC, USA
+Rahmani et al.
+our quadrilinear formulation requires only Í4
+𝑖=1 𝑚2
+𝑖+ Î4
+𝑖=1 𝑚𝑖+ 1,
+including the bias tensor and the residual coefficient.
+3.3
+Decoders
+The goal of the decoders is to recover approximations of AW and
+XW, respectively denoted b
+AW and b
+XW, from H (𝐿). To this end, we
+propose two dedicated decoder heads, one recovering the topology
+and the other recovering the features. We detail them next.
+3.3.1
+Topology decoder. Our goal here is to recover b
+AW from
+H (𝐿). Our decoding strategy builds on the observation that H (𝐿)
+contains 𝑚4 latent encodings of the topology, one per slice H (𝐿) [:
+, :, :,𝑑]. Therefore, we propose to recover b
+AW by first decoding the
+topological information carried by each slice and then by combining
+the resulting contributions through a learned weighted sum. We
+can achieve this through multilinear projections that mirror those
+used in the encoder:
+Y[𝑢, 𝑣,𝑘,𝑑] =
+∑︁
+𝑎,𝑏,𝑐
+H (𝐿) [𝑎,𝑏,𝑐,𝑑]V1[𝑎,𝑢,𝑑]V2[𝑏, 𝑣,𝑑]V3[𝑐,𝑘,𝑑]
+(17)
+b
+AW[𝑢, 𝑣,𝑘] =
+∑︁
+𝑑
+𝛾𝐴[𝑑]Y[𝑢, 𝑣,𝑘,𝑑] +u𝐴[𝑢] +u𝐴[𝑣] +k𝐴[𝑘], (18)
+where V1 ∈R𝑚1×𝑁×𝑚4, V2 ∈R𝑚2×𝑁×𝑚4, V3 ∈R𝑚3×𝐾×𝑚4 are
+projection tensors, Y ∈R𝑁×𝑁×𝐾×𝑚4 contains slice-wise topology
+estimates, 𝛾𝐴∈R𝑚4 is the learnable weight vector, and u𝐴∈R𝑁,
+k𝐴∈R𝐾are mode-wise bias terms.
+As with the encoder, learning the projection tensors directly
+would involve a large number of parameters. To alleviate this issue,
+we adopt a similar low-rank factorization, expressing them as:
+V1[𝑎,𝑢,𝑑] =
+∑︁
+𝑟
+C𝑛[𝑢,𝑟,𝑑]W1[𝑎,𝑟]
+(19)
+V2[𝑏, 𝑣,𝑑] =
+∑︁
+𝑟
+C𝑛[𝑣,𝑟,𝑑]W2[𝑏,𝑟]
+(20)
+V3[𝑐,𝑘,𝑑] =
+∑︁
+𝑟
+C𝑡[𝑘,𝑟,𝑑]W3[𝑐,𝑟]
+(21)
+where C𝑛∈R𝑁×𝑅×𝑚4, C𝑡∈R𝐾×𝑅×𝑚4 are decoder-side node and
+time embeddings, and W𝑖∈R𝑚𝑖×𝑅are learnable matrices.
+Since the encoder already constructs node and time embed-
+dings, we propose to reuse them in the topology decoder by setting
+C𝑛= E𝑛and C𝑡= E𝑡. This sharing allows the topology recon-
+struction objective to directly contribute to the learning of the
+embeddings, encouraging representations that are useful for both
+encoding and decoding. Therefore, our definitive topology decoder
+uses the projection tensors:
+V1[𝑎,𝑢,𝑑] =
+∑︁
+𝑟
+E𝑛[𝑢,𝑟,𝑑]W1[𝑎,𝑟]
+(22)
+V2[𝑏, 𝑣,𝑑] =
+∑︁
+𝑟
+E𝑛[𝑣,𝑟,𝑑]W2[𝑏,𝑟]
+(23)
+V3[𝑐,𝑘,𝑑] =
+∑︁
+𝑟
+E𝑡[𝑘,𝑟,𝑑]W3[𝑐,𝑟]
+(24)
+The difference between the encoder projection tensors U𝑖and
+the topology decoder projection tensors V𝑖therefore stems from
+the filtering matrices Q𝑖and W𝑖, which are learned independently
+to control how the shared embeddings contribute to encoding and
+reconstruction, respectively. Lastly, we stress that, for any query
+(𝑢, 𝑣,𝑘), the value of b
+AW[𝑢, 𝑣,𝑘] can be computed individually from
+the latent core and the corresponding node and time embeddings,
+without requiring the reconstruction of any other entry of b
+AW.
+3.3.2
+Features decoder. Our feature decoder builds on the ob-
+servation that Y, in Eq. (17), provides an 𝑚4-dimensional latent
+representation of each triplet (𝑢, 𝑣,𝑘). Yet, feature reconstruction
+calls for latent representations of node-time pairs (𝑢,𝑘). We there-
+fore revamp the multilinear formulation in (17) so that mode 1 and
+mode 2 in H (𝐿), which encode for source and destination nodes,
+project onto the same node 𝑢, as follows:
+F [𝑢,𝑘,𝑑] =
+∑︁
+𝑎,𝑏,𝑐
+H (𝐿) [𝑎,𝑏,𝑐,𝑑]P1[𝑎,𝑢,𝑑]P2[𝑏,𝑢,𝑑]P3[𝑐,𝑘,𝑑],
+(25)
+where F ∈R𝑁×𝐾×𝑚4, P1 ∈R𝑚1×𝑁×𝑚4, P2 ∈R𝑚2×𝑁×𝑚4, P3 ∈
+R𝑚3×𝐾×𝑚4. Then, we project back to the original 𝐹dimension
+through a learnable matrix 𝛾𝑋∈R𝑚4×𝐹as:
+b
+XW[𝑢,𝑘, 𝑓] =
+∑︁
+𝑑
+𝛾𝑋[𝑑, 𝑓]F [𝑢,𝑘,𝑑]+u𝑋[𝑢]+k𝑋[𝑘]+f𝑋[𝑓], (26)
+where u𝑋∈R𝑁, k𝑋∈R𝐾, f𝑋∈R𝐹are mode-wise biases. As in
+our previous developments, we assume a low-rank modeling of the
+projection tensors, which we express as:
+P1[𝑎,𝑢,𝑑] =
+∑︁
+𝑟
+D𝑛[𝑢,𝑟,𝑑]V1[𝑎,𝑟]
+(27)
+P2[𝑏, 𝑣,𝑑] =
+∑︁
+𝑟
+D𝑛[𝑣,𝑟,𝑑]V2[𝑏,𝑟]
+(28)
+P3[𝑐,𝑘,𝑑] =
+∑︁
+𝑟
+D𝑡[𝑘,𝑟,𝑑]V3[𝑐,𝑟]
+(29)
+where D𝑛∈R𝑁×𝑅×𝑚4, D𝑡∈R𝐾×𝑅×𝑚4 are learnable node and time
+embeddings, and V𝑖∈R𝑚𝑖,𝑅are learnable matrices.
+Contrary to the topology decoder, we do not share the embed-
+dings with the encoder, as this could create a reconstruction short-
+cut since E𝑛and E𝑡are extracted from XW, the tensor we aim
+to reconstruct. Lastly, we highlight that feature vectors can be
+reconstructed individually for any node-time pair (𝑢,𝑘), without
+requiring the reconstruction of the entire feature tensor b
+XW.
+3.4
+Anomaly scoring and training
+3.4.1
+Anomaly scoring. The goal of the anomaly scorer is to
+assess discrepancies between the input and the reconstructed ten-
+sors. Since materializing the full reconstructed tensors in memory
+is prohibitively expensive, we measure discrepancies in carefully
+selected sets of entries. Namely, we define a topology evaluation
+set S𝐴= EW ∪NW, where NW contains negative samples that are
+collected through three strategies: (i) triplets (𝑢, 𝑣,𝑘) ∉EW such
+that triplets of the form (𝑢, 𝑣, ·) appear in the window; (ii) triplets
+(𝑢, 𝑣,𝑘) ∉EW such that triplets of the form (𝑢, 𝑣, ·) have been ob-
+served in previous windows; and (iii) triplets (𝑢, 𝑣,𝑘) ∉EW so that
+𝑢and 𝑣belong to the source and destination node populations, re-
+spectively. The size of NW is proportional to the size of EW. Further
+details of our negative sampling strategies are provided in Appen-
+dix C. In a nutshell, their aim is to identify absent edges that are
+structurally or temporally informative. Concerning the features,
+we do not assume that unobserved node-time pairs necessarily cor-
+respond to zero-valued feature vectors (e.g., a bank account whose
+
+
+MuTGN: A Multilinear Tensor-based Autoencoder for Anomaly Detection in Temporal Graphs
+Conference’17, July 2017, Washington, DC, USA
+balance is not recorded at a given time does not necessarily have
+a zero balance). Thus, we define a feature evaluation set S𝑋= PW,
+containing only available feature observations. Given these evalua-
+tion sets, we define the topology and feature reconstruction losses
+as:
+L𝐴(AW, b
+AW) =
+Í
+(𝑢,𝑣,𝑘)∈S𝐴
+
+AW[𝑢, 𝑣,𝑘] −b
+AW[𝑢, 𝑣,𝑘]
+2
+max{1, Í
+(𝑢,𝑣,𝑘)∈S𝐴AW[𝑢, 𝑣,𝑘]2}
+(30)
+L𝑋(XW, b
+XW) =
+Í
+(𝑢,𝑘)∈S𝑋
+XW[𝑢,𝑘, :] −b
+XW[𝑢,𝑘, :]
+
+2
+2
+max{1, Í
+(𝑢,𝑘)∈S𝑋∥XW[𝑢,𝑘, :]∥2
+2}
+(31)
+We further define a combined reconstruction loss that gives equal
+importance to each decoder head:
+L(GW, b
+GW) = L𝐴(AW, b
+AW) + L𝑋(XW, b
+XW)
+2
+(32)
+While (32) is useful for training and model selection, we detect
+anomalies by assessing whether the values of L𝐴and L𝑋are unusu-
+ally large with respect to their historical values. Indeed, the topology
+and feature decoders may achieve different levels of reconstruc-
+tion accuracy, which makes their raw losses difficult to compare.
+We thus assess abnormal reconstructions separately for each de-
+coder, relative to its historical reconstruction performance. To this
+end, we maintain two fixed-lenght reference histories, hist (L𝐴)
+and hist(L𝑋), containing recent topology and feature reconstruc-
+tion losses, respectively. These histories are initialized with the
+reconstruction losses measured on the validation dataset and sub-
+sequently updated as test windows are evaluated. Given these his-
+tories, we assess how unusually large each reconstruction loss is
+through modified Z-scores:
+𝑧𝑗=
+L𝑗−median(hist(L𝑗))
+1.4826 MAD(hist(L𝑗)) + 𝜀,
+𝑗∈{𝐴,𝑋},
+(33)
+where MAD denotes the median absolute deviation and 𝜀> 0
+ensures numerical stability. Each reference history retains only the
+most recent losses and is updated only after the current window
+has been scored. Finally, we define the anomaly score of a window
+as:
+𝑠𝑐𝑜𝑟𝑒(GW) = max{𝑧𝐴,𝑧𝑋},
+(34)
+allowing MuTGN to detect anomalies affecting either the topology
+or the node attributes, without requiring both reconstruction losses
+to be unusually large.
+3.4.2
+Training. We train MuTGN on windows reflecting normal
+behavior, using Eq. (32) as the minimization objective. We randomly
+reserve a portion of the training windows for validation. For a
+fixed hyperparameter configuration, we optimize the model using
+Adam over shuffled mini-batches. At each epoch, we evaluate the
+average reconstruction loss on the validation dataset and apply
+early stopping when the validation loss ceases to improve, retaining
+the model weights that achieve the lowest validation loss. This
+model is then employed to initialize hist(L𝐴) and hist(L𝑋) using
+validation set losses. To select MuTGN’s hyperparameters, we retain
+the configuration that achieves the lowest validation loss.
+Temporal graphs are prone to concept drift, meaning that the
+weights learned during training may become progressively less
+representative of normal behavior. To account for such changes, we
+further employ an online fine-tuning mechanism that progressively
+adapts the model parameters as new windows are evaluated. In pre-
+cise terms, at test time, a new incoming window is scored and then
+we perform additional Adam optimization steps on that window,
+maintaining (32) as the minimization objective. This mechanism
+introduces two hyperparameters: the fine-tuning learning rate and
+the number of fine-tuning steps. We calibrate them on the valida-
+tion dataset by processing validation windows sequentially and
+measuring each window’s reconstruction loss before fine-tuning
+on that window. We progressively increase the learning rate and
+number of steps, retaining configurations that reduce the average
+validation loss until improvements saturate.
+3.5
+Complexity analysis
+In this subsection, we demonstrate the computational efficiency
+of MuTGN. In particular, Proposition 1 establishes its inference
+time complexity in terms of the input and architectural dimensions,
+while Corollary 1 shows that, for fixed architectural dimensions,
+MuTGN scales linearly with the size of the window and the number
+of observations.
+Proposition 1. Consider an input window comprising 𝑁nodes,
+𝐾timestamps, 𝑀𝐴observed timestamped edges, and 𝑀𝑋observed
+node–time feature vectors, each of dimension 𝐹. Let S𝐴and S𝑋denote
+the topology and feature evaluation sets, respectively, satisfying |S𝐴| =
+(1+𝑐)𝑀𝐴and |S𝑋| = 𝑀𝑋, where𝑐≥0 is a fixed negative-sampling ra-
+tio. Moreover, assume that hist(L𝐴) and hist(L𝑋) have fixed length.
+A MuTGN model with latent core dimensions (𝑚1, . . . ,𝑚4), low-rank
+dimension 𝑅, and 𝐿deep layers computes an anomaly score for the
+window in time:
+O
+
+𝑀𝑋𝑚4(𝐹+ 𝑅+ 𝑅3)
++ 𝑀𝐴𝑚4𝑅3
++ (𝑁+ 𝐾)𝑅𝑚4
++ 𝑚4(𝑚1𝑅3 + 𝑚1𝑚2𝑅2 + 𝑚1𝑚2𝑚3𝑅)
++ 𝐿𝑚1𝑚2𝑚3𝑚4(𝑚1 + 𝑚2 + 𝑚3 + 𝑚4)
+
+(35)
+Corollary 1. Under the notation and assumptions above, for
+fixed feature dimension and architectural hyperparameters, MuTGN
+produces an anomaly score in:
+O (𝑁+ 𝐾+ 𝑀𝐴+ 𝑀𝑋)
+(36)
+The proofs of Proposition 1 and Corollary 1 are deferred to
+Appendix A.
+4
+Numerical Experiments
+This section evaluates MuTGN. Our experiments aim to address
+the following questions: Q1. Performance: How accurately does
+MuTGN detect different types of window anomalies, and how does
+it compare with existing methods? Q2. Architecture: How do
+MuTGN’s architectural design choices influence its detection per-
+formance? Q3. Applicability: Can MuTGN identify a documented
+
+
+Conference’17, July 2017, Washington, DC, USA
+Rahmani et al.
+Table 1: Datasets statistics.
+Synthetic Wikipedia
+Reddit
+MOOC
+LastFM
+Enron
+𝑁
+1,000
+9,227
+10,984
+7,144
+1,980
+184
+𝑇
+900,000
+2,678,374 2,678,391 2,572,087 137,107,268 113,740,400
+𝐹
+3
+172
+172
+4
+1
+1
+|E|
+888,213
+157,474
+671,339
+411,749
+1,293,103
+38,131
+|P|
+561,584
+314,938 1,340,132
+806,175
+20,675,328
+458,304
+𝐾
+600
+600
+600
+600
+86,400
+86,400
+Train
+1,050
+3,125
+3,125
+3,001
+1,110
+922
+Test
+450
+1,339
+1,339
+1,286
+476
+395
+Internet outage in a large-scale temporal graph derived from BGP
+data?
+4.1
+Experimental setup
+4.1.1
+Datasets. We evaluate MuTGN on one synthetic and five
+real-world datasets. The synthetic dataset is generated using a
+variant of the modular activity-driven model [14], incorporating
+day-night activity cycles and three time-varying node features.
+The real-world datasets3 are: (i) Wikipedia [23], timestamped ed-
+its by users to Wikipedia pages, accompanied by 172-dimensional
+Linguistic Inquiry and Word Count (LIWC) feature vectors; (ii) Red-
+dit [23], timestamped user posts to subreddits, also accompanied
+by 172-dimensional LIWC vectors; (iii) MOOC [23], timestamped
+student interactions with online course content, accompanied by
+4-dimensional feature vectors; (iv) LastFM [23], timestamped user
+listening records; and (v) Enron [35], email communications be-
+tween employees. For Wikipedia, Reddit, and MOOC, features are
+originally associated with timestamped edges. We map them to
+node features by averaging the feature vectors of interactions in-
+cident to each node at each timestamp. We further standardize
+each multidimensional feature vector individually. LastFM and En-
+ron do not contain features; we therefore use node degrees as a
+time-varying scalar features, supplementing positive-degree obser-
+vations with sampled zero-degree node-time pairs at an 8:1 ratio.
+These are treated as valid zero-valued feature observations. The
+real-world datasets have a temporal resolution of one second. We
+partition the datasets into non-overlapping windows. For topology
+reconstruction, negative samples are drawn at a target 8:1 ratio
+using the three strategies described in Section 3.4.1 in equal propor-
+tions. The windows are split chronologically into 70% for training
+and 30% for testing, with 15% of the training portion reserved for
+validation. Table 1 summarizes the resulting attributed temporal
+graphs and dataset splits. Appendix E provides details about our
+synthetic model and its generation parameters.
+4.1.2
+Anomaly injection. The selected datasets do not report
+window anomalies. We therefore investigate 11 types of injected
+window anomalies, grouped into three families:
+• Topology dynamics attacks: (i) Time shuffling: randomly per-
+mutes the timestamps of links between a subset of node pairs;
+(ii) Time shift: circularly shifts the timestamps of links between
+3Datasets available at https://zenodo.org/records/7008205#.Yv_a_3bMJPZ.
+a subset of node pairs; (iii) Link persistence: makes randomly
+selected links persist over subsequent timestamps.
+• Topology structure attacks: (iv) Uniform densification: adds
+random links; (v) Structured densification: adds links between
+previously observed node pairs; (vi) Sparsification: removes ran-
+domly selected links; (vii) Rewiring: redirects the destination of
+randomly selected links; (viii) T-ID swap: exchanges the structural
+roles of randomly selected nodes.
+• Node feature attacks: (ix) Feature shuffling: randomly permutes
+the timestamps of features associated with a subset of nodes; (x)
+Feature shift: circularly shifts the timestamps of features associ-
+ated with a subset of nodes; and (xi) F-ID swap: exchanges the
+features associated with randomly selected nodes.
+For each dataset, we randomly select five test windows. Each
+attack scenario injects the same anomaly type into all five win-
+dows, with varying perturbation intensities. The selected windows
+remain the same across scenarios. Detailed attack definitions and
+parameters are provided in Appendix B.
+4.1.3
+Metrics. We evaluate performance using ROC AUC and PR
+AUC, considering attacked windows as positive samples. We report
+macro ROC AUC by averaging scores across attack types, datasets,
+or both, giving equal weight to each. Since the random PR AUC
+baseline depends on the proportion of anomalous test windows, we
+do not aggregate raw PR AUC values across datasets. Instead, we
+use the adjusted score
+PRadj = PR AUC −𝜋
+1 −𝜋
+,
+(37)
+where 𝜋denotes the fraction of anomalous test windows. This
+normalization maps the random baseline from 𝜋to zero and a
+perfect score to one. We report raw PR AUC for individual datasets
+and adjusted PR AUC for cross-dataset aggregates.
+4.1.4
+Baselines. We compare MuTGN against six baseline meth-
+ods: three window-level anomaly detectors, DTA [36], SWTF [41],
+and WINTENDED [12], and three snapshot-level anomaly detec-
+tors, LAD [15], MAD [2], and DynAnom [13]. For the latter, we
+aggregate the interactions within each window into a single graph
+snapshot. None of these methods handles node features; therefore,
+all baselines only use the adjaceny tensor and are evaluated only on
+topology anomalies. In all cases, we evaluate the produced anomaly
+scores before applying any hard decision. For each baseline and
+dataset, we explore a grid of hyperparameters and retain the con-
+figuration achieving the highest macro ROC AUC across the eight
+topology attack scenarios on the test set. MuTGN’s model selection
+is performed using only normal validation data. We use the authors’
+implementations of LAD, MAD, and DynAnom, and our own im-
+plementations of DTA, SWTF, and WINTENDED. Hyperparameter
+grids and implementation details are provided in Appendix D.
+4.2
+Anomaly Detection Performance
+This subsection addresses Q1. We evaluate MuTGN and the six base-
+lines on the eight topology anomaly types across the six datasets.
+MuTGN is additionally evaluated on the three node-feature attacks.
+The results are summarized in Table 2 and Table 3 from two com-
+plementary perspectives: Table 2 reports macro ROC AUC and
+
+
+MuTGN: A Multilinear Tensor-based Autoencoder for Anomaly Detection in Temporal Graphs
+Conference’17, July 2017, Washington, DC, USA
+Table 2: Detection performance by injected anomaly type, averaged across the six datasets. MuTGN reports mean ± standard
+deviation over five training seeds.
+Metric
+Anomaly
+MuTGN
+DTA
+WINTENDED
+SWTF
+LAD
+MAD
+DynAnom
+Macro
+ROC AUC
+Time shuffling
+0.852 ± 0.011
+0.508
+0.557
+0.623
+0.618
+0.481
+0.492
+Time shift
+0.887 ± 0.004
+0.503
+0.523
+0.606
+0.610
+0.479
+0.492
+Link persistence
+0.937 ± 0.003
+0.511
+0.512
+0.411
+0.612
+0.481
+0.653
+Uniform densification
+0.889 ± 0.003
+0.527
+0.524
+0.711
+0.579
+0.762
+0.757
+Structured densification
+0.887 ± 0.005
+0.516
+0.532
+0.681
+0.562
+0.478
+0.593
+Sparsification
+0.654 ± 0.010
+0.463
+0.490
+0.552
+0.463
+0.222
+0.290
+Rewiring
+0.672 ± 0.010
+0.568
+0.523
+0.612
+0.691
+0.700
+0.508
+T-ID swap
+0.699 ± 0.016
+0.474
+0.523
+0.606
+0.605
+0.651
+0.628
+Feature shuffling
+0.784 ± 0.020
+—
+—
+—
+—
+—
+—
+Feature shift
+0.824 ± 0.006
+—
+—
+—
+—
+—
+—
+F-ID swap
+0.747 ± 0.010
+—
+—
+—
+—
+—
+—
+Macro
+adjusted
+PR AUC
+Time shuffling
+0.364 ± 0.007
+0.001
+0.007
+0.009
+0.010
+0.036
+0.005
+Time shift
+0.423 ± 0.026
+0.001
+0.001
+0.013
+0.009
+0.036
+0.005
+Link persistence
+0.571 ± 0.029
+0.001
+0.000
+0.002
+0.017
+0.036
+0.221
+Uniform densification
+0.373 ± 0.018
+0.002
+0.004
+0.047
+0.007
+0.396
+0.279
+Structured densification
+0.379 ± 0.012
+0.001
+0.001
+0.012
+0.009
+0.036
+0.030
+Sparsification
+0.094 ± 0.012
+0.001
+0.003
+0.009
+0.006
+−0.001
+0.000
+Rewiring
+0.124 ± 0.013
+0.003
+0.001
+0.028
+0.014
+0.227
+0.006
+T-ID swap
+0.329 ± 0.003
+0.001
+0.001
+0.006
+0.009
+0.266
+0.338
+Feature shuffling
+0.345 ± 0.011
+—
+—
+—
+—
+—
+—
+Feature shift
+0.378 ± 0.029
+—
+—
+—
+—
+—
+—
+F-ID swap
+0.351 ± 0.007
+—
+—
+—
+—
+—
+—
+adjusted PR AUC across datasets for each anomaly type, while Ta-
+ble 3 reports ROC AUC and raw PR AUC averaged over the eight
+topology attacks for each dataset.
+Table 2 shows that MuTGN detects the three topology dynamics
+attacks with high accuracy, significantly outperforming all baselines
+on both metrics. Concerning topology structure attacks, MuTGN
+also achieves strong results on both densification attacks, while
+remaining leader on sparsification and T-ID swaps in terms of ROC
+AUC. Rewiring is the only scenario in which MuTGN does not lead
+in any metric, yet its ROC AUC remains close to those of the leading
+method MAD and LAD. In general, sparsification, rewiring, and
+T-ID swap are challenging scenarios for all methods. MuTGN also
+shows good sensitivity to the three node-feature anomalies in both
+metrics. The window-based baselines perform poorly in general.
+Since all these methods build on low-rank representations of the
+adjacency tensor, we hypothesize that their performance reflects the
+difficulty of extracting informative low-rank patterns from highly
+sparse tensors. Snapshot-based methods, on the other hand, are by
+construction unable to detect time shuffling and time shift attacks,
+as their signatures are lost when the graph is aggregated. However,
+link persistence and topology structure attacks can still alter the
+aggregated graph, allowing these methods to remain sensitive to
+some of these anomalies.
+Table 3 shows that MuTGN achieves the highest ROC AUC on
+five of the six datasets, consistently outperforming the baselines by
+large margins. Some baselines perform well on individual datasets,
+yet none achieves MuTGN’s combination of high performance and
+consistency across these five datasets. Enron is the exception, where
+MuTGN performs poorly, although this dataset is difficult for all
+methods. Regarding PR AUC, MuTGN substantially outperforms
+the baselines on Synthetic and Reddit, more than doubling the
+second-best score. On Wikipedia and Enron, MuTGN is also a leader
+in terms of PR AUC. DynAnom achieves the hightest PR AUC on
+MOOC and LastFM, although MuTGN is a close second on MOOC
+and it still performs well relative to the random baseline of 0.01 on
+LastFM.
+Overall, these results show that MuTGN is an effective window
+anomaly detector across a broad range of anomalies, achieving par-
+ticularly good performance on topology dynamics attacks, remain-
+ing very competitive on topology structure attacks, and reliably
+detecting node-feature anomalies. Moreover, it achieves consis-
+tently high ROC AUC across most datasets and PR AUC scores
+showing at least a ninefold improvement over the corresponding
+random baseline on all six datasets. Complete ROC AUC and PR
+AUC results for each dataset, attack type, and method are provided
+in Appendix F.
+
+
+Conference’17, July 2017, Washington, DC, USA
+Rahmani et al.
+Table 3: Detection performance by dataset, averaged over the eight topology attacks. MuTGN reports mean ± standard deviation
+over five training seeds.
+Metric
+Dataset
+MuTGN
+DTA
+WINTENDED
+SWTF
+LAD
+MAD
+DynAnom
+Macro
+ROC AUC
+Synthetic
+0.956 ± 0.008
+0.633
+0.500
+0.594
+0.494
+0.723
+0.771
+Wikipedia
+0.785 ± 0.008
+0.543
+0.521
+0.638
+0.615
+0.473
+0.456
+Reddit
+0.959 ± 0.004
+0.458
+0.500
+0.689
+0.593
+0.713
+0.752
+MOOC
+0.739 ± 0.015
+0.426
+0.626
+0.365
+0.618
+0.270
+0.311
+LastFM
+0.814 ± 0.009
+0.503
+0.500
+0.654
+0.611
+0.584
+0.606
+Enron
+0.605 ± 0.015
+0.489
+0.491
+0.661
+0.624
+0.429
+0.414
+Macro
+PR AUC
+Synthetic
+0.805 ± 0.017
+0.019
+0.011
+0.033
+0.017
+0.336
+0.178
+Wikipedia
+0.109 ± 0.028
+0.004
+0.008
+0.046
+0.007
+0.082
+0.045
+Reddit
+0.824 ± 0.007
+0.004
+0.004
+0.008
+0.013
+0.180
+0.148
+MOOC
+0.045 ± 0.011
+0.004
+0.007
+0.005
+0.011
+0.004
+0.060
+LastFM
+0.120 ± 0.017
+0.011
+0.011
+0.020
+0.016
+0.198
+0.261
+Enron
+0.121 ± 0.025
+0.013
+0.018
+0.027
+0.041
+0.013
+0.012
+4.3
+Ablation Study
+We address Q2 through an ablation study investigating three ar-
+chitectural questions: (i) Does sharing node and time embeddings
+between the encoder and topology decoder improve detection per-
+formance compared with using independent embeddings? (ii) How
+important is normalizing these embeddings by the number of fea-
+ture observations? (iii) What is the contribution of applying Lay-
+erNorm to the initial latent representation? To address these ques-
+tions, we consider three architectural variants, each removing one
+of these components. For each dataset, all variants are trained from
+scratch using the same hyperparameter configuration as the refer-
+ence model and evaluated on the 11 anomaly types. Figure 4 reports
+macro ROC AUC and adjusted PR AUC aggregated across datasets
+and anomaly types, over five training seeds.
+The results show that MuTGN’s sharing of embeddings is crucial
+for anomaly detection performance. In particular, Figure 4 shows
+that removing the sharing of node and time embeddings between
+the encoder and the topology decoder leads to a sharp drop in both
+ROC AUC and adjusted PR AUC. This suggests that it is beneficial
+for anomaly detection to make the topology decoder adaptive to
+the input features. Indeed, while the unshared model relies on fixed
+decoder projection tensors, MuTGN constructs these projection ten-
+sors based on the feature information of each input window. This
+adaptivity allows the decoder to base its topology reconstruction
+on the observed node attributes, introducing an inductive bias to-
+ward reconstructing topologies that are coherent with the observed
+features and hence increasing MuTGN’s sensitivity to anomalies
+that disrupt this coherence.
+The normalization operations also contribute to detection per-
+formance. Removing the normalization of the embedding tensors
+E by the number of feature observations leads to a decrease in
+both metrics, particularly adjusted PR AUC. This suggests that,
+without normalization, some frequently observed nodes and times
+may induce disproportionately large embeddings, leading to less
+informative projection tensors. Removing LayerNorm also reduces
+0
+0.2
+0.4
+0.6
+0.8
+1
+MuTGN
+No E norm.
+No LayerNorm
+No E sharing
+0.803 ± 0.004
+0.744 ± 0.020
+0.741 ± 0.029
+0.585 ± 0.015
+(a) Macro ROC AUC
+0
+0.1
+0.2
+0.3
+0.4
+MuTGN
+No E norm.
+No LayerNorm
+No E sharing
+0.339 ± 0.010
+0.115 ± 0.016
+0.246 ± 0.011
+0.045 ± 0.008
+(b) Macro adjusted PR AUC
+Figure 4: Effect of architectural ablations on window anomaly
+detection. Bars report mean macro scores averaged across
+datasets and anomaly types. Error bars indicate one standard
+deviation over five training seeds.
+detection performance, particularly in adjusted PR AUC. The archi-
+tectural importance of LayerNorm goes beyond empirical benefits,
+as its learnable affine offset allows MuTGN to produce nonzero
+latent core tensors even when the input adjacency tensor is empty.
+Overall, these results support MuTGN’s sharing and normalization
+scheme, with embedding sharing having the strongest impact on de-
+tection performance and embedding normalization being the most
+important normalization operation. Complete ROC AUC and PR
+AUC results for each dataset, attack type, and architectural variant
+are provided in Appendix G.
+
+
+MuTGN: A Multilinear Tensor-based Autoencoder for Anomaly Detection in Temporal Graphs
+Conference’17, July 2017, Washington, DC, USA
+Feb 05
+Feb 06
+Feb 07
+Date (UTC)
+0
+5
+10
+15
+20
+25
+30
+35
+Anomaly score
+ROC AUC = 0.833
+PR AUC = 0.522
+Reported outage
+Figure 5: Anomaly scores produced by MuTGN on the AS-
+level Internet graph during a test period spanning from 13:00
+on February 4 to 23:55 on February 7, 2023. An outage affect-
+ing an Italian Internet service provider was reported to have
+occurred on February 5, from 11:00 to 16:00. The shaded re-
+gion identifies windows overlapping the documented outage
+period. MuTGN assigns its highest anomaly score to the win-
+dow covering February 5 from 14:10 to 15:10, with scores
+remaining elevated through the end of the reported outage.
+4.4
+Case Study: Internet Outage Detection
+To address Q3, we evaluate MuTGN on a documented Internet
+outage. On February 5, 2023, an incident affecting Italy’s largest
+Internet service provider disrupted connectivity for approximately
+38% of Italian Internet users, lasting roughly five hours from 11:00
+to 16:00 [30]. We consider the BGP-derived temporal graph studied
+in [30], covering February 3, 2023 at 00:00 to February 7, 2023 at
+23:55. The graph contains 1,439 snapshots of the AS-level Internet
+topology at five-minute intervals, each containing approximately
+80,000 nodes and 130,000 weighted links on average. This amounts
+to nearly 200 million time-stamped link observations, with highly
+heterogeneous weights ranging from 10−15 to 10−2. Details of the
+graph construction are provided in [30]. We use node degree as a
+time-varying scalar feature and do not sample negative links or
+zero-degree feature observations. We construct overlapping one-
+hour windows with a five-minute sliding step (one snapshot). To
+ensure that the outage period is excluded from training, we reserve
+the earliest 30% of windows for training and the remaining windows
+for testing. A window is labeled anomalous if it overlaps the outage
+period. The resulting test set contains 996 windows, of which 71
+are labeled anomalous.
+Figure 5 shows the time series of MuTGN’s anomaly scores on
+the test windows, with the documented outage period highlighted
+in red. It can be seen that MuTGN is clearly sensitive to the Internet
+disruption, producing its highest anomaly scores during the outage.
+In particular, it assigns its highest score to the window covering
+February 5 from 14:10 to 15:10, and sustains high anomaly scores
+in subsequent windows until the end of the outage period. It can
+also be seen that time series produces noticeable score fluctuations
+outside the reported event period. These fluctuations may reflect
+baseline BGP dynamics, other undocumented events, or false posi-
+tives. Nevertheless, MuTGN attributes the outage a peak score that
+is at least three times larger than these fluctuations, thus making
+it clearly distinguishable from such surrounding activity. Interest-
+ingly, the peak occurs with some delay relative to the reported
+outage onset. This behavior is not specific to MuTGN: a similar
+delayed peak is observed in the specialized BGP detector of [30]
+(see Figure 11 therein). As discussed in [30], this delay may reflect
+a mismatch between the actual timing of BGP anomalies and the
+outage periods reported in the literature.
+Overall, this case study demonstrates that MuTGN can also be
+effective in realistic settings beyond injected anomalies, motivating
+further research into its applicability to real-world scenarios.
+5
+Conclusion
+In this work, we introduced MuTGN, a multilinear autoencoder for
+window anomaly detection in attributed temporal graphs. MuTGN
+leverages feature-conditioned projections of the adjacency tensor
+to encode entire segments of an attributed temporal graph into com-
+pact latent core tensors, from which both the evolving topology and
+the node attributes can be reconstructed. Its design allows MuTGN
+to operate directly on highly sparse temporal graphs without re-
+quiring temporal aggregation or dense materialization of the input
+tensors, while achieving an inference time complexity that, for fixed
+architectural dimensions, is linear in the size of the input data. Our
+extensive experimental evaluation demonstrated that MuTGN is
+able to detect a broad range of window anomalies and to outperform
+existing methods in many scenarios, particularly those involving
+abnormal temporal dynamics. Furthermore, MuTGN demonstrated
+its practical relevance beyond injected anomalies by successfully
+identifying a documented Internet outage in a large-scale temporal
+graph representing the Internet at the autonomous-system level.
+The next steps involve improving MuTGN’s sensitivity to certain
+types of anomalies, such as sparsification and rewiring, which re-
+main challenging. Another promising direction is to move beyond
+window-level detection toward anomaly localization, identifying
+the subset of an anomalous window that contributes the most to
+its anomaly score.
+Acknowledgments
+This work is funded in part by the ANR (French National Agency
+of Research) through the CPJ contract of Esteban Bautista (ANR-23-
+CPJ1-0048-01) and the France 2030 Data2Laws (ANR-24-EXEN-
+0002) grants. We would like to thank Justin Loye and Romain
+Fontugne for providing access to the Internet outge data.
+References
+[1] Monika Bansal and Dolly Sharma. 2022. Density-based structural embedding for
+anomaly detection in dynamic networks. Neurocomputing 500 (2022), 724–740.
+[2] Esteban Bautista, Laurent Brisson, Cécile Bothorel, and Grégory Smits. 2024.
+MAD: Multi-Scale Anomaly Detection in Link Streams. In Proceedings of the 17th
+ACM International Conference on Web Search and Data Mining (Merida, Mexico)
+(WSDM ’24). Association for Computing Machinery, New York, NY, USA, 38–46.
+doi:10.1145/3616855.3635834
+[3] Moran Beladev, Gilad Katz, Lior Rokach, Uriel Singer, and Kira Radinsky. 2023.
+GraphERT– Transformers-based Temporal Dynamic Graph Embedding (CIKM
+’23). Association for Computing Machinery, New York, NY, USA, 68–77. doi:10.
+1145/3583780.3614899
+[4] Moran Beladev, Lior Rokach, Gilad Katz, Ido Guy, and Kira Radinsky. 2020. td-
+GraphEmbed: Temporal Dynamic Graph-Level Embedding. In Proceedings of the
+
+
+Conference’17, July 2017, Washington, DC, USA
+Rahmani et al.
+29th ACM International Conference on Information & Knowledge Management
+(Virtual Event, Ireland) (CIKM ’20). Association for Computing Machinery, New
+York, NY, USA, 55–64. doi:10.1145/3340531.3411953
+[5] Siddharth Bhatia, Rui Liu, Bryan Hooi, Minji Yoon, Kijung Shin, and Christos
+Faloutsos. 2022. Real-Time Anomaly Detection in Edge Streams. ACM Trans.
+Knowl. Discov. Data 16, 4, Article 75 (Jan. 2022), 22 pages. doi:10.1145/3494564
+[6] Apu Chakraborty, Anshul Kumar, and Gagan Raj Gupta. 2026. Flex-GAD: Flexible
+Graph Anomaly Detection. In Proceedings of the 13th ACM IKDD International
+Conference on Data Science (Pune, India) (CODS ’25). Association for Computing
+Machinery, New York, NY, USA, 115–123. doi:10.1145/3799830.3799843
+[7] Yen-Yu Chang, Pan Li, Rok Sosic, MH Afifi, Marco Schweighauser, and Jure
+Leskovec. 2021. F-fade: Frequency factorization for anomaly detection in edge
+streams. In Proceedings of the 14th ACM international conference on web search
+and data mining. 589–597.
+[8] Weilin Cong, Si Zhang, Jian Kang, Baichuan Yuan, Hao Wu, Xin Zhou, Hang-
+hang Tong, and Mehrdad Mahdavi. 2023. Do we really need complicated model
+architectures for temporal networks? International Conference on Learning Rep-
+resentations, 2023 (2023).
+[9] Dhivya Eswaran and Christos Faloutsos. 2018. Sedanspot: Detecting anomalies
+in edge streams. In 2018 IEEE International conference on data mining (ICDM).
+IEEE, 953–958.
+[10] Dhivya Eswaran, Christos Faloutsos, Sudipto Guha, and Nina Mishra. 2018. Spot-
+light: Detecting anomalies in streaming graphs. In Proceedings of the 24th ACM
+SIGKDD international conference on knowledge discovery & data mining. 1378–
+1386.
+[11] ZhengZhao Feng, Rui Wang, TianXing Wang, Mingli Song, Sai Wu, and Shuibing
+He. 2026. A Comprehensive Survey of Dynamic Graph Neural Networks: Models,
+Frameworks, Benchmarks, Experiments and Challenges. IEEE Transactions on
+Knowledge and Data Engineering 38, 1 (2026), 26–46. doi:10.1109/TKDE.2025.
+3621291
+[12] Sofia Fernandes, Hadi Fanaee-T, João Gama, Leo Tišljarić, and Tomislav Šmuc.
+2021. WINTENDED: WINdowed TENsor decomposition for Densification Event
+Detection in time-evolving networks. Mach. Learn. 112, 2 (May 2021), 459–481.
+doi:10.1007/s10994-021-05979-8
+[13] Xingzhi Guo, Baojian Zhou, and Steven Skiena. 2022. Subset Node Anomaly
+Tracking over Large Dynamic Graphs. In Proceedings of the 28th ACM SIGKDD
+Conference on Knowledge Discovery and Data Mining (KDD ’22). ACM, 475–485.
+doi:10.1145/3534678.3539389
+[14] Dun Han, Mei Sun, and Dandan Li. 2015. Epidemic process on activity-driven
+modular networks. Physica A: Statistical Mechanics and its Applications 432 (2015),
+354–362. doi:10.1016/j.physa.2015.03.062
+[15] Shenyang Huang, Yasmeen Hitti, Guillaume Rabusseau, and Reihaneh Rabbany.
+2020. Laplacian Change Point Detection for Dynamic Graphs. In Proceedings of
+the 26th ACM SIGKDD International Conference on Knowledge Discovery &amp;
+Data Mining (KDD ’20). ACM, 349–358. doi:10.1145/3394486.3403077
+[16] Chengcheng Jia, Bo Wu, and Xiao-Ping Zhang. 2020. Dynamic spatiotemporal
+graph neural network with tensor network. arXiv preprint arXiv:2003.08729
+(2020).
+[17] Yan Jiang and Guannan Liu. 2022. Two-stage anomaly detection algorithm via
+dynamic community evolution in temporal graph. Applied Intelligence 52, 11
+(2022), 12222–12240.
+[18] Pengfei Jiao, Tianpeng Li, Yingjie Xie, Yinghui Wang, Wenjun Wang, Dongxiao
+He, and Huaming Wu. 2021. Generative evolutionary anomaly detection in
+dynamic networks. IEEE Transactions on Knowledge and Data Engineering 35, 12
+(2021), 12234–12248.
+[19] Samira Khodabandehlou and Alireza Hashemi Golpayegani. 2024. FiFrauD: unsu-
+pervised financial fraud detection in dynamic graph streams. ACM Transactions
+on Knowledge Discovery from Data 18, 5 (2024), 1–29.
+[20] Isaiah J King, Xiaokui Shu, Jiyong Jang, Kevin Eykholt, Taesung Lee, and H Howie
+Huang. 2023. EdgeTorrent: Real-time temporal graph representations for intru-
+sion detection. In Proceedings of the 26th International Symposium on Research in
+Attacks, Intrusions and Defenses. 77–91.
+[21] Danai Koutra, Evangelos E. Papalexakis, and Christos Faloutsos. 2012. TENSOR-
+SPLAT: Spotting Latent Anomalies in Time. In 2012 IEEE 12th International Confer-
+ence on Data Mining Workshops (ICDMW). 559–568. doi:10.1109/ICDMW.2012.43
+[22] Srijan Kumar, Xikun Zhang, and Jure Leskovec. 2019. Predicting dynamic em-
+bedding trajectory in temporal interaction networks. In Proceedings of the 25th
+ACM SIGKDD international conference on knowledge discovery & data mining.
+1269–1278.
+[23] Srijan Kumar, Xikun Zhang, and Jure Leskovec. 2019. Predicting dynamic em-
+bedding trajectory in temporal interaction networks. In Proceedings of the 25th
+ACM SIGKDD international conference on knowledge discovery & data mining.
+1269–1278.
+[24] Jongha Lee, Sunwoo Kim, and Kijung Shin. 2024. Slade: Detecting dynamic anom-
+alies in edge streams without labels via self-supervised learning. In Proceedings
+of the 30th ACM SIGKDD Conference on Knowledge Discovery and Data Mining.
+1506–1517.
+[25] Dimitri Leggas, Christopher Coley, and Teresa Ranadive. 2021. Knowledge-guided
+Tensor Decomposition for Baselining and Anomaly Detection. In 2021 IEEE High
+Performance Extreme Computing Conference (HPEC). IEEE, 1–7.
+[26] Jie Liu, Jiamou Liu, Kaiqi Zhao, and Wu Chen. 2025. COMEDY: Continuous-Time
+Anomalous Edge Detection in Dynamic Networks. IEEE Transactions on Network
+Science and Engineering (2025).
+[27] Jie Liu, Xuequn Shang, Xiaolin Han, Kai Zheng, and Hongzhi Yin. 2024. Detecting
+anomalies in dynamic graphs via memory enhanced normality. arXiv preprint
+arXiv:2403.09039 (2024).
+[28] Shuo Liu, Di Yao, Lanting Fang, Zhetao Li, Wenbin Li, Kaiyu Feng, Xiaowen Ji, and
+Jingping Bi. 2024. AnomalyLLM: Few-shot anomaly edge detection for dynamic
+graphs using large language models. In 2024 IEEE International Conference on
+Data Mining (ICDM). IEEE, 785–790.
+[29] Yixin Liu, Shirui Pan, Yu Guang Wang, Fei Xiong, Liang Wang, Qingfeng Chen,
+and Vincent CS Lee. 2023. Anomaly Detection in Dynamic Graphs via Trans-
+former. IEEE Transactions on Knowledge and Data Engineering 35, 12 (Dec. 2023),
+12081–12094. doi:10.1109/tkde.2021.3124061
+[30] Justin Loye, Esteban Bautista, and Romain Fontugne. 2026. When BGP Goes
+MAD: Multi-Scale Anomaly Detection in Internet Routing. In Proceedings of
+the 2026 ACM Internet Measurement Conference (Karlsruhe, Germany) (IMC ’26).
+Association for Computing Machinery, New York, NY, USA, 855–871. doi:10.
+1145/3777912.3809143
+[31] Rui Luo, Jie Bao, Hing Cheung So, Suqun Cao, and Mengqiao Xu. 2025. Graph
+online change point detection based on fréchet statistics. Neurocomputing (2025),
+131874.
+[32] Maxwell McNeil, Carolina Mattsson, Frank W Takes, and Petko Bogdanov. 2023.
+Cadence: Community-aware detection of dynamic network states. In Proceedings
+of the 2023 SIAM International Conference on Data Mining (SDM). SIAM, 1–9.
+[33] Kateryna Melnyk, Kuba Weimann, and Tim OF Conrad. 2023. Understanding
+microbiome dynamics via interpretable graph representation learning. Scientific
+Reports 13, 1 (2023), 2058.
+[34] Aldo Pareja, Giacomo Domeniconi, Jie Chen, Tengfei Ma, Toyotaro Suzumura,
+Hiroki Kanezashi, Tim Kaler, Tao Schardl, and Charles Leiserson. 2020. Evolvegcn:
+Evolving graph convolutional networks for dynamic graphs. In Proceedings of
+the AAAI conference on artificial intelligence, Vol. 34. 5363–5370.
+[35] Jitesh Shetty and Jafar Adibi. 2004. The Enron email dataset database schema and
+brief statistical report. Information sciences institute technical report, University of
+Southern California 4, 1 (2004), 120–128.
+[36] Jimeng Sun, Dacheng Tao, and Christos Faloutsos. 2006. Beyond streams and
+graphs: Dynamic tensor analysis. In KDD 2006 (Proceedings of the ACM SIGKDD
+International Conference on Knowledge Discovery and Data Mining). 374–383. KDD
+2006: 12th ACM SIGKDD International Conference on Knowledge Discovery and
+Data Mining ; Conference date: 20-08-2006 Through 23-08-2006.
+[37] Zoltán Tasnádi and Noémi Gaskó. 2022. A new type of anomaly detection prob-
+lem in dynamic graphs: An ant colony optimization approach. In International
+Conference on Bioinspired Optimization Methods and Their Applications. Springer,
+46–53.
+[38] Lili Wang, Chenghan Huang, Xinyuan Cao, Weicheng Ma, and Soroush Vosoughi.
+2023. Graph-Level Embedding for Time-Evolving Graphs. In Companion Pro-
+ceedings of the ACM Web Conference 2023 (Austin, TX, USA) (WWW ’23 Com-
+panion). Association for Computing Machinery, New York, NY, USA, 5–8.
+doi:10.1145/3543873.3587299
+[39] Kun Xie, Yudian Ouyang, Xin Wang, Gaogang Xie, Kenli Li, Wei Liang, Jiannong
+Cao, and Jigang Wen. 2023. Deep Adversarial Tensor Completion for Accu-
+rate Network Traffic Measurement. IEEE/ACM Trans. Netw. 31, 5 (Feb. 2023),
+2101–2116. doi:10.1109/TNET.2022.3233908
+[40] Da Xu, Chuanwei Ruan, Evren Korpeoglu, Sushant Kumar, and Kannan Achan.
+2020. Inductive representation learning on temporal graphs. In International
+Conference on Learning Representations.
+[41] Ming Xu, Jianping Wu, Haohan Wang, and Mengxin Cao. 2019. Anomaly De-
+tection in Road Networks Using Sliding-Window Tensor Factorization. IEEE
+Transactions on Intelligent Transportation Systems 20, 12 (2019), 4704–4713.
+doi:10.1109/TITS.2019.2941649
+[42] Minji Yoon, Bryan Hooi, Kijung Shin, and Christos Faloutsos. 2019. Fast and
+accurate anomaly detection in dynamic graphs with a two-pronged approach.
+In Proceedings of the 25th ACM SIGKDD international conference on knowledge
+discovery & data mining. 647–657.
+[43] Le Yu, Leilei Sun, Bowen Du, and Weifeng Lv. 2023. Towards better dynamic graph
+learning: New architecture and unified library. Advances in Neural Information
+Processing Systems 36 (2023), 67686–67700.
+[44] Ling Zhao, Yujiao Song, Chao Zhang, Yu Liu, Pu Wang, Tao Lin, Min Deng, and
+Haifeng Li. 2019. T-GCN: A temporal graph convolutional network for traffic
+prediction. IEEE transactions on intelligent transportation systems 21, 9 (2019),
+3848–3858.
+[45] Meng Zhao, Jiuyun Hu, Ziyue Li, Zekai Wang, and Lijun Sun. 2026. Deep tensor
+decomposition: A survey. Neurocomputing 664 (2026), 132074. doi:10.1016/j.
+neucom.2025.132074
+
+
+MuTGN: A Multilinear Tensor-based Autoencoder for Anomaly Detection in Temporal Graphs
+Conference’17, July 2017, Washington, DC, USA
+[46] Xusheng Zhao, Qiong Dai, Jia Wu, Hao Peng, Mingsheng Liu, Xu Bai, Jianlong
+Tan, Senzhang Wang, and Philip S. Yu. 2023. Multi-View Tensor Graph Neural
+Networks Through Reinforced Aggregation. IEEE Trans. on Knowl. and Data Eng.
+35, 4 (April 2023), 4077–4091. doi:10.1109/TKDE.2022.3142179
+[47] Junjing Zheng, Chengliang Song, Weidong Jiang, and Xinyu Zhang. 2025. Mode-
+Aware Non-Linear Tucker Autoencoder for Tensor-based Unsupervised Learning.
+arXiv preprint arXiv:2508.06784 (2025).
+[48] Yifan Zhu, Fangpeng Cong, Dan Zhang, Wenwen Gong, Qika Lin, Wenzheng Feng,
+Yuxiao Dong, and Jie Tang. 2023. Wingnn: Dynamic graph neural networks with
+random gradient aggregation window. In Proceedings of the 29th ACM SIGKDD
+conference on knowledge discovery and data mining. 3650–3662.
+A
+Complexity Analysis
+A.1
+Proof of Proposition 1
+Proof. We tackle the proof by first establishing the complexity
+of the embedding and encoder, then by analyzing the complexity
+of the deep layers, and lastly the complexity of the decoders.
+Embeddings and encoder. In the embedding module, the fea-
+ture vector projection from 𝐹to 𝑚4 dimensions has an asymptotic
+cost of O(𝑀𝑥𝐹𝑚4). The aggregation of these vectors involves a cost
+O(𝑀𝑥𝑅𝑚4) and the addition of bias terms along with the normal-
+ization step has a cost of O((𝑁+ 𝐾)𝑅𝑚4). Therefore, the cost of
+the node and time embeddings is:
+Cembeddings = O
+
+𝑀𝑥𝑚4(𝐹+ 𝑅) + (𝑁+ 𝐾)𝑅𝑚4
+
+(38)
+The encoder can be efficiently evaluated by first contracting the
+adjacency tensor via the embedding tensors, producing
+𝛼[𝑎,𝑏,𝑐,𝑑] =
+∑︁
+(𝑢,𝑣,𝑘)∈EW
+A[𝑢, 𝑣,𝑘]E𝑛[𝑢,𝑎,𝑑]E𝑛[𝑣,𝑏,𝑑]E𝑡[𝑘,𝑐,𝑑]
+(39)
+where 𝛼∈R𝑅×𝑅×𝑅×𝑚4 is an intermediate representation whose
+computation has cost O(𝑀𝐴𝑅3𝑚4). The mapping from 𝛼to H (0)
+involves the application of the filter matrices Q1, Q2, Q3 whose
+cost is O(𝑚4(𝑚1𝑅3 + 𝑚1𝑚2𝑅2 + 𝑚1𝑚2𝑚3𝑅)) if they are applied
+sequentially. Lastly, the LayerNorm and activation function involve
+a cost of O(𝑚1𝑚2𝑚3𝑚4). Thus, the total cost of the encoder is:
+Cencoder = O
+
+𝑀𝐴𝑚4𝑅3
++ 𝑚4(𝑚1𝑅3 + 𝑚1𝑚2𝑅2 + 𝑚1𝑚2𝑚3𝑅)
++ 𝑚1𝑚2𝑚3𝑚4
+
+(40)
+Deep layers. Each quadrilinear layer involves four mode-wise
+matrix products between the core tensor and projection matrices.
+If the projection matrices are applied succesively, the cost of the
+quadrilinear transform is O(Î4
+𝑖=1 𝑚𝑖
+Í4
+𝑗=1 𝑚𝑗). The cost of the acti-
+vation function, biases and residual connections are O(Î4
+𝑖=1 𝑚𝑖),
+which get dominated by the quadrilear operation. The total cost
+over 𝐿deep layers is therefore:
+Clayers = O
+
+𝐿𝑚1𝑚2𝑚3𝑚4(𝑚1 + 𝑚2 + 𝑚3 + 𝑚4)
+
+(41)
+Decoders. The output of the topology decoder can be efficiently
+computed by projecting H (𝐿) into an intermediate representa-
+tion 𝛼′ ∈R𝑅×𝑅×𝑅×𝑚4 via the application of the filtering matrices
+W1, W2, W3. If the mode-wise products are applied succesively,
+the total cost of computing 𝛼′ is O(𝑚4(𝑚1𝑚2𝑚3𝑅+ 𝑚1𝑚2𝑅2 +
+𝑚1𝑅3)). For a given triplet (𝑢, 𝑣,𝑘), the cost of computing Y[𝑢, 𝑣,𝑘, :
+] through slice-wise projections of 𝛼′ via E𝑛and E𝑡is O(𝑚4𝑅3).
+Mapping Y[𝑢, 𝑣,𝑘, :] to b
+A[𝑢, 𝑣,𝑘] costs O(𝑚4), which is domi-
+nated by the computation of Y[𝑢, 𝑣,𝑘, :]. Under the assumption
+that |S𝐴| = (1+𝑐)𝑀𝐴, the cost of decoding all edges in the topology
+evaluation set is therefore:
+CA-decoder = O
+
+𝑀𝐴𝑚4𝑅3 +𝑚4(𝑚1𝑚2𝑚3𝑅+𝑚1𝑚2𝑅2 +𝑚1𝑅3)
+
+(42)
+The feature decoder can be computed following the same steps,
+using independent projection tensors and filtering matrices with
+the same dimensions as those of the topology decoder. The main
+difference is that, for a given node-time pair (𝑢,𝑘), the feature
+decoder maps the latent F [𝑢,𝑘, :] to an 𝐹dimensional vector. This
+operation cannot be established as dominated by the computation
+of F [𝑢,𝑘, :] and thus adds a cost of O(𝑚4𝐹). This implies that the
+cost of decoding all node-time paris in the feature evaluation set is:
+CX-decoder = O
+
+𝑀𝑋𝑚4(𝑅3 + 𝐹) +𝑚4(𝑚1𝑚2𝑚3𝑅+𝑚1𝑚2𝑅2 +𝑚1𝑅3)
+
+(43)
+Computing the reconstruction losses over the evaluation sets adds
+a cost of O(𝑀𝐴+ 𝑀𝑋𝐹), which is dominated by the decoder costs.
+Moreover, since the reference histories have fixed lengths, comput-
+ing the modified Z-scores and their maximum takes constant time.
+Therefore, the complexity bound follows by summing the costs in
+Eqs. (38), (40), (41), (42), and (43), and absorbing constant factors.
+□
+A.2
+Proof of Corollary 1
+Proof. Note that when 𝐹, 𝑅, 𝐿and the latent core dimensions
+(𝑚1, ..., 𝑚4) are fixed, all the factors involving these quantities in
+Eq. (35) become constants. Thus, asymptotically, the complexity is
+O(𝑁+ 𝐾+ 𝑀𝐴+ 𝑀𝑋)
+(44)
+□
+B
+Attack Descriptions
+Detailed definitions of our attacks are given below. Their imple-
+mentation is available in the code repository.
+• Time shuffling. We identify distinct source-destination node
+pairs with recorded interactions within the attacked window
+and randomly select a fraction of such pairs. We then generate a
+random permutation of the 𝐾window timestamps and apply it to
+every edge event associated with a selected pair. The same permu-
+tation is used for all selected pairs, while the source, destination,
+and weight of each event remain unchanged.
+• Time shift. We randomly select a fraction of distinct source-
+destination node pairs with recorded interactions within the
+attacked window. The timestamps of all edge events associated
+with these pairs are circularly shifted by a fixed offset within
+the window. Events shifted beyond the end of the window wrap
+around to its beginning. The source, destination, and weight of
+each event remain unchanged.
+• Link persistence. We randomly select a fraction of the edge
+events in the attacked window. For each selected event, we extend
+the edge’s presence over subsequent timestamps, up to a specified
+duration. This is achieved by inserting additional occurrences of
+the same edge at consecutive timestamps, up to the persistence
+limit. The added edges preserve the weight of the selected edge.
+
+
+Conference’17, July 2017, Washington, DC, USA
+Rahmani et al.
+Table 4: Attack intensities. The five perturbation fractions correspond to the five attacked windows, in chronological order. Fractions are
+expressed as percentages, while temporal shifts and persistence durations are expressed in timestamp units.
+Attack
+Dataset(s)
+Perturbation fractions (%)
+Time shift
+Persistence duration
+Time shuffling
+Synthetic
+10, 10, 10, 20, 20
+–
+–
+Wikipedia, Reddit, MOOC
+10, 20, 30, 40, 50
+–
+–
+LastFM, Enron
+10, 20, 30, 40, 50
+–
+–
+Time shift
+Synthetic
+10, 10, 10, 20, 20
+10
+–
+Wikipedia, Reddit, MOOC
+10, 20, 30, 40, 50
+30
+–
+LastFM, Enron
+10, 20, 30, 40, 50
+1800
+–
+Link persistence
+Synthetic
+10, 10, 10, 20, 20
+–
+5
+Wikipedia, Reddit, MOOC
+10, 20, 30, 40, 50
+–
+5
+LastFM, Enron
+10, 20, 30, 40, 50
+–
+5
+Uniform densification
+Synthetic
+10, 10, 10, 20, 20
+–
+–
+Wikipedia, Reddit, MOOC
+10, 20, 30, 40, 50
+–
+–
+LastFM, Enron
+10, 20, 30, 40, 50
+–
+–
+Structured densification
+Synthetic
+10, 10, 10, 20, 20
+–
+–
+Wikipedia, Reddit, MOOC
+10, 20, 30, 40, 50
+–
+–
+LastFM, Enron
+10, 20, 30, 40, 50
+–
+–
+Sparsification
+Synthetic
+10, 10, 10, 20, 20
+–
+–
+Wikipedia, Reddit, MOOC
+10, 20, 30, 40, 50
+–
+–
+LastFM, Enron
+10, 20, 30, 40, 50
+–
+–
+Rewiring
+Synthetic
+10, 10, 10, 20, 20
+–
+–
+Wikipedia, Reddit, MOOC
+10, 20, 30, 40, 50
+–
+–
+LastFM, Enron
+10, 20, 30, 40, 50
+–
+–
+T-ID swap
+Synthetic
+10, 10, 10, 20, 20
+–
+–
+Wikipedia, Reddit, MOOC
+10, 20, 30, 40, 50
+–
+–
+LastFM, Enron
+10, 20, 30, 40, 50
+–
+–
+Feature shuffling
+Synthetic
+10, 10, 10, 20, 20
+–
+–
+Wikipedia, Reddit, MOOC
+10, 20, 30, 40, 50
+–
+–
+LastFM, Enron
+10, 20, 30, 40, 50
+–
+–
+Feature shift
+Synthetic
+10, 10, 10, 20, 20
+10
+–
+Wikipedia, Reddit, MOOC
+10, 20, 30, 40, 50
+30
+–
+LastFM, Enron
+10, 20, 30, 40, 50
+1800
+–
+F-ID swap
+Synthetic
+10, 10, 10, 20, 20
+–
+–
+Wikipedia, Reddit, MOOC
+10, 20, 30, 40, 50
+–
+–
+LastFM, Enron
+10, 20, 30, 40, 50
+–
+–
+Existing occurrences are not duplicated, and no events are added
+beyond the end of the attacked window.
+• Uniform densification. We identify the sets of source and des-
+tination nodes based on activity up to and including the attacked
+window, and generate additional edges by independently sam-
+pling source and destination nodes uniformly from their respec-
+tive sets. Each new edge is assigned a timestamp sampled uni-
+formly within the window. The densification amount is specified
+as a fraction of the original number of edge events in the window.
+Collisions with existing edge events are avoided. New events are
+assigned the mean edge weight of the attacked window.
+• Structured densification. We identify source-destination node
+pairs with recorded interactions within the attacked window,
+and generate additional edges by sampling uniformly from these
+pairs. Each new edge is assigned a timestamp sampled uniformly
+within the window. The densification amount is specified as a
+fraction of the original number of edge events in the window.
+Collisions with existing edge events are avoided. New events are
+assigned the mean edge weight of the attacked window.
+• Sparsification. We randomly select a fraction of the edge events
+in the attacked window, uniformly and without replacement, and
+remove them from the edge list. The remaining events are left
+unchanged.
+• Rewiring. We randomly select a fraction of the edge events
+in the attacked window. For each selected event, we replace
+its destination with a node sampled uniformly from the set of
+destination nodes observed in the dataset. The source, timestamp,
+and weight remain unchanged. Collisions with original edges or
+already rewired ones are avoided.
+• T-ID swap. We randomly select a fraction of the nodes with
+activity in the attacked window and organize them into pairs.
+For each pair of nodes, their identifiers are exchanged in every
+edge event within the window, regardless of whether they appear
+as sources or destinations. The timestamps and weights of edges
+remain unchanged.
+• Feature shuffling. We randomly select a fraction of the nodes
+having feature observations in the attacked window. We then
+generate a random permutation of the 𝐾window timestamps and
+
+
+MuTGN: A Multilinear Tensor-based Autoencoder for Anomaly Detection in Temporal Graphs
+Conference’17, July 2017, Washington, DC, USA
+apply it to all feature observations associated with the selected
+nodes. The same permutation is used for all selected nodes. Node
+identifiers and feature vectors remain unchanged.
+• Feature shift. We randomly select a fraction of the nodes having
+feature observations in the attacked window. The timestamps of
+their feature observations are circularly shifted by a fixed offset,
+wrapping around at the window boundaries. Node identifiers
+and feature vectors remain unchanged.
+• F-ID swap. We randomly select a fraction of the nodes having
+feature observations in the attacked window and organize them
+into pairs. For each pair, we exchange their identifiers in all fea-
+ture observations associated with either node within the window.
+Consequently, each node receives the feature observations orig-
+inally associated with the other, while timestamps and feature
+vector values remain unchanged.
+We recall that, for each dataset, we randomly select 5 test win-
+dows and attack them. The same attack is applied to all windows,
+with varying perturbation intensities. The selected windows do not
+vary accross attack scenarios. The perturbation intensities for each
+scenario and dataset are reported in Table 4.
+C
+Negative Sampling
+Detailed descriptions of our negative sampling strategies are given
+below. Their implementation is available in the code repository.
+• Current-window interactions. We identify the set of distinct
+source-destination node pairs with recorded interactions within
+the current window. From this set, we sample pairs with proba-
+bilities proportional to the sum of their observed edge weights
+within the window. For a selected pair, we sample a timestamp
+uniformly among those at which no interaction is recorded be-
+tween the two nodes. This mechanism produces negative samples
+for node pairs that interact within the current window, but not
+at the sampled timestamps. These negative samples complement
+positive ones by representing times at which active node pairs
+do not interact.
+• Historical interactions. We maintain a bounded collection of
+distinct source-destination node pairs observed in preceding win-
+dows, retaining those with the largest maximum recorded edge
+weights. We sample pairs from this collection with probabilities
+proportional to their maximum observed edge weights. For a se-
+lected pair, we sample a timestamp with probability proportional
+to the historical edge activity at the corresponding timestamp
+position within the window. Collisions with existing edge events
+are avoided. These negative samples complement positive ones
+by representing missing edges between historically observed
+node pairs at historically active timestamp positions.
+• Source-destination population sampling. We identify the sets
+of nodes appearing as sources and destinations in the dataset.
+We independently sample a source and a destination uniformly
+from their respective sets, and assign a timestamp sampled uni-
+formly within the current window. Collisions with existing edge
+events are avoided. These negative samples complement posi-
+tive ones by representing absent interactions between plausible
+source-destination node pairs, including pairs with no previously
+recorded interactions.
+We conclude this section by noting that the three negative sam-
+pling mechanisms contribute equally to the number of negative
+samples. Moreover, we stress that negative sampling is performed
+after anomaly injection, using the resulting adjacency tensors. Con-
+sequently, edge events removed by sparsification become eligible
+for negative sampling, although their selection is not guaranteed.
+D
+Model Selection
+D.1
+Hyperparameter search.
+MuTGN is selected using the following procedure. Firstly, we ex-
+plore the configuration space by progressively increasing model
+flexibility, using a fixed random seed of 42 for training. The two
+configurations achieving the lowest validation losses are shortlisted
+and subsequently retrained using five random seeds: 42, 123, 456,
+789, and 2026. We select the configuration achieving the lowest
+mean validation loss across these runs. The fine-tuning learning
+rate and fine-tuning steps are then calibrated using the seed achiev-
+ing the lowest validation loss, following the procedure described
+in Section 3.4.2. For the baselines, we explore method-specific hy-
+perparameter grids and retain the configuration maximizing the
+macro ROC AUC across the eight topology anomaly types for each
+dataset. Table 5 reports the configurations retained for each method
+and dataset. The hyperparameters tuned for each method and their
+explored spaces are detailed below.
+• MuTGN. For each dataset, we explore the cartesian product be-
+tween 𝑅∈{2, 4, 8} and five configurations of (𝐿,𝑚1,𝑚2,𝑚3,𝑚4),
+given as follows: (i) Synthetic: (2, 4, 4, 4, 1), (2, 8, 8, 8, 1), (2, 8, 8,
+8, 2), (2, 16, 16, 16, 2), and (3, 8, 8, 8, 2); (ii) Wikipedia and Reddit:
+(2, 8, 8, 8, 32), (2, 16, 16, 16, 32), (2, 16, 16, 16, 64), (2, 64, 64, 16,
+16), and (3, 16, 16, 16, 64); (iii) MOOC: (2, 4, 4, 4, 2), (2, 8, 8, 8, 2),
+(2, 16, 16, 16, 2), (2, 32, 32, 16, 2), and (3,16,16,16,2); (iv) LastFM
+and Enron: (2, 4, 4, 4, 1), (2, 8, 8, 8, 1), (2, 16, 16, 16, 1), (2, 8, 8, 64,
+1), and (3, 8, 8, 64, 1). For the Internet Outage we explored the
+cartiesan product between 𝑅∈{2, 4} and (2, 4, 4, 4, 1), (2, 8, 8,
+8, 1) for seeds 42 and 123 and reported the configuration with
+smallest validation loss, with no fine-tuning steps.
+• DTA. We tune the dimensionality 𝑅of the low-rank tensor ap-
+proximation over the following values: (i) Synthetic: 𝑅∈{2, 4, 8,
+16, 32, 64, 128, 256}; (ii) Wikipedia, Reddit, and MOOC: 𝑅∈{8, 16,
+32}; (iii) LastFM and Enron: 𝑅∈{2, 4, 8}.
+• WINTENDED. We tune the dimensionality 𝑅of the low-rank
+tensor approximation over the following values: (i) Synthetic,
+Wikipedia, Reddit, and MOOC: 𝑅∈{2, 4, 8, 16, 32}; (ii) LastFM and
+Enron: 𝑅∈{2, 4, 8}.
+• SWTF. We tune the number of temporal folds 𝐹and the de-
+composition ranks (𝑅1, 𝑅2, 𝑅3). We explore the Cartesian product
+between (𝐹, 𝑅3) ∈{(1, 1), (2, 1), (4, 1), (4, 2)} and the following
+dataset-dependent values of (𝑅1, 𝑅2): (i) Wikipedia, Reddit, MOOC,
+LastFM, and Enron: {(2, 2), (2, 4), (4, 2), (4, 4), (4, 8), (8, 4), (8, 8), (8,
+16), (16, 8), (16, 16), (16, 32), (32, 2), (32, 16), (32, 32)}; (ii) Synthetic:
+{(2, 2), (2, 4), (4, 2), (4, 4), (4, 8), (8, 4), (8, 8), (8, 16), (16, 8), (16, 16),
+(16, 32), (32, 16), (32, 32), (32, 64), (64, 2), (64, 32), (64, 64)}.
+• LAD. We tune the number of retained singular values 𝑖max and
+the lengths of the short-term and long-term historical windows,
+𝑤𝑠and𝑤𝑙, respectively, measured in graph snapshots. We explore
+
+
+Conference’17, July 2017, Washington, DC, USA
+Rahmani et al.
+Table 5: Retained hyperparameter configurations for MuTGN and the baselines on each dataset. Notation: MuTGN: (𝑅, 𝐿;𝑚1,𝑚2,𝑚3,𝑚4;𝜂ft,𝑠ft),
+where 𝜂ft and 𝑠ft denote the fine-tuning learning rate and number of steps; DTA and WINTENDED: decomposition rank; SWTF: (𝐹, 𝑅1, 𝑅2, 𝑅3);
+LAD: (𝑖max, 𝑤𝑠, 𝑤𝑙); MAD: maximum context length; DynAnom: personalized PageRank parameter 𝛼.
+Dataset
+MuTGN
+DTA
+WINTENDED
+SWTF
+LAD
+MAD
+DynAnom
+Synthetic
+(8, 2; 16, 16, 16, 2; 0, 0)
+64
+2
+(1, 8, 4, 1)
+(2, 10, 40)
+30
+0.15
+Wikipedia
+(8, 2; 64, 64, 16, 16; 10−4, 1)
+32
+4
+(2, 32, 32, 1)
+(2, 10, 40)
+30
+0.85
+Reddit
+(8, 2; 16, 16, 16, 64; 10−6, 1)
+32
+2
+(2, 2, 2, 1)
+(16, 5, 20)
+30
+0.85
+MOOC
+(8, 2; 32, 32, 16, 2; 10−4, 1)
+32
+8
+(4, 2, 2, 2)
+(16, 15, 60)
+30
+0.15
+LastFM
+(8, 3; 8, 8, 64, 1; 10−5, 5)
+8
+2
+(4, 4, 2, 2)
+(4, 5, 20)
+30
+0.15
+Enron
+(8, 2; 8, 8, 64, 1; 10−4, 5)
+8
+2
+(2, 32, 32, 1)
+(16, 5, 20)
+30
+0.15
+the Cartesian product between 𝑖max ∈{2, 4, 8, 16} and (𝑤𝑠,𝑤𝑙) ∈
+{(5, 20), (10, 40), (15, 60), (20, 80)} for all datasets.
+• MAD. This method automatically selects the optimal context
+length given a user-defined upper bound. We set the maximum
+context length to 30 snapshots (representing aggregated win-
+dows) for all datasets.
+• DynAnom. We tune the personalized PageRank parameter 𝛼
+over the following values: 𝛼∈{0.15, 0.5, 0.85} for all datasets.
+D.2
+Implementation details
+We use the authors’ implementations of LAD, MAD, and DynAnom,
+and our own implementations of DTA, WINTENDED, and SWTF.
+To obtain window-level anomaly scores, we made the following
+implementation choices and adaptations.
+• DTA. We learn the projection matrices incrementally from nor-
+mal training windows and keep them fixed during testing, using
+the same decomposition rank across the three tensor modes. We
+use the normalized squared reconstruction error as the anomaly
+score.
+• WINTENDED. We follow the algorithm described in the orig-
+inal paper up to the computation of the three graph statistics
+for each candidate anomalous subgraph. The original method
+uses these statistics to verify anomaly candidates through binary
+decisions. Instead, we use them to produce a continuous anomaly
+score by summing the squared deviations of these statistics from
+their respective means, normalized by their variances over the
+remaining timestamps. We use the maximum score produced by
+a candidate as the anomaly score of the window.
+• SWTF. We follow the algorithm described in the paper by reorga-
+nizing the window adjacency tensor into an edge-by-time-by-fold
+tensor. For each window, we fully estimate the projection ma-
+trices via HOSVD rather than updating previous estimates via
+Bi-SVD. While the original method associates mode-wise errors
+with different anomaly classes, we produce a single score by
+squaring the normalized reconstruction error of the joint recon-
+struction (see Eq. (5) in [41]).
+• LAD. We use the authors’ code with the difference=False
+flag. To handle empty graphs, we added two missing safeguards:
+assigning zero singular values when the graph Laplacian is zero,
+and setting the cosine similarity to 1 when either spectrum has
+negligible norm.
+• MAD. We use the authors’ graph anomaly detection branch of
+their code.
+• DynAnom. We use the authors’ graph anomaly detection branch
+of their code with the track_mode=all flag. Among the proposed
+anomaly scores, we use 𝐿2-based sum scores.
+E
+Synthetic Data Generation
+Our generator is based on an extension of the modular activity-
+driven model of [14]. The original model assigns a potential to each
+node for initiating interactions, with a community-based bias in
+the selected destination nodes. We extend it to incorporate periodic
+high-activity and low-activity cycles, heterogeneous community
+sizes, and time-varying node features. The specific configuration
+used for our experiments is given in Table 6.
+In particular, we generate 𝑁nodes partitioned into communities
+of heterogeneous sizes. These sizes are drawn from a truncated
+discrete power-law distribution, 𝑃(𝑠) ∝𝑠−𝜔, with 𝑠∈[𝑠min,𝑠max],
+where any remaining group of nodes of size smaller than 𝑠min is
+merged into the last community. Each node 𝑢receives its own
+activity potential 𝑎𝑢, sampled from a truncated continuous power-
+law distribution, 𝑝(𝑎) ∝𝑎−𝛾, with 𝑎∈[𝑎min,𝑎max]. By letting ℓ
+denote a low-activity factor and ℎa high-activity factor, at each
+timestamp 𝑡, a node 𝑢becomes active with probability 𝑝𝑢(𝑡) =
+min{1,𝑎𝑢𝑐(𝑡)}, where 𝑐(𝑡) = ℓ+ ℎ−ℓ
+2
+h
+1 + sin
+
+2𝜋(𝑡+𝜙)
+𝑃
+i
+introduces
+cyclic activity fluctuations with period 𝑃and phase 𝜙. Once active,
+a node draws 𝑚outgoing interactions from a Poisson distribution
+with mean 𝜆𝑚. Each interaction is directed towards a node within
+the same community with probability 𝜇, or a node outside the
+community with probability 1 −𝜇. The specific destination node
+is sampled with probability proportional to its associated activity
+potential within the selected group.
+Each node is associated with a three-dimensional feature vector.
+The first feature consists of a periodic time-series with autoregres-
+sive noise of order one:
+𝑥(𝑢,𝑡)[1] = 𝑞𝑎𝑢
+1 + sin(2𝜋(𝑡+ 𝜙𝑓)/𝑃𝑓)
+2
++ 𝜖𝑢,𝑡,
+(45)
+where 𝑃𝑓and 𝜙𝑓control the feature’s periodicity and phase, 𝑞
+controls the signal-to-noise ratio, and the autoregressive noise is
+given as 𝜖𝑢,𝑡= 0.7𝜖𝑢,𝑡−1 + 𝜂𝑢,𝑡, where 𝜂𝑢,𝑡∼N (0, (𝑎𝑢/𝑞)2). The
+second feature is a time-series that fluctuates around a community-
+shared baseline. It corresponds to a mean-reverting process:
+𝑥(𝑢,𝑡)[2] = (1 −𝜅)𝑥(𝑢,𝑡−1)[2] + 𝜅𝑏𝑢+ 𝜁𝑢,𝑡,
+(46)
+
+
+MuTGN: A Multilinear Tensor-based Autoencoder for Anomaly Detection in Temporal Graphs
+Conference’17, July 2017, Washington, DC, USA
+Table 6: Synthetic data generation parameters.
+Parameter
+Value
+Random seed
+42
+Number of nodes 𝑁
+1000
+Number of timestamps 𝑇
+900000
+Community size range [𝑠min,𝑠max]
+[20, 50]
+Community size exponent 𝜔
+3
+Node activity range [𝑎min,𝑎max]
+[10−3, 1]
+Node activity exponent 𝛾
+3
+Intra-community probability 𝜇
+0.85
+Mean active node interactions 𝜆𝑚
+1
+Activity period 𝑃
+600
+Activity phase 𝜙
+0
+Activity scaling range [ℓ,ℎ]
+[10−3, 1]
+Signal-to-noise parameter 𝑞
+8
+Mean-reversion factor 𝜅
+0.9
+Feature period 𝑃𝑓
+600
+Feature phase 𝜙𝑓
+0
+where 𝑏𝑢denotes the baseline value shared by nodes belonging to
+the same community. It is sampled independently for each commu-
+nity from N (0,𝐶), with 𝐶being the number of communities. The
+first term above therefore controls the smoothness of the temporal
+transition, while the second term enforces a return to the baseline
+value. The last term is distributed as 𝜁𝑢,𝑡∼N (0, (𝑎2
+𝑢𝑏2
+𝑢/𝑞2)) and in-
+troduces random fluctuations. The third feature is the instantaneous
+total degree:
+𝑥(𝑢,𝑡)[3] = 𝑑in
+𝑡(𝑢) + 𝑑out
+𝑡
+(𝑢).
+(47)
+We sample the feature vectors at timestamps when a node has at
+least one outgoing interaction.
+F
+Detailed Performance Tables
+Tables 7 and 8 report the performance of MuTGN and the baselines
+across datasets and anomaly types, measured by ROC AUC and PR
+AUC, respectively.
+G
+Detailed Ablation Tables
+Tables 9 and 10 report the performance of MuTGN and the vari-
+ants used in the ablation study across datasets and anomaly types,
+measured by ROC AUC and PR AUC, respectively.
+Received 20 February 2007; revised 12 March 2009; accepted 5 June 2009
+
+
+Conference’17, July 2017, Washington, DC, USA
+Rahmani et al.
+Table 7: ROC AUC by dataset and anomaly type. MuTGN reports mean ± standard deviation over five training seeds.
+Dataset
+Anomaly
+MuTGN
+DTA
+WINTENDED
+SWTF
+LAD
+MAD
+DynAnom
+Synthetic
+Time shuffling
+1.0000 ± 0.0000
+0.5411
+0.5000
+0.7524
+0.5276
+0.6665
+0.7209
+Time shift
+1.0000 ± 0.0000
+0.5685
+0.5000
+0.6049
+0.4939
+0.6697
+0.7209
+Link persistence
+1.0000 ± 0.0000
+0.5996
+0.5000
+0.0004
+0.4467
+0.6674
+1.0000
+Uniform densification
+0.9993 ± 0.0005
+0.7007
+0.5000
+0.8238
+0.4364
+0.9978
+0.9079
+Structured densification
+0.9999 ± 0.0002
+0.6539
+0.5000
+0.7793
+0.3182
+0.6683
+0.9537
+Sparsification
+0.9012 ± 0.0214
+0.6876
+0.5000
+0.6688
+0.5106
+0.2458
+0.4454
+Rewiring
+0.7476 ± 0.0459
+0.7263
+0.5000
+0.6036
+0.7649
+0.9164
+0.7196
+T-ID swap
+0.9999 ± 0.0002
+0.5892
+0.5000
+0.5204
+0.4530
+0.9506
+0.6971
+Feature shuffling
+1.0000 ± 0.0000
+—
+—
+—
+—
+—
+—
+Feature shift
+0.9998 ± 0.0002
+—
+—
+—
+—
+—
+—
+F-ID swap
+1.0000 ± 0.0000
+—
+—
+—
+—
+—
+—
+Wikipedia
+Time shuffling
+0.7324 ± 0.0563
+0.5558
+0.5963
+0.6070
+0.6558
+0.3279
+0.3913
+Time shift
+0.9023 ± 0.0226
+0.5558
+0.4963
+0.6430
+0.6558
+0.3261
+0.3913
+Link persistence
+0.9944 ± 0.0047
+0.5558
+0.4963
+0.6316
+0.5499
+0.3268
+0.5186
+Uniform densification
+0.8979 ± 0.0225
+0.5558
+0.4963
+0.6725
+0.6558
+0.9273
+0.9694
+Structured densification
+0.8641 ± 0.0296
+0.5558
+0.4963
+0.6561
+0.4936
+0.3295
+0.4090
+Sparsification
+0.6226 ± 0.0692
+0.5558
+0.5963
+0.5280
+0.5595
+0.1274
+0.1426
+Rewiring
+0.5892 ± 0.0480
+0.5558
+0.4963
+0.6946
+0.6948
+0.8396
+0.4691
+T-ID swap
+0.6772 ± 0.0522
+0.4558
+0.4963
+0.6711
+0.6558
+0.5759
+0.3562
+Feature shuffling
+0.7209 ± 0.0414
+—
+—
+—
+—
+—
+—
+Feature shift
+0.7146 ± 0.0547
+—
+—
+—
+—
+—
+—
+F-ID swap
+0.6000 ± 0.0597
+—
+—
+—
+—
+—
+—
+Reddit
+Time shuffling
+0.9999 ± 0.0001
+0.4661
+0.5000
+0.6254
+0.5627
+0.6934
+0.7261
+Time shift
+0.9999 ± 0.0001
+0.4058
+0.5000
+0.6756
+0.5633
+0.6943
+0.7261
+Link persistence
+1.0000 ± 0.0000
+0.4285
+0.5000
+0.4639
+0.6840
+0.6945
+0.8468
+Uniform densification
+1.0000 ± 0.0000
+0.4226
+0.5000
+0.8240
+0.5897
+0.9121
+0.9402
+Structured densification
+1.0000 ± 0.0000
+0.4018
+0.5000
+0.7892
+0.6214
+0.6943
+0.8343
+Sparsification
+0.7035 ± 0.0241
+0.4966
+0.5000
+0.7375
+0.4343
+0.2852
+0.3766
+Rewiring
+0.9699 ± 0.0083
+0.6415
+0.5000
+0.6466
+0.7279
+0.8541
+0.7289
+T-ID swap
+0.9999 ± 0.0001
+0.3987
+0.5000
+0.7536
+0.5636
+0.8738
+0.8355
+Feature shuffling
+0.9996 ± 0.0003
+—
+—
+—
+—
+—
+—
+Feature shift
+0.9998 ± 0.0004
+—
+—
+—
+—
+—
+—
+F-ID swap
+0.9999 ± 0.0003
+—
+—
+—
+—
+—
+—
+MOOC
+Time shuffling
+0.7916 ± 0.0122
+0.4794
+0.6891
+0.4226
+0.6899
+0.2710
+0.2637
+Time shift
+0.7830 ± 0.0124
+0.4794
+0.6891
+0.3852
+0.6899
+0.2698
+0.2637
+Link persistence
+0.8416 ± 0.0027
+0.4794
+0.6251
+0.2515
+0.6944
+0.2681
+0.3319
+Uniform densification
+0.7996 ± 0.0055
+0.4794
+0.5896
+0.4798
+0.6163
+0.3533
+0.3916
+Structured densification
+0.8048 ± 0.0061
+0.4794
+0.6473
+0.4550
+0.7173
+0.2689
+0.3138
+Sparsification
+0.6855 ± 0.0215
+0.1365
+0.3907
+0.2180
+0.1599
+0.1621
+0.1933
+Rewiring
+0.7552 ± 0.0742
+0.4794
+0.6891
+0.3432
+0.6870
+0.2851
+0.2645
+T-ID swap
+0.4540 ± 0.0778
+0.3970
+0.6891
+0.3668
+0.6899
+0.2798
+0.4681
+Feature shuffling
+0.7259 ± 0.0776
+—
+—
+—
+—
+—
+—
+Feature shift
+0.7211 ± 0.0480
+—
+—
+—
+—
+—
+—
+F-ID swap
+0.6585 ± 0.0194
+—
+—
+—
+—
+—
+—
+LastFM
+Time shuffling
+0.9581 ± 0.0069
+0.5032
+0.5000
+0.6484
+0.6212
+0.5261
+0.4611
+Time shift
+0.9505 ± 0.0059
+0.5032
+0.5000
+0.6696
+0.6212
+0.5197
+0.4611
+Link persistence
+0.9930 ± 0.0038
+0.5032
+0.5000
+0.4675
+0.6204
+0.5291
+0.7495
+Uniform densification
+0.9165 ± 0.0120
+0.5032
+0.5000
+0.7482
+0.6166
+0.8123
+0.8306
+Structured densification
+0.9166 ± 0.0091
+0.5032
+0.5000
+0.6811
+0.5699
+0.5261
+0.6246
+Sparsification
+0.5923 ± 0.0258
+0.5032
+0.5000
+0.6369
+0.5397
+0.1902
+0.2603
+Rewiring
+0.5758 ± 0.0250
+0.5032
+0.5000
+0.7074
+0.6777
+0.7864
+0.4620
+T-ID swap
+0.6111 ± 0.0285
+0.5032
+0.5000
+0.6747
+0.6212
+0.7822
+1.0000
+Feature shuffling
+0.8545 ± 0.0058
+—
+—
+—
+—
+—
+—
+Feature shift
+0.8910 ± 0.0138
+—
+—
+—
+—
+—
+—
+F-ID swap
+0.6996 ± 0.0180
+—
+—
+—
+—
+—
+—
+Enron
+Time shuffling
+0.6285 ± 0.0205
+0.5023
+0.5579
+0.6821
+0.6533
+0.3982
+0.3905
+Time shift
+0.6865 ± 0.0138
+0.5023
+0.4526
+0.6605
+0.6379
+0.3951
+0.3905
+Link persistence
+0.7945 ± 0.0167
+0.5023
+0.4526
+0.6515
+0.6769
+0.3992
+0.4741
+Uniform densification
+0.7233 ± 0.0182
+0.5023
+0.5579
+0.7156
+0.5610
+0.5708
+0.5028
+Structured densification
+0.7390 ± 0.0119
+0.5023
+0.5472
+0.7272
+0.6523
+0.3836
+0.4197
+Sparsification
+0.4203 ± 0.0340
+0.3956
+0.4526
+0.5200
+0.5718
+0.3241
+0.3231
+Rewiring
+0.3932 ± 0.0266
+0.5023
+0.4526
+0.6787
+0.5949
+0.5182
+0.4038
+T-ID swap
+0.4547 ± 0.0568
+0.5023
+0.4526
+0.6490
+0.6477
+0.4415
+0.4095
+Feature shuffling
+0.4059 ± 0.0486
+—
+—
+—
+—
+—
+—
+Feature shift
+0.6184 ± 0.0134
+—
+—
+—
+—
+—
+—
+F-ID swap
+0.5227 ± 0.0261
+—
+—
+—
+—
+—
+—
+
+
+MuTGN: A Multilinear Tensor-based Autoencoder for Anomaly Detection in Temporal Graphs
+Conference’17, July 2017, Washington, DC, USA
+Table 8: PR AUC by dataset and anomaly type. MuTGN reports mean ± standard deviation over five training seeds.
+Dataset
+Anomaly
+MuTGN
+DTA
+WINTENDED
+SWTF
+LAD
+MAD
+DynAnom
+Synthetic
+Time shuffling
+1.0000 ± 0.0000
+0.0150
+0.0111
+0.0323
+0.0225
+0.2186
+0.0377
+Time shift
+1.0000 ± 0.0000
+0.0152
+0.0111
+0.0623
+0.0136
+0.2192
+0.0377
+Link persistence
+1.0000 ± 0.0000
+0.0170
+0.0111
+0.0067
+0.0113
+0.2187
+1.0000
+Uniform densification
+0.9555 ± 0.0290
+0.0209
+0.0111
+0.0407
+0.0121
+0.9000
+0.1040
+Structured densification
+0.9933 ± 0.0149
+0.0185
+0.0111
+0.0306
+0.0093
+0.2188
+0.1546
+Sparsification
+0.4694 ± 0.1211
+0.0201
+0.0111
+0.0349
+0.0206
+0.0105
+0.0144
+Rewiring
+0.0282 ± 0.0054
+0.0267
+0.0111
+0.0455
+0.0345
+0.3696
+0.0376
+T-ID swap
+0.9933 ± 0.0149
+0.0171
+0.0111
+0.0147
+0.0133
+0.5317
+0.0340
+Feature shuffling
+1.0000 ± 0.0000
+—
+—
+—
+—
+—
+—
+Feature shift
+0.9867 ± 0.0182
+—
+—
+—
+—
+—
+—
+F-ID swap
+1.0000 ± 0.0000
+—
+—
+—
+—
+—
+—
+Wikipedia
+Time shuffling
+0.0584 ± 0.0383
+0.0042
+0.0212
+0.0061
+0.0074
+0.0051
+0.0037
+Time shift
+0.2188 ± 0.1269
+0.0042
+0.0037
+0.0067
+0.0074
+0.0048
+0.0037
+Link persistence
+0.4419 ± 0.1606
+0.0042
+0.0037
+0.0070
+0.0057
+0.0051
+0.0067
+Uniform densification
+0.0572 ± 0.0188
+0.0042
+0.0037
+0.2066
+0.0074
+0.2234
+0.3333
+Structured densification
+0.0302 ± 0.0079
+0.0042
+0.0037
+0.0104
+0.0061
+0.0048
+0.0036
+Sparsification
+0.0504 ± 0.0870
+0.0042
+0.0212
+0.0135
+0.0061
+0.0025
+0.0025
+Rewiring
+0.0073 ± 0.0018
+0.0042
+0.0037
+0.1088
+0.0075
+0.2101
+0.0045
+T-ID swap
+0.0103 ± 0.0040
+0.0035
+0.0037
+0.0101
+0.0074
+0.2040
+0.0038
+Feature shuffling
+0.0630 ± 0.0316
+—
+—
+—
+—
+—
+—
+Feature shift
+0.0273 ± 0.0089
+—
+—
+—
+—
+—
+—
+F-ID swap
+0.0090 ± 0.0029
+—
+—
+—
+—
+—
+—
+Reddit
+Time shuffling
+0.9753 ± 0.0246
+0.0041
+0.0037
+0.0073
+0.0051
+0.0084
+0.0088
+Time shift
+0.9819 ± 0.0261
+0.0036
+0.0037
+0.0064
+0.0051
+0.0085
+0.0088
+Link persistence
+1.0000 ± 0.0000
+0.0038
+0.0037
+0.0040
+0.0545
+0.0085
+0.0273
+Uniform densification
+1.0000 ± 0.0000
+0.0037
+0.0037
+0.0115
+0.0056
+0.6099
+0.5025
+Structured densification
+1.0000 ± 0.0000
+0.0035
+0.0037
+0.0111
+0.0080
+0.0085
+0.0189
+Sparsification
+0.0096 ± 0.0007
+0.0053
+0.0037
+0.0075
+0.0047
+0.0030
+0.0034
+Rewiring
+0.6564 ± 0.0491
+0.0080
+0.0037
+0.0059
+0.0155
+0.3512
+0.0089
+T-ID swap
+0.9654 ± 0.0260
+0.0036
+0.0037
+0.0086
+0.0051
+0.4398
+0.6047
+Feature shuffling
+0.9301 ± 0.0278
+—
+—
+—
+—
+—
+—
+Feature shift
+0.9782 ± 0.0488
+—
+—
+—
+—
+—
+—
+F-ID swap
+0.9800 ± 0.0447
+—
+—
+—
+—
+—
+—
+MOOC
+Time shuffling
+0.0275 ± 0.0066
+0.0038
+0.0081
+0.0045
+0.0121
+0.0034
+0.0040
+Time shift
+0.0215 ± 0.0050
+0.0038
+0.0081
+0.0043
+0.0121
+0.0034
+0.0040
+Link persistence
+0.0891 ± 0.0125
+0.0038
+0.0058
+0.0032
+0.0123
+0.0034
+0.0159
+Uniform densification
+0.0477 ± 0.0083
+0.0038
+0.0052
+0.0048
+0.0074
+0.0077
+0.0361
+Structured densification
+0.0495 ± 0.0079
+0.0038
+0.0058
+0.0063
+0.0147
+0.0034
+0.0058
+Sparsification
+0.0495 ± 0.0124
+0.0033
+0.0039
+0.0046
+0.0036
+0.0027
+0.0044
+Rewiring
+0.0703 ± 0.0619
+0.0038
+0.0081
+0.0041
+0.0119
+0.0041
+0.0039
+T-ID swap
+0.0067 ± 0.0022
+0.0033
+0.0081
+0.0042
+0.0121
+0.0036
+0.4021
+Feature shuffling
+0.0507 ± 0.0349
+—
+—
+—
+—
+—
+—
+Feature shift
+0.1476 ± 0.1250
+—
+—
+—
+—
+—
+—
+F-ID swap
+0.1041 ± 0.0281
+—
+—
+—
+—
+—
+—
+LastFM
+Time shuffling
+0.1275 ± 0.0164
+0.0106
+0.0105
+0.0188
+0.0164
+0.0137
+0.0120
+Time shift
+0.1087 ± 0.0096
+0.0106
+0.0105
+0.0187
+0.0164
+0.0135
+0.0120
+Link persistence
+0.5331 ± 0.1128
+0.0106
+0.0105
+0.0112
+0.0157
+0.0136
+0.2932
+Uniform densification
+0.0720 ± 0.0063
+0.0106
+0.0105
+0.0258
+0.0163
+0.6404
+0.7168
+Structured densification
+0.0710 ± 0.0038
+0.0106
+0.0105
+0.0228
+0.0157
+0.0137
+0.0313
+Sparsification
+0.0150 ± 0.0008
+0.0106
+0.0105
+0.0186
+0.0138
+0.0074
+0.0080
+Rewiring
+0.0152 ± 0.0008
+0.0106
+0.0105
+0.0217
+0.0187
+0.4456
+0.0120
+T-ID swap
+0.0165 ± 0.0009
+0.0106
+0.0105
+0.0202
+0.0164
+0.4366
+1.0000
+Feature shuffling
+0.0445 ± 0.0025
+—
+—
+—
+—
+—
+—
+Feature shift
+0.0535 ± 0.0058
+—
+—
+—
+—
+—
+—
+F-ID swap
+0.0217 ± 0.0009
+—
+—
+—
+—
+—
+—
+Enron
+Time shuffling
+0.0265 ± 0.0017
+0.0129
+0.0323
+0.0286
+0.0434
+0.0119
+0.0115
+Time shift
+0.2316 ± 0.0430
+0.0129
+0.0127
+0.0244
+0.0421
+0.0119
+0.0115
+Link persistence
+0.3797 ± 0.0939
+0.0129
+0.0127
+0.0239
+0.0459
+0.0119
+0.0143
+Uniform densification
+0.1319 ± 0.0633
+0.0129
+0.0323
+0.0343
+0.0387
+0.0182
+0.0147
+Structured densification
+0.1601 ± 0.0482
+0.0129
+0.0168
+0.0382
+0.0433
+0.0117
+0.0123
+Sparsification
+0.0126 ± 0.0008
+0.0109
+0.0127
+0.0171
+0.0321
+0.0110
+0.0105
+Rewiring
+0.0119 ± 0.0006
+0.0129
+0.0127
+0.0267
+0.0422
+0.0157
+0.0117
+T-ID swap
+0.0134 ± 0.0015
+0.0129
+0.0127
+0.0231
+0.0429
+0.0132
+0.0119
+Feature shuffling
+0.0123 ± 0.0011
+—
+—
+—
+—
+—
+—
+Feature shift
+0.1049 ± 0.0157
+—
+—
+—
+—
+—
+—
+F-ID swap
+0.0216 ± 0.0113
+—
+—
+—
+—
+—
+—
+
+
+Conference’17, July 2017, Washington, DC, USA
+Rahmani et al.
+Table 9: ROC AUC by dataset and anomaly type over five training seeds.
+Dataset
+Anomaly
+MuTGN
+No LayerNorm
+No E norm.
+No E sharing
+Synthetic
+Time shuffling
+1.0000 ± 0.0000
+0.9851 ± 0.0027
+0.9878 ± 0.0095
+0.7455 ± 0.0318
+Time shift
+1.0000 ± 0.0000
+0.9815 ± 0.0049
+0.9891 ± 0.0092
+0.6592 ± 0.0979
+Link persistence
+1.0000 ± 0.0000
+1.0000 ± 0.0000
+1.0000 ± 0.0000
+0.6545 ± 0.1362
+Uniform densification
+0.9993 ± 0.0005
+0.9769 ± 0.0067
+0.9837 ± 0.0098
+0.7764 ± 0.0292
+Structured densification
+0.9999 ± 0.0002
+0.9805 ± 0.0040
+0.9855 ± 0.0087
+0.6399 ± 0.1113
+Sparsification
+0.9012 ± 0.0214
+0.8703 ± 0.0300
+0.7738 ± 0.0186
+0.8394 ± 0.0259
+Rewiring
+0.7476 ± 0.0459
+0.7147 ± 0.0592
+0.7100 ± 0.0715
+0.7961 ± 0.0262
+T-ID swap
+0.9999 ± 0.0002
+0.9827 ± 0.0073
+0.9745 ± 0.0184
+0.9077 ± 0.0355
+Feature shuffling
+1.0000 ± 0.0000
+0.9814 ± 0.0029
+0.9753 ± 0.0187
+0.7270 ± 0.0711
+Feature shift
+0.9998 ± 0.0002
+0.9727 ± 0.0047
+0.9853 ± 0.0132
+0.6425 ± 0.0706
+F-ID swap
+1.0000 ± 0.0000
+1.0000 ± 0.0000
+1.0000 ± 0.0000
+1.0000 ± 0.0000
+Wikipedia
+Time shuffling
+0.7324 ± 0.0563
+0.7682 ± 0.0440
+0.6252 ± 0.0476
+0.4221 ± 0.1615
+Time shift
+0.9023 ± 0.0226
+0.9358 ± 0.0135
+0.6991 ± 0.0247
+0.4196 ± 0.1571
+Link persistence
+0.9944 ± 0.0047
+0.9976 ± 0.0007
+0.9140 ± 0.0198
+0.3375 ± 0.0797
+Uniform densification
+0.8979 ± 0.0225
+0.9436 ± 0.0191
+0.7607 ± 0.0532
+0.5036 ± 0.0758
+Structured densification
+0.8641 ± 0.0296
+0.9270 ± 0.0191
+0.6806 ± 0.0306
+0.2886 ± 0.0966
+Sparsification
+0.6226 ± 0.0692
+0.5207 ± 0.1099
+0.4619 ± 0.1213
+0.5054 ± 0.0387
+Rewiring
+0.5892 ± 0.0480
+0.4783 ± 0.0395
+0.7451 ± 0.0628
+0.5974 ± 0.0488
+T-ID swap
+0.6772 ± 0.0522
+0.6197 ± 0.0737
+0.8140 ± 0.0393
+0.4340 ± 0.0597
+Feature shuffling
+0.7209 ± 0.0414
+0.7899 ± 0.0745
+0.8496 ± 0.0596
+0.3978 ± 0.1663
+Feature shift
+0.7146 ± 0.0547
+0.7869 ± 0.0744
+0.8605 ± 0.0629
+0.3970 ± 0.1560
+F-ID swap
+0.6000 ± 0.0597
+0.6130 ± 0.0532
+0.7678 ± 0.0428
+0.3977 ± 0.1502
+Reddit
+Time shuffling
+0.9999 ± 0.0001
+0.9999 ± 0.0002
+0.9529 ± 0.0204
+0.6551 ± 0.0205
+Time shift
+0.9999 ± 0.0001
+0.9999 ± 0.0002
+0.9541 ± 0.0192
+0.6565 ± 0.0298
+Link persistence
+1.0000 ± 0.0000
+1.0000 ± 0.0000
+0.9838 ± 0.0050
+0.7206 ± 0.0265
+Uniform densification
+1.0000 ± 0.0000
+1.0000 ± 0.0000
+0.9478 ± 0.0234
+0.7116 ± 0.0215
+Structured densification
+1.0000 ± 0.0000
+1.0000 ± 0.0000
+0.9428 ± 0.0237
+0.6489 ± 0.0160
+Sparsification
+0.7035 ± 0.0241
+0.7318 ± 0.0590
+0.6689 ± 0.0564
+0.7195 ± 0.0257
+Rewiring
+0.9699 ± 0.0083
+0.9749 ± 0.0234
+0.9410 ± 0.0282
+0.8123 ± 0.0510
+T-ID swap
+0.9999 ± 0.0001
+0.9999 ± 0.0000
+0.9696 ± 0.0113
+0.8158 ± 0.0271
+Feature shuffling
+0.9996 ± 0.0003
+0.9998 ± 0.0002
+0.9731 ± 0.0108
+0.6490 ± 0.0150
+Feature shift
+0.9998 ± 0.0004
+0.9999 ± 0.0001
+0.9727 ± 0.0098
+0.6500 ± 0.0190
+F-ID swap
+0.9999 ± 0.0003
+1.0000 ± 0.0000
+0.9679 ± 0.0116
+0.9692 ± 0.0072
+MOOC
+Time shuffling
+0.7916 ± 0.0122
+0.7755 ± 0.0049
+0.7468 ± 0.0318
+0.6165 ± 0.0160
+Time shift
+0.7830 ± 0.0124
+0.7687 ± 0.0082
+0.7569 ± 0.0301
+0.6225 ± 0.0172
+Link persistence
+0.8416 ± 0.0027
+0.8386 ± 0.0021
+0.8223 ± 0.0077
+0.5571 ± 0.0399
+Uniform densification
+0.7996 ± 0.0055
+0.7921 ± 0.0117
+0.7630 ± 0.0087
+0.5901 ± 0.0258
+Structured densification
+0.8048 ± 0.0061
+0.7931 ± 0.0079
+0.7593 ± 0.0313
+0.5807 ± 0.0126
+Sparsification
+0.6855 ± 0.0215
+0.1812 ± 0.0618
+0.7122 ± 0.0284
+0.5741 ± 0.1020
+Rewiring
+0.7552 ± 0.0742
+0.8032 ± 0.0116
+0.5534 ± 0.0932
+0.6092 ± 0.0148
+T-ID swap
+0.4540 ± 0.0778
+0.4787 ± 0.0836
+0.4898 ± 0.0903
+0.7311 ± 0.0187
+Feature shuffling
+0.7259 ± 0.0776
+0.8347 ± 0.0046
+0.5992 ± 0.0402
+0.6238 ± 0.0217
+Feature shift
+0.7211 ± 0.0480
+0.8259 ± 0.0130
+0.6357 ± 0.0607
+0.6196 ± 0.0133
+F-ID swap
+0.6585 ± 0.0194
+0.7763 ± 0.0714
+0.7363 ± 0.0688
+0.7989 ± 0.0238
+LastFM
+Time shuffling
+0.9581 ± 0.0069
+0.6640 ± 0.1741
+0.6385 ± 0.1531
+0.6067 ± 0.0599
+Time shift
+0.9505 ± 0.0059
+0.6460 ± 0.1767
+0.6261 ± 0.1671
+0.5794 ± 0.0546
+Link persistence
+0.9930 ± 0.0038
+0.6601 ± 0.1886
+0.6967 ± 0.1604
+0.5614 ± 0.0296
+Uniform densification
+0.9165 ± 0.0120
+0.7128 ± 0.1137
+0.6619 ± 0.0820
+0.6355 ± 0.0137
+Structured densification
+0.9166 ± 0.0091
+0.6225 ± 0.1665
+0.5967 ± 0.1443
+0.5641 ± 0.0458
+Sparsification
+0.5923 ± 0.0258
+0.6126 ± 0.0557
+0.5176 ± 0.0631
+0.6286 ± 0.0667
+Rewiring
+0.5758 ± 0.0250
+0.5559 ± 0.0399
+0.4769 ± 0.0436
+0.5690 ± 0.0466
+T-ID swap
+0.6111 ± 0.0285
+0.5574 ± 0.0822
+0.4605 ± 0.0260
+0.5408 ± 0.0533
+Feature shuffling
+0.8545 ± 0.0058
+0.6306 ± 0.1384
+0.6532 ± 0.0856
+0.5801 ± 0.0460
+Feature shift
+0.8910 ± 0.0138
+0.6320 ± 0.1512
+0.6594 ± 0.0854
+0.5760 ± 0.0431
+F-ID swap
+0.6996 ± 0.0180
+0.5979 ± 0.0812
+0.5054 ± 0.0831
+0.5827 ± 0.0484
+Enron
+Time shuffling
+0.6285 ± 0.0205
+0.3640 ± 0.1180
+0.5336 ± 0.0476
+0.3632 ± 0.0207
+Time shift
+0.6865 ± 0.0138
+0.4955 ± 0.1057
+0.6166 ± 0.0248
+0.3875 ± 0.0174
+Link persistence
+0.7945 ± 0.0167
+0.5512 ± 0.1411
+0.6411 ± 0.0397
+0.3169 ± 0.0163
+Uniform densification
+0.7233 ± 0.0182
+0.4577 ± 0.1343
+0.6053 ± 0.0220
+0.3842 ± 0.0108
+Structured densification
+0.7390 ± 0.0119
+0.4680 ± 0.1391
+0.6030 ± 0.0172
+0.3158 ± 0.0140
+Sparsification
+0.4203 ± 0.0340
+0.3477 ± 0.0510
+0.4587 ± 0.0266
+0.3379 ± 0.0094
+Rewiring
+0.3932 ± 0.0266
+0.3376 ± 0.0512
+0.4785 ± 0.0283
+0.4768 ± 0.0138
+T-ID swap
+0.4547 ± 0.0568
+0.3423 ± 0.0546
+0.5452 ± 0.0380
+0.4749 ± 0.0110
+Feature shuffling
+0.4059 ± 0.0486
+0.3220 ± 0.0672
+0.5302 ± 0.0548
+0.3553 ± 0.0126
+Feature shift
+0.6184 ± 0.0134
+0.4991 ± 0.0834
+0.6193 ± 0.0524
+0.3439 ± 0.0069
+F-ID swap
+0.5227 ± 0.0261
+0.4187 ± 0.0665
+0.6022 ± 0.0239
+0.4344 ± 0.0114
+
+
+MuTGN: A Multilinear Tensor-based Autoencoder for Anomaly Detection in Temporal Graphs
+Conference’17, July 2017, Washington, DC, USA
+Table 10: PR AUC by dataset and anomaly type over five training seeds.
+Dataset
+Anomaly
+MuTGN
+No LayerNorm
+No E norm.
+No E sharing
+Synthetic
+Time shuffling
+1.0000 ± 0.0000
+0.3583 ± 0.0633
+0.6168 ± 0.1587
+0.0710 ± 0.0418
+Time shift
+1.0000 ± 0.0000
+0.2863 ± 0.0604
+0.6636 ± 0.1452
+0.0371 ± 0.0401
+Link persistence
+1.0000 ± 0.0000
+1.0000 ± 0.0000
+1.0000 ± 0.0000
+0.0694 ± 0.1137
+Uniform densification
+0.9555 ± 0.0290
+0.3734 ± 0.1154
+0.6497 ± 0.1523
+0.0814 ± 0.0853
+Structured densification
+0.9933 ± 0.0149
+0.3740 ± 0.1335
+0.5486 ± 0.0959
+0.0664 ± 0.1108
+Sparsification
+0.4694 ± 0.1211
+0.3589 ± 0.0577
+0.1045 ± 0.0697
+0.4313 ± 0.0198
+Rewiring
+0.0282 ± 0.0054
+0.0298 ± 0.0063
+0.0382 ± 0.0167
+0.1312 ± 0.0337
+T-ID swap
+0.9933 ± 0.0149
+0.3411 ± 0.0860
+0.5124 ± 0.0990
+0.3623 ± 0.1341
+Feature shuffling
+1.0000 ± 0.0000
+0.3171 ± 0.0456
+0.6266 ± 0.0933
+0.0875 ± 0.0954
+Feature shift
+0.9867 ± 0.0182
+0.2458 ± 0.0407
+0.6550 ± 0.1632
+0.0324 ± 0.0311
+F-ID swap
+1.0000 ± 0.0000
+1.0000 ± 0.0000
+1.0000 ± 0.0000
+1.0000 ± 0.0000
+Wikipedia
+Time shuffling
+0.0584 ± 0.0383
+0.0887 ± 0.0489
+0.0084 ± 0.0008
+0.0040 ± 0.0013
+Time shift
+0.2188 ± 0.1269
+0.3046 ± 0.1109
+0.0101 ± 0.0016
+0.0040 ± 0.0012
+Link persistence
+0.4419 ± 0.1606
+0.5709 ± 0.1217
+0.0260 ± 0.0060
+0.0034 ± 0.0007
+Uniform densification
+0.0572 ± 0.0188
+0.0789 ± 0.0121
+0.0182 ± 0.0070
+0.0504 ± 0.0853
+Structured densification
+0.0302 ± 0.0079
+0.0603 ± 0.0135
+0.0083 ± 0.0015
+0.0042 ± 0.0030
+Sparsification
+0.0504 ± 0.0870
+0.0098 ± 0.0053
+0.0049 ± 0.0026
+0.0051 ± 0.0009
+Rewiring
+0.0073 ± 0.0018
+0.0052 ± 0.0004
+0.0105 ± 0.0034
+0.0079 ± 0.0027
+T-ID swap
+0.0103 ± 0.0040
+0.0102 ± 0.0033
+0.0144 ± 0.0047
+0.0038 ± 0.0004
+Feature shuffling
+0.0630 ± 0.0316
+0.1046 ± 0.0806
+0.0256 ± 0.0128
+0.0039 ± 0.0013
+Feature shift
+0.0273 ± 0.0089
+0.0509 ± 0.0194
+0.0274 ± 0.0119
+0.0038 ± 0.0011
+F-ID swap
+0.0090 ± 0.0029
+0.0247 ± 0.0123
+0.0160 ± 0.0054
+0.0038 ± 0.0010
+Reddit
+Time shuffling
+0.9753 ± 0.0246
+0.9772 ± 0.0313
+0.0620 ± 0.0164
+0.0072 ± 0.0005
+Time shift
+0.9819 ± 0.0261
+0.9772 ± 0.0313
+0.0645 ± 0.0176
+0.0073 ± 0.0007
+Link persistence
+1.0000 ± 0.0000
+1.0000 ± 0.0000
+0.1214 ± 0.0267
+0.0094 ± 0.0023
+Uniform densification
+1.0000 ± 0.0000
+0.9933 ± 0.0149
+0.0462 ± 0.0129
+0.0088 ± 0.0009
+Structured densification
+1.0000 ± 0.0000
+1.0000 ± 0.0000
+0.0450 ± 0.0118
+0.0072 ± 0.0005
+Sparsification
+0.0096 ± 0.0007
+0.0552 ± 0.0879
+0.0076 ± 0.0015
+0.0093 ± 0.0018
+Rewiring
+0.6564 ± 0.0491
+0.6579 ± 0.0688
+0.0439 ± 0.0126
+0.0137 ± 0.0030
+T-ID swap
+0.9654 ± 0.0260
+0.9734 ± 0.0149
+0.0777 ± 0.0258
+0.0122 ± 0.0015
+Feature shuffling
+0.9301 ± 0.0278
+0.9622 ± 0.0353
+0.0859 ± 0.0227
+0.0072 ± 0.0006
+Feature shift
+0.9782 ± 0.0488
+0.9819 ± 0.0261
+0.0812 ± 0.0198
+0.0072 ± 0.0005
+F-ID swap
+0.9800 ± 0.0447
+1.0000 ± 0.0000
+0.0740 ± 0.0211
+0.1797 ± 0.0319
+MOOC
+Time shuffling
+0.0275 ± 0.0066
+0.0177 ± 0.0021
+0.0141 ± 0.0035
+0.0633 ± 0.0823
+Time shift
+0.0215 ± 0.0050
+0.0162 ± 0.0042
+0.0162 ± 0.0035
+0.0677 ± 0.0821
+Link persistence
+0.0891 ± 0.0125
+0.0763 ± 0.0073
+0.0406 ± 0.0080
+0.0155 ± 0.0178
+Uniform densification
+0.0477 ± 0.0083
+0.0350 ± 0.0065
+0.0194 ± 0.0048
+0.0119 ± 0.0040
+Structured densification
+0.0495 ± 0.0079
+0.0392 ± 0.0036
+0.0212 ± 0.0066
+0.0142 ± 0.0109
+Sparsification
+0.0495 ± 0.0124
+0.0027 ± 0.0002
+0.0450 ± 0.0116
+0.0185 ± 0.0112
+Rewiring
+0.0703 ± 0.0619
+0.0790 ± 0.0417
+0.0073 ± 0.0037
+0.0171 ± 0.0036
+T-ID swap
+0.0067 ± 0.0022
+0.0062 ± 0.0015
+0.0065 ± 0.0025
+0.0279 ± 0.0112
+Feature shuffling
+0.0507 ± 0.0349
+0.0752 ± 0.0209
+0.0102 ± 0.0025
+0.0391 ± 0.0212
+Feature shift
+0.1476 ± 0.1250
+0.0854 ± 0.0277
+0.0103 ± 0.0018
+0.0457 ± 0.0158
+F-ID swap
+0.1041 ± 0.0281
+0.0497 ± 0.0094
+0.0703 ± 0.0267
+0.0921 ± 0.0754
+LastFM
+Time shuffling
+0.1275 ± 0.0164
+0.0587 ± 0.0932
+0.0194 ± 0.0083
+0.0167 ± 0.0016
+Time shift
+0.1087 ± 0.0096
+0.0367 ± 0.0457
+0.0191 ± 0.0085
+0.0159 ± 0.0013
+Link persistence
+0.5331 ± 0.1128
+0.1290 ± 0.2517
+0.0257 ± 0.0149
+0.0146 ± 0.0008
+Uniform densification
+0.0720 ± 0.0063
+0.0288 ± 0.0202
+0.0191 ± 0.0046
+0.0182 ± 0.0007
+Structured densification
+0.0710 ± 0.0038
+0.0248 ± 0.0225
+0.0169 ± 0.0059
+0.0146 ± 0.0008
+Sparsification
+0.0150 ± 0.0008
+0.0242 ± 0.0071
+0.0129 ± 0.0013
+0.0223 ± 0.0045
+Rewiring
+0.0152 ± 0.0008
+0.0146 ± 0.0008
+0.0118 ± 0.0007
+0.0151 ± 0.0010
+T-ID swap
+0.0165 ± 0.0009
+0.0151 ± 0.0023
+0.0114 ± 0.0003
+0.0144 ± 0.0012
+Feature shuffling
+0.0445 ± 0.0025
+0.0216 ± 0.0127
+0.0187 ± 0.0046
+0.0159 ± 0.0009
+Feature shift
+0.0535 ± 0.0058
+0.0236 ± 0.0178
+0.0191 ± 0.0049
+0.0158 ± 0.0010
+F-ID swap
+0.0217 ± 0.0009
+0.0172 ± 0.0027
+0.0126 ± 0.0022
+0.0161 ± 0.0009
+Enron
+Time shuffling
+0.0265 ± 0.0017
+0.0122 ± 0.0036
+0.0244 ± 0.0049
+0.0113 ± 0.0004
+Time shift
+0.2316 ± 0.0430
+0.0285 ± 0.0290
+0.0381 ± 0.0089
+0.0119 ± 0.0005
+Link persistence
+0.3797 ± 0.0939
+0.0412 ± 0.0526
+0.0329 ± 0.0044
+0.0106 ± 0.0003
+Uniform densification
+0.1319 ± 0.0633
+0.0196 ± 0.0165
+0.0284 ± 0.0052
+0.0118 ± 0.0003
+Structured densification
+0.1601 ± 0.0482
+0.0195 ± 0.0131
+0.0283 ± 0.0059
+0.0105 ± 0.0003
+Sparsification
+0.0126 ± 0.0008
+0.0112 ± 0.0008
+0.0182 ± 0.0033
+0.0109 ± 0.0002
+Rewiring
+0.0119 ± 0.0006
+0.0110 ± 0.0008
+0.0204 ± 0.0051
+0.0159 ± 0.0013
+T-ID swap
+0.0134 ± 0.0015
+0.0110 ± 0.0010
+0.0236 ± 0.0031
+0.0162 ± 0.0014
+Feature shuffling
+0.0123 ± 0.0011
+0.0107 ± 0.0009
+0.0206 ± 0.0016
+0.0112 ± 0.0002
+Feature shift
+0.1049 ± 0.0157
+0.0240 ± 0.0156
+0.0279 ± 0.0076
+0.0110 ± 0.0001
+F-ID swap
+0.0216 ± 0.0113
+0.0136 ± 0.0020
+0.0307 ± 0.0047
+0.0136 ± 0.0007

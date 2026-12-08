@@ -1,0 +1,1732 @@
+PAGen: Policy-Aware Agentic 3D Scene Generation for Embodied Navigation
+Jinpeng Xue1,∗
+Yanqi Bao2,∗,†
+Jing Huo1,‡
+Zhengqing Chen2
+Kai Chen1
+Jieqi Shi1
+Yang Gao1
+1Nanjing University
+2Horizon Robotics
+huojing@nju.edu.cn
+Abstract
+Training embodied navigation policies requires diverse sim-
+ulation environments, making agentic 3D scene genera-
+tion a scalable source of training data. Existing methods
+primarily prioritize visual realism and physical plausibil-
+ity, often overlooking scene navigability and training util-
+ity, resulting in scenes-data whose difficulty may be poorly
+matched to the current policy model and costly to regener-
+ate. We propose PAGen, a policy-in-the-loop agentic 3D
+scene generation framework that leverages policy execu-
+tion feedback to assess generated scenes-data and provide
+guidance to edit data following the navigation policy ca-
+pabilities. Specifically, we introduce Task-Difficulty-Aware
+Scene Planning, which estimates the initial scene difficulty
+based on the policy model and translates the task descrip-
+tion and estimated difficulty into a structured scene rep-
+resentation to guide scene generation. Then, Execution-
+Grounded Diagnosis is designed for comparing policy roll-
+outs under standard and oracle-assisted settings, combin-
+ing task outcomes, behavioral traces, and spatial evidence
+to identify informative scenes and derive editing requests.
+Based on these requests, Constrained Scene Editing im-
+plements constraint-compliant local modifications to gener-
+ated scenes, enabling efficient iterative refinement without
+full-scene regeneration. Experiments on HM3D V1, HM3D
+V2, and HSSD demonstrate that PAGen improves down-
+stream navigation policy performance over existing 3D
+scene generation methods while increasing data efficiency
+and reducing generation costs.Project page: https://
+doublebeta25.github.io/PAGen/.
+1. Introduction
+Navigation is a fundamental capability of embodied agents,
+supporting a wide range of applications in domestic as-
+*Co-first authors.
+†Project leader.
+‡Corresponding author.
+20
+40
+60
+80
+100
+Data Efficiency (%)
+66
+68
+70
+72
+74
+76
+78
+80
+Success Rate (%)
+Holodeck
+LayoutVLM
+EmbodiedGen V2
+SceneSmith
+Ours
+(a) Method
+comparison
+User
+Prompt
+LLM /
+Agent
+Planner
+Scene
+Generator
+Critic /
+Rule-based
+Feedback
+Final 3D
+Scene
+Pass
+Fail: regenerate
+No policy-execution feedback
+Prior Methods (Policy-out-off-the-Loop)
+(b) Prior methods
+Our Method: Policy-in-the-Loop Scene Generation
+Initial Generation Pipeline
+User
+Prompt
+LLM / Agent
+Planner
+Scene
+Generator
+Initial 3D
+Scene
+Policy-in-the-Loop Refinement
+Updated
+Local Scene
+Policy / Embodied Agent
+rolls out in scene
+Local Scene
+Editor
+Execution Metrics &
+Trajectory Feedback
+Policy Learning
+on adapted scenes
+(c) Our method
+Figure 1. Comparison with prior scene-generation methods.
+(a) Downstream navigation success rate and data efficiency com-
+parison, where data efficiency measured as the yield of navigation-
+usable training scenes. Prior methods may be unusable for naviga-
+tion due to obstructed passages, inaccessible targets, or insufficient
+target visibility. (b) Prior methods refine scenes without policy-
+execution feedback. (c) Our method incorporates policy rollout
+feedback to guide local scene editing.
+sistance and service robotics [2, 36].
+Recent advances
+in vision-language models (VLMs) have extended naviga-
+tion beyond geometric goal reaching to language-guided
+semantic object search and exploration in unseen environ-
+ments [2, 9, 33, 36]. Enabling these capabilities to gener-
+alize across diverse environments requires large-scale and
+diverse training data covering variations in spatial layouts,
+object configurations, and task conditions [3, 4]. Given the
+high cost and labor involved in collecting such data in the
+real world, constructing diverse 3D simulation scenes pro-
+vides a scalable solution for navigation data generation.
+Traditional 3D scene synthesis approaches construct
+simulation environments through manual modeling, real-
+world reconstruction, and procedural generation [3, 18, 23].
+Recent advances in large language models (LLMs) have en-
+abled agentic approaches to automate this process through
+a closed-loop pipeline encompassing scene layout plan-
+ning, asset synthesis, scene validation, and iterative refine-
+1
+arXiv:2612.10313v1  [cs.CV]  7 Dec 2026
+
+
+ment [16, 28, 32]. However, these methods primarily fo-
+cus on the physical plausibility and visual realism of gen-
+erated scenes, with limited consideration of their navigabil-
+ity by embodied agents and utility for downstream policy
+learning. This can result in a mismatch between scene diffi-
+culty and policy capabilities: overly simple scenes provide
+limited learning signals, whereas overly challenging scenes
+offer few opportunities for successful navigation and may
+destabilize policy training [13, 15]. Consequently, gener-
+ating large volumes of such poorly matched scenes incurs
+substantial computational overhead while offering limited
+improvements in policy performance.
+To address these limitations, we propose PAGen, a
+Policy-in-the-loop Agentic 3D Scene Generation frame-
+work that integrates navigation policy feedback into sim-
+ulation scene generation and adaptation, in Fig. 1(c). By
+evaluating policy interactions with generated scenes, PA-
+Gen assesses their navigability and training utility, guiding
+the selection of informative environments and constraint-
+compliant local edits that align scene difficulty with current
+policy capabilities while preserving task requirements and
+physical validity. These local edits avoid costly full-scene
+regeneration, while the resulting environments support sub-
+sequent policy updates whose execution feedback guides
+further scene adaptation, enabling iterative co-evolution be-
+tween navigation policies and scene generation.
+Specifically, PAGen comprises three components: Task-
+Difficulty-Aware Scene Planning, Execution-Grounded
+Diagnosis, and Constrained Scene Editing.
+Given a
+natural-language navigation task, Task-Difficulty-Aware
+Scene Planning first estimates an initial difficulty for the
+task. It then translates the task description and estimated
+difficulty into a structured scene graph that captures task se-
+mantics, spatial relations, and scene-complexity constraints,
+providing guidance for initial scene generation. Based on
+the initially generated scenes, Execution-Grounded Di-
+agnosis evaluates navigation policy performance through
+paired rollouts under standard and oracle-assisted settings,
+where the latter provides additional scene-derived cues be-
+yond the agent’s ordinary observations. By comparing task
+outcomes and behavioral traces across the two settings, to-
+gether with spatial evidence from the scenes, it assesses the
+training utility of each scene, determines whether it should
+be retained or refined, and derives evidence-grounded edit-
+ing requests.
+In contrast to existing policy-out-of-the-
+loop approaches that rely on repeated full-scene regenera-
+tion, Constrained Scene Editing applies diagnosis-derived
+feedback to make targeted, constraint-compliant modifica-
+tions to selected objects or regions within the existing scene,
+preserving task requirements and protected scene elements
+while enabling iterative refinement.
+Integrating these components, PAGen establishes an ef-
+ficient policy-in-the-loop framework for 3D scene genera-
+tion and adaptation.
+Experiments demonstrate that poli-
+cies trained on PAGen-generated scenes outperform those
+trained on scenes produced by existing 3D scene generation
+methods. PAGen also improves data efficiency (100% yield
+of navigation-usable training scenes, as shown in Fig. 1(a))
+by generating a higher proportion of navigable and training-
+usable scenes, while targeted local editing further reduces
+scene generation costs. Qualitative results also show that
+PAGen produces task-consistent and navigable scenes, mit-
+igating issues such as obstructed routes and inaccessible
+goals. Ablation studies validate the contributions of indi-
+vidual components, while efficiency comparisons highlight
+the advantages of local editing over full-scene regenera-
+tion. Furthermore, PAGen enables co-evolution of naviga-
+tion policies and training scenes-data, allowing policies to
+progressively improve through successive training rounds
+while guiding further scene refinement. The main contribu-
+tions are summarized as follows:
+• We propose PAGen, a policy-in-the-loop agentic 3D
+scene generation framework that leverages navigation
+policy feedback to efficiently adapt scene difficulty and
+generate informative training environments, enabling it-
+erative co-evolution between training scenes and policies.
+• We develop three complementary components:
+Task-
+Difficulty-Aware Scene Planning for initial scene con-
+struction, Execution-Grounded Diagnosis for policy-
+driven scene validation, and Constrained Scene Editing
+for efficient, feedback-guided local scene refinement.
+• Experiments demonstrate that policies trained on PAGen-
+generated scenes outperform those trained on scenes from
+existing 3D scene generation methods.
+PAGen further
+improves data efficiency by increasing the proportion of
+navigable and training-useful scenes, while targeted local
+editing reduces scene generation costs.
+2. Related Work
+Indoor 3D Scene Generation.
+Indoor scene genera-
+tion spans data-driven, procedural, and foundation-model-
+guided approaches.
+Data-driven methods such as Dif-
+fuScene [23] learn distributions of object attributes and
+spatial arrangements from existing datasets.
+Procedu-
+ral systems such as ProcTHOR [3] and Infinigen [18]
+Indoors construct diverse environments through procedu-
+ral rules and constraints.
+Language-guided and vision-
+language-guided methods introduce natural-language con-
+trol over scene composition and layout. LayoutGPT uses
+language models for layout planning, while Holodeck com-
+bines language-guided asset selection with spatial con-
+straints [5, 31]. LayoutVLM integrates vision-language rea-
+soning with differentiable layout optimization [22]. Agen-
+tic systems such as SceneWeaver [32], SceneSmith [16],
+and EmbodiedGen V2 [27] coordinate generation stages
+through tool use, evaluation, and iterative refinement. Task-
+2
+
+
+oriented scene generation incorporates functional specifi-
+cations and embodied task requirements into environment
+construction. Function2Scene conditions indoor layouts on
+functional specifications, MesaTask addresses task-driven
+tabletop scene generation, and SAGE integrates embodied
+task intent into scene synthesis [6, 25, 28]. Moving be-
+yond task-conditioned construction, EmbodiedSmith inte-
+grates task execution into the generation process and uses
+execution feedback to refine scenes and tasks for demon-
+stration generation [17]. Building on these advances, PA-
+Gen combines task and difficulty constraints with policy
+execution feedback to select and locally refine scenes for
+training the current navigation policy.
+Embodied Navigation.
+Object-goal navigation requires
+an agent to locate an instance of a specified object cate-
+gory and stop near it in an unfamiliar environment [1, 33].
+SemExp combines semantic mapping with goal-oriented
+exploration, while PEANUT predicts unseen target loca-
+tions to guide search [1, 35].
+Zero-shot methods such
+as VLFM use pretrained vision-language models to guide
+exploration toward target-relevant regions [33].
+Recent
+vision-language-action models integrate perception, lan-
+guage, and action prediction: Uni-NaVid unifies multiple
+navigation tasks through video observations, while NaV-
+ILA couples language-conditioned navigation with low-
+level locomotion [2, 36]. LongNav-R1 and VLingNav fur-
+ther incorporate online reinforcement learning to improve
+navigation through environment interaction [8, 26]. Proc-
+THOR and Holodeck complement these policy advances by
+generating diverse training environments to improve navi-
+gation generalization [3, 31]. PAGen uses paired standard
+and oracle-assisted rollouts to assess scene utility and guide
+scene selection and refinement for policy learning.
+Adaptive Environment Generation and Co-Evolution.
+Adapting training environments to agent capabilities has
+been studied in open-ended learning and unsupervised en-
+vironment design [15, 24]. POET co-evolves environment–
+agent pairs with cross-environment policy transfer [24],
+while ACCEL combines evolutionary environment editing
+with regret-based prioritization to construct adaptive curric-
+ula at the frontier of the learner’s capabilities [15]. LLM-
+based methods extend adaptive generation to environment
+configurations and executable programs.
+EnvGen adapts
+environment configurations based on agent performance to
+target underdeveloped skills, while Eurekaverse evolves ter-
+rain programs using policy feedback for locomotion train-
+ing [13, 34].
+Recent work integrates generative simula-
+tion with downstream policy learning. MetaGenSim uses
+meta-learning to estimate data utility from downstream val-
+idation performance and guide simulation parameter selec-
+tion and task-targeted data generation [14]. SimWorld Stu-
+dio couples an evolving coding agent with embodied pol-
+icy learning, using policy performance feedback to gener-
+ate adaptive environment curricula [10]. EmbodiedSmith
+also couples scene and task refinement through task execu-
+tion feedback [17]. Building on execution-guided environ-
+ment adaptation, PAGen focuses on task-conditioned indoor
+scenes for navigation policy training. It combines paired
+policy evaluation with execution-grounded local editing to
+adjust scene difficulty while preserving task requirements,
+protected scene elements, and task reachability. Scene re-
+finement uses a fixed policy, while retained scenes support
+policy updates across rounds.
+3. Method
+PAGen generates task-conditioned indoor scenes and uses
+navigation policy execution feedback to guide scene selec-
+tion and local refinement for subsequent policy training. We
+use a shared initial difficulty level, selected through a sepa-
+rate preliminary evaluation of the navigation policy, to con-
+figure initial scene generation across all input prompts. As
+illustrated in Fig. 2, PAGen integrates three components.
+Task-Difficulty-Aware Scene Planning combines navigation
+requirements from the input prompt with a shared initial
+difficulty level in a scene graph for stage-wise generation.
+This difficulty level is selected through a separate prelim-
+inary policy evaluation.
+Execution-Grounded Diagnosis
+uses paired standard and oracle-assisted rollouts under a
+fixed policy to guide scene retention and refinement, deriv-
+ing editing requests from execution outcomes, behavioral
+traces, and spatial evidence. Constrained Scene Editing ap-
+plies targeted local modifications while preserving task re-
+quirements and protected scene elements. Validation and
+paired re-evaluation determine whether candidates are re-
+tained, further refined, or discarded. Retained scenes sup-
+port policy training, and the updated policy guides scene
+refinement in the next round.
+3.1. Task-Difficulty-Aware Scene Planning
+Task- and difficulty-conditioned scene graph. Given a
+natural-language prompt p, we use the specified target cat-
+egory when available; otherwise, we randomly sample one
+from a predefined category bank O. An LLM completes
+the task configuration T by specifying appropriate start and
+goal regions and relevant spatial relations, while respecting
+the requirements provided in p. We combine this semantic
+configuration with the constraints Cd0 associated with the
+selected initial difficulty level d0 to construct a scene graph:
+G = (V, E, Cd0).
+(1)
+The nodes V represent rooms, the target object, and any
+reference entities used to specify the starting location. The
+edges E encode containment, room connectivity, and the
+specified spatial relations.
+The constraints Cd0 specify admissible ranges for the
+number of regions traversed along the start–goal route,
+3
+
+
+Figure 2. Overview of PAGen. (a) The task prompt and initial difficulty condition a scene graph that guides constrained scene generation.
+(b) Paired rollouts under standard and oracle-assisted conditions provide evidence for difficulty adjustment or scene retention. (c) Bounded
+local edits undergo constraint checks: invalid candidates trigger editing retries, while valid candidates return to paired policy evaluation.
+Retained scenes support policy updates for the next round. Checkmarks and crosses denote success and failure, respectively.
+furniture occupancy within individual rooms and local
+start/target regions, and non-target distractor counts across
+the scene and within the target room.
+Stage-wise generation and constraint validation.
+We
+compile the scene graph G into instructions for layout con-
+struction, furniture arrangement, and small-object place-
+ment to progressively construct the initial scene S0.
+At
+the layout and final-scene stages, we construct an instance
+mapping B that links semantic entities in G to concrete
+rooms and objects. Using these bindings and the generated
+scene state, we check required entity bindings and room
+connectivity, and measure region counts, furniture occu-
+pancy, and non-target distractor counts against the specified
+constraints. Violations of hard requirements trigger correc-
+tive generation; scenes with unresolved hard violations are
+not admitted to policy evaluation. The instance mapping
+also identifies task-critical scene elements that must be pre-
+served during subsequent editing.
+3.2. Execution-Grounded Diagnosis
+Paired Execution And Scene Assessment. Starting from
+the generated scene S0, we use policy execution to assess
+candidate scenes and guide their refinement. Within each
+training round, the current navigation policy π is held fixed
+across scene refinement iterations. At iteration j, it is eval-
+uated in scene Sj under standard and oracle-assisted con-
+ditions. The two evaluations share the same task instances,
+initial states, goals, and random seeds:
+R0
+j = Evaluate(π, Sj, Q, ∅),
+R+
+j = Evaluate(π, Sj, Q, hj).
+(2)
+Here, Q denotes the fixed evaluation set of task instances
+and random seeds. The input hj provides scene-derived
+auxiliary semantic information, whereas ∅denotes its ab-
+sence. The execution records R0
+j and R+
+j contain task out-
+comes, behavioral trajectories, and associated events under
+the two conditions, respectively.
+Under the standard condition, the policy navigates us-
+ing visual observations and the target category. The oracle-
+assisted condition augments the task prompt with a seman-
+tic location hint derived from ground-truth scene bindings
+and geometry, specifying the target room and, when avail-
+able, a nearby furniture reference.
+Furniture references are selected within the target room
+using predefined keywords, requiring a horizontal extent of
+4
+
+
+at least 0.4 m along either axis and a height of at least 0.3 m.
+We select the eligible reference with the smallest horizontal
+bounding-box gap to the target, breaking ties by horizon-
+tal center distance. The hint includes this reference only if
+the gap is at most 1.5 m; otherwise, it specifies only the tar-
+get room. The two evaluation conditions differ only in the
+availability of the semantic hint, with all others held fixed.
+The paired execution outcomes determine the scene re-
+finement direction. Scenes in which the policy fails under
+the standard condition but succeeds with semantic guidance
+are retained as potentially valuable training candidates, as
+they expose tasks that the current policy can complete with
+additional location information. Success under both condi-
+tions triggers difficulty-increasing refinement to introduce
+further navigation challenges. Failure under both conditions
+triggers difficulty-reducing refinement, with the execution
+records examined to identify candidate edit locations. To
+obtain a scene-level decision dj, we pool paired outcomes
+across task instances and random seeds and select the most
+frequent outcome category. A fixed priority order—retain,
+increase difficulty, then decrease difficulty—resolves ties.
+Evidence-grounded Edit Requests. For scenes requiring
+refinement, the direction determined by paired evaluation
+guides the analysis of execution trajectories and events to
+identify candidate objects and regions for editing. These
+candidates and their supporting evidence are passed to the
+editing planner in Sec. 3.3, which selects the specific edit
+targets, operations, and parameters.
+For difficulty reduction, we examine failed executions
+under the oracle-assisted condition. When a failed trajec-
+tory can be linked to a specific scene object, the object
+and associated events provide evidence for candidate ed-
+its. Additional candidates are identified by their proximity
+to the failed trajectory, restricted to editable objects within
+the same room. For difficulty increase, we examine suc-
+cessful trajectories under the standard condition and extract
+segments exhibiting forward progress. Spatially adjacent
+segments within the same room are grouped to identify lo-
+cal regions that the current policy navigates successfully.
+Nearby editable objects and regions where object insertion
+is permitted are then associated with these segments, yield-
+ing candidate edit locations for introducing additional navi-
+gation challenges.
+We consolidate the execution evidence and candidate
+edit targets with the refinement direction and editing con-
+straints into a structured edit request:
+Ej = (dj, Zj, Ωj, Aj, Pj),
+(3)
+where dj denotes the refinement direction, Zj contains the
+selected execution evidence, and Ωj specifies the candidate
+objects and regions. The permitted editing operations are
+defined by Aj, while Pj specifies the task requirements to
+be preserved and the protected scene elements that must re-
+main unchanged.
+3.3. Constrained Scene Editing
+Editing Proposal Generation. Given an editing request Ej
+and the current scene Sj, we use a large language model to
+generate a set of structured local editing proposals:
+Hj = Plan(Sj, Ej) =
+n
+∆(1)
+j , . . . , ∆(M)
+j
+o
+,
+(4)
+where M denotes the number of proposals.
+Each pro-
+posal specifies edit targets, operation types, and parameter
+ranges, together with supporting execution evidence and ex-
+pected behavioral effects. The LLM selects rooms, objects,
+and operations by jointly considering execution traces, ob-
+ject geometry, spatial arrangements, and support relations.
+Difficulty-reducing proposals aim to improve clearance, tar-
+get visibility, or search conditions.
+Difficulty-increasing
+proposals modify geometry, occlusion, or passages in suc-
+cessfully navigated regions while preserving task feasibil-
+ity. When multiple objects are involved, their edits are co-
+ordinated.
+The LLM prioritizes proposals based on their ground-
+ing in execution evidence and anticipated effectiveness in
+achieving the desired difficulty adjustment. For proposals
+with comparable expected effects, modification scope and
+estimated implementation cost serve as secondary ranking
+criteria. Proposals are then validated and executed in the
+resulting order.
+Constrained Scene Editing and Validation. Following the
+proposed order, we check each editing proposal for com-
+pliance with the editing constraints. These pre-edit checks
+verify that the selected objects and regions fall within the
+authorized scope, that operation types and parameters are
+admissible, and that the proposed changes respect protected
+targets and task relations. Proposals that fail these checks
+are skipped, and their violations are recorded.
+Each valid proposal is executed on an independent copy
+of the current scene Sj, yielding a candidate scene:
+eS(m)
+j
+= Edit
+
+Sj, ∆(m)
+j
+
+,
+(5)
+where ∆(m)
+j
+denotes the m-th editing proposal and eS(m)
+j
+its resulting scene.
+Constrained editing tools instantiate
+the proposed operations within their specified parameter
+bounds. Edits are restricted to the selected objects and re-
+gions, reusing the existing scene outside the editing scope.
+For proposals involving multiple operations, we execute
+them in the prescribed sequence and validate the resulting
+candidate.
+Candidate scenes are jointly validated for state consis-
+tency, physical validity, and task reachability. We compare
+scene states and exported geometry before and after edit-
+ing to verify that object additions, removals, pose changes,
+5
+
+
+Table 1. Data efficiency and downstream navigation performance of different scene-generation methods. Data efficiency is evaluated on
+30 generation cases. Policy performance is measured after one training round on 540 evaluation episodes across HM3D V1, HM3D V2,
+and HSSD. Data efficiency and SR are reported in percentages; ADL is measured in meters. Best results are bold.
+HM3D V1
+HM3D V2
+HSSD
+Overall
+Scene source
+Data Efficiency↑
+SR↑
+ADL↓
+SR↑
+ADL↓
+SR↑
+ADL↓
+SR↑
+ADL↓
+Holodeck
+33.3
+68.89
+3.155
+80.00
+1.406
+75.56
+2.178
+74.81
+2.246
+LayoutVLM
+26.7
+62.22
+3.840
+73.89
+1.755
+70.00
+2.770
+68.70
+2.788
+EmbodiedGen V2
+53.3
+70.56
+2.858
+79.44
+1.547
+79.44
+2.141
+76.48
+2.182
+SceneSmith
+66.7
+71.11
+2.788
+81.11
+1.379
+78.33
+1.910
+76.85
+2.026
+Ours
+100.0
+71.67
+2.767
+84.44
+1.266
+82.78
+1.756
+79.63
+1.930
+Table 2.
+Navigation performance across successive rounds of
+policy-guided scene generation and training. Best results are high-
+lighted in bold.
+Policy version
+SPL↑
+SoftSPL↑
+V1
+0.3880
+0.3996
+V2
+0.3963
+0.4155
+V3
+0.4122
+0.4311
+and the extent of modifications conform to the editing pro-
+posal. These checks also ensure that the target object and
+scene elements outside the authorized editing scope remain
+unchanged. Physical validation relies on Drake’s collision
+geometry queries to detect object interpenetration. An LLM
+additionally reviews the scene state and validation results
+for consistency with the affected objects’ intended functions
+and the editing plan. To preserve task execution conditions,
+a navigation mesh is constructed for each candidate scene
+using the specified robot dimensions.
+Validation checks
+path connectivity from the fixed starting positions to tar-
+get observation poses, together with target visibility at these
+poses.
+Candidates satisfying the validation criteria undergo
+paired policy re-evaluation under standard and oracle-
+assisted conditions to assess the effects of local edits on
+navigation performance, with the policy, task instances, and
+random seeds fixed. The outcomes determine whether the
+candidate is retained or further refined according to the de-
+cision rules in Sec. 3.2. If a candidate fails scene validation,
+the current scene remains unchanged and the remaining pro-
+posals are attempted in the prescribed order. If no proposal
+yields a valid candidate, the accumulated validation feed-
+back guides a new round of editing proposal generation.
+3.4. Scene–Policy Collaborative Iteration
+PAGen alternates between scene refinement and navigation
+policy optimization. At training round t, the current policy
+πt is held fixed during scene diagnosis and editing. Here,
+πt denotes the policy used as π in Sec. 3.2 during round t.
+For each scene, the task instances, initial states, goals, and
+evaluation seeds remain unchanged across refinement itera-
+tions. Valid candidates requiring further refinement become
+the starting points for subsequent iterations, with updated
+execution records guiding the refinement direction and lo-
+cal editing requests.
+Scenes selected for retention are collected into a
+training-scene pool and used for subsequent policy opti-
+mization, yielding an updated policy πt+1. The updated
+policy is then used for scene diagnosis and refinement in
+the next round. Paired execution outcomes are reassessed
+under πt+1 to determine scene retention and editing direc-
+tions as policy capabilities change.
+4. Experiments
+4.1. Training Utility of Generated Scenes
+Setup.
+We compare our method with Holodeck, LayoutVLM,
+EmbodiedGen V2,
+and SceneSmith using the same
+prompts. We measure data efficiency over 30 input cases
+as the fraction yielding a scene that satisfies the speci-
+fied navigation task requirements after each method’s com-
+plete generation and refinement procedure. All input cases,
+including unsuccessful ones, remain in the denominator.
+Consistent with the ObjectNav episode validity criteria in
+HM3DSEM [30], we require a navigable start location and
+a reachable goal object. We additionally check task-specific
+semantic, spatial, and difficulty constraints.
+A scene is
+counted as valid only if all applicable requirements are sat-
+isfied.
+For downstream training, all methods use LongNav-R1
+initialized from the same released RL checkpoint, with
+identical HAPO hyperparameters. Each method combines
+24 generated scenes with eight HM3D scenes from the orig-
+inal training set for replay. For Table 1, all policies undergo
+one training round comprising 256 trajectories (192 from
+generated scenes and 64 from HM3D) and 128 optimizer
+updates. No auxiliary information or teacher actions are
+provided during training.
+6
+
+
+Table 3. Ablations of scene planning and execution-grounded diagnosis. Both-success and Both-failure denote success and failure, respec-
+tively, under both evaluation conditions; the full method retains standard-failure/assisted-success scenes. SR is reported in percentages and
+ADL in meters. Best results are bold, including ties.
+HM3D V1
+HM3D V2
+HSSD
+Overall
+Configuration
+SR↑
+ADL↓
+SR↑
+ADL↓
+SR↑
+ADL↓
+SR↑
+ADL↓
+Task-Difficulty-Aware Scene Planning
+w/o Task-Difficulty-Aware Scene Planning
+69.44
+2.726
+83.33
+1.304
+81.67
+1.791
+78.15
+1.940
+Execution-Grounded Diagnosis
+Both-success(Oracle-assisted)
+65.56
+3.027
+72.78
+2.056
+72.22
+2.611
+70.19
+2.565
+Both-failure(Oracle-assisted)
+71.11
+3.010
+78.33
+1.633
+76.67
+2.222
+75.37
+2.288
+Full method
+71.67
+2.767
+84.44
+1.266
+82.78
+1.756
+79.63
+1.930
+We evaluate all policies on the same 540 episodes, with
+180 each from HM3D V1, HM3D V2, and HSSD. Episodes
+allow at most 500 actions and succeed when the policy is-
+sues a stop action at a geodesic distance of less than 1 m
+from the target. We report success rate (SR) and average
+final distance to the target (ADL, in meters). Full-set evalu-
+ation results are provided in Appendix.
+We further evaluate three rounds of policy-guided scene
+generation and training. V1 denotes the policy after the
+first round. In each subsequent round, the preceding policy
+guides scene generation and refinement through execution
+feedback and is then further trained on the resulting scenes,
+yielding V2 and V3. Each round uses the same training
+budget and HM3D replay proportion. Table 2 reports SPL
+and SoftSPL on the same 540 evaluation episodes.
+Results.
+Table 1 shows that PAGen achieves 100.0% data effi-
+ciency (30/30), compared with 66.7% (20/30) for Scene-
+Smith, the strongest baseline. After one training round, our
+scenes yield the highest overall SR of 79.63%, exceeding
+SceneSmith by 2.78 percentage points, and the lowest over-
+all ADL of 1.930 m versus 2.026 m. PAGen also achieves
+the highest SR and lowest ADL on each evaluation dataset,
+supporting its utility for downstream navigation training.
+As shown in Table 2, SPL increases from 0.3880 to 0.4122
+and SoftSPL from 0.3996 to 0.4311 across three rounds.
+These gains support the co-evolution of scenes and naviga-
+tion policies: policy feedback guides scene adaptation, and
+the resulting scenes support further policy improvement. To
+further validate our conclusions, we conduct additional ex-
+periments with other navigation policy models. The results
+are provided in the appendix.
+4.2. Task Executability of Generated Scenes
+Complementing the downstream training evaluation, we
+qualitatively compare scenes generated by Holodeck, Em-
+bodiedGen V2, SceneSmith, and our method for two navi-
+gation tasks. We focus this comparison on the three base-
+lines with higher task usability in Table 1; LayoutVLM,
+which achieves the lowest task usability (26.7%), is in-
+Table 4. Token consumption for scene generation. M denotes mil-
+lions of tokens.
+Configuration
+Total tokens (M)↓
+SceneSmith
+153.10
+Regeneration from scratch
+146.08
+Full method
+15.65
+cluded in the quantitative evaluation but omitted here. We
+check whether each scene contains the required rooms
+and target object and whether a robot (0.30 m in diameter,
+0.50 m tall) can reach along a collision-free path.
+In Fig. 3(a), SceneSmith places the target in a separate
+study, but a wall blocks the foyer exit, preventing naviga-
+tion from the specified start. In Holodeck, the target chair
+is present but its approach region is inaccessible, whereas
+EmbodiedGen V2 omits the required desk chair. Our scene
+contains the required target chair and provides a collision-
+free route from the foyer to a valid target approach position.
+In Fig. 3(b), an obstructed passage prevents access to the
+sofa in SceneSmith, while furniture placement restricts the
+target approach region in Holodeck. Although the sofa is
+reachable in EmbodiedGen V2, the route remains within
+a single room Our scene provides a 12.85 m collision-free
+route through four regions, allowing the robot to approach
+the sofa while introducing a more challenging cross-room
+navigation task with potential value for policy training. Ad-
+ditional qualitative comparisons of generated scenes are
+provided in Appendix.
+4.3. Ablation Studies
+We
+ablate
+Task-Difficulty-Aware
+Scene
+Planning,
+Execution-Grounded Diagnosis, and Constrained Scene
+Editing to assess how structured task representations and
+execution-based feedback contribute to downstream train-
+ing utility, and how editing affects generation efficiency.
+Task-Difficulty-Aware Scene Planning. To assess the role
+of structured task representations, we bypass task parsing
+and task-conditioned scene graph construction, feeding the
+7
+
+
+SceneSmith
+Holodeck
+EmbodiedGen V2
+Ours
+S
+G
+Unreachable
+S
+G′
+Unreachable
+Required target absent
+S
+G
+Reachable
+(a) Desk-chair navigation
+S
+G
+Unreachable
+S
+G
+Unreachable
+S
+G
+Reachable (one room)
+S
+G
+Reachable
+(b) Sofa navigation
+Figure 3. Task executability in generated scenes. All methods receive the same task description for each case. (a) The robot starts in the
+foyer and searches for a desk chair in the home. (b) The robot starts near the home entrance and searches for a sofa in the home.
+original task description directly to the scene generator. As
+shown in Table 3, this ablation reduces the downstream pol-
+icy’s aggregate success rate from 79.63% to 78.15%, with
+SPL and SoftSPL decreasing from 0.388 to 0.370 and from
+0.400 to 0.382, respectively. These results support the use
+of structured intermediate representations to translate task
+requirements into generation instructions, improving the
+utility of generated scenes for downstream policy learning.
+Execution-Grounded Diagnosis. We examine the feed-
+back acceptance criterion by comparing scenes associated
+with different paired execution outcomes. The full method
+retains scenes where execution fails without assistance but
+succeeds with assistance.
+Two alternative configurations
+use scenes where execution either succeeds or fails un-
+der both conditions for policy training. As shown in Ta-
+ble 3, the full method achieves the highest aggregate suc-
+cess rate among these configurations at 79.63%, compared
+with 70.19% for Both-success and 75.37% for Both-failure.
+It also achieves a higher aggregate SPL of 0.388, com-
+pared with 0.369 and 0.371, respectively.
+These results
+support our feedback acceptance criterion, suggesting that
+scenes where assistance resolves execution failures provide
+more effective training environments for downstream policy
+learning. Additional ablations on different forms of oracle-
+assisted hints are provided in Appendix.
+Constrained Scene Editing. To assess the efficiency of
+local scene editing, we replace it with regeneration from
+scratch. When a candidate fails to meet the acceptance cri-
+terion, the baseline regenerates the scene from the original
+prompt, whereas the full method applies local edits guided
+by execution feedback. Both configurations use the same
+task description and paired execution evaluation protocol.
+We additionally report the token consumption of an unmod-
+ified SceneSmith run using the same prompt. Since training
+scenes are generated offline, we focus our cost analysis on
+language-model token consumption during data generation,
+rather than end-to-end runtime or total computational cost.
+As shown in Table 4, our method consumes 15.65M tokens,
+compared with 153.10M for SceneSmith and 146.08M for
+regeneration from scratch. This difference is consistent with
+the task-usability gap in Fig. 1(a). For a fixed number of
+usable training scenes, a lower usable-scene yield requires
+more generation attempts and therefore increases cumula-
+tive token consumption. Our method uses policy feedback
+to identify and revise local scene configurations, reusing the
+remaining scene instead of repeatedly generating it from
+scratch. This reuse reduces repeated generation work and
+helps explain the lower token consumption in this case.
+8
+
+
+5. Conclusion
+We presented PAGen, a policy-in-the-loop agentic frame-
+work for generating and refining indoor scenes for naviga-
+tion policy training. It integrates task- and difficulty-aware
+planning, paired execution diagnosis, and constrained lo-
+cal editing to select and adapt scenes while preserving
+task requirements and scene validity. Experiments demon-
+strate improved data efficiency and navigation performance,
+lower token consumption than full-scene regeneration in the
+evaluated setting, and further performance gains over suc-
+cessive adaptation and training rounds. Limitation. Ex-
+tending beyond object-goal navigation to sequential-goal
+and object-interaction tasks remains future work.
+LLM Usage Statement
+OpenAI Codex was used to assist with manuscript drafting
+and editing, consistency checks, and code development and
+debugging. Experimental results were obtained from ac-
+tual runs. The authors reviewed and verified all AI-assisted
+content and take full responsibility for the final paper and
+code.
+References
+[1] Devendra Singh Chaplot, Dhiraj Prakashchand Gandhi, Ab-
+hinav Gupta, and Russ R Salakhutdinov. Object goal navi-
+gation using goal-oriented semantic exploration. Advances
+in neural information processing systems, 33:4247–4258,
+2020. 3
+[2] An-Chieh Cheng, Yandong Ji, Zhaojing Yang, Zaitian
+Gongye, Xueyan Zou, Jan Kautz, Erdem Bıyık, Hongxu
+Yin, Sifei Liu, and Xiaolong Wang. Navila: Legged robot
+vision-language-action model for navigation. arXiv preprint
+arXiv:2412.04453, 2024. 1, 3
+[3] Matt Deitke, Eli VanderBilt, Alvaro Herrasti, Luca Weihs,
+Kiana Ehsani, Jordi Salvador, Winson Han, Eric Kolve,
+Aniruddha Kembhavi, and Roozbeh Mottaghi.
+Procthor:
+Large-scale embodied ai using procedural generation. Ad-
+vances in neural information processing systems, 35:5982–
+5994, 2022. 1, 2, 3
+[4] Kiana Ehsani, Tanmay Gupta, Rose Hendrix, Jordi Salvador,
+Luca Weihs, Kuo-Hao Zeng, Kunal Pratap Singh, Yejin Kim,
+Winson Han, Alvaro Herrasti, et al. Spoc: Imitating shortest
+paths in simulation enables effective navigation and manip-
+ulation in the real world.
+In 2024 IEEE/CVF Conference
+on Computer Vision and Pattern Recognition (CVPR), pages
+16238–16250. IEEE, 2024. 1
+[5] Weixi Feng, Wanrong Zhu, Tsu-jui Fu, Varun Jampani, Ar-
+jun Akula, Xuehai He, Sugato Basu, Xin Eric Wang, and
+William Yang Wang. Layoutgpt: Compositional visual plan-
+ning and generation with large language models. Advances
+in neural information processing systems, 36:18225–18250,
+2023. 2
+[6] Jinkun Hao, Naifu Liang, Zhen Luo, Xudong Xu, Weipeng
+Zhong, Ran Yi, Yichen Jin, Zhaoyang Lyu, Feng Zheng,
+Lizhuang Ma, et al. Mesatask: Towards task-driven table-
+top scene generation via 3d spatial reasoning. Advances in
+neural information processing systems, 38:122057–122099,
+2026. 3
+[7] Edward J Hu, Yelong Shen, Phillip Wallis, Zeyuan Allen-
+Zhu, Yuanzhi Li, Shean Wang, Lu Wang, and Weizhu Chen.
+Lora: Low-rank adaptation of large language models. arXiv
+preprint arXiv:2106.09685, 2021. 11
+[8] Yue Hu, Avery Xi, Qixin Xiao, Seth Isaacson, Henry X Liu,
+Ram Vasudevan, and Maani Ghaffari. Longnav-r1: Horizon-
+adaptive multi-turn rl for long-horizon vla navigation. arXiv
+preprint arXiv:2602.12351, 2026. 3, 11
+[9] Chenguang Huang, Oier Mees, Andy Zeng, and Wolfram
+Burgard. Visual language maps for robot navigation. In 2023
+IEEE International Conference on Robotics and Automation
+(ICRA), pages 10608–10615. IEEE, 2023. 1
+[10] Haoqiang Kang, Xiaokang Ye, Yuhan Liu, Siddhant Hitesh
+Mantri, Lingjun Mao, James Fleming, Drishti Regmi, and
+Lianhui Qin. Simworld studio: Automatic environment gen-
+eration with evolving coding agent for embodied agent learn-
+ing. arXiv preprint arXiv:2605.09423, 2026. 3
+[11] Mukul Khanna, Yongsen Mao, Hanxiao Jiang, Sanjay
+Haresh, Brennan Shacklett, Dhruv Batra, Alexander Clegg,
+Eric Undersander, Angel X Chang, and Manolis Savva.
+Habitat synthetic scenes dataset (hssd-200): An analysis of
+3d scene scale and realism tradeoffs for objectgoal navi-
+gation.
+In 2024 IEEE/CVF Conference on Computer Vi-
+sion and Pattern Recognition (CVPR), pages 16384–16393.
+IEEE, 2024. 11
+[12] LinFeng Li, Jian Zhao, Yuan Xie, Xin Tan, and Xuelong Li.
+Compassnav: Steering from path imitation to decision un-
+derstanding in navigation. In International Conference on
+Learning Representations, pages 44744–44768, 2026. 11,
+12
+[13] William Liang, Sam Wang, Hung-Ju Wang, Osbert Bastani,
+Dinesh Jayaraman, and Yecheng Jason Ma.
+Environment
+curriculum generation via large language models. In 8th an-
+nual conference on robot learning, 2024. 2, 3
+[14] Liqian Ma, Vaibhav Saxena, Utkarsh Aashu Mishra, Shuo
+Cheng, Yongxin Chen, and Danfei Xu. Active generative
+simulation: Meta-learning what to simulate for sim-and-real
+policy co-training. arXiv preprint arXiv:2610.19479, 2026.
+3
+[15] Jack Parker-Holder, Minqi Jiang, Michael Dennis, Mikayel
+Samvelyan, Jakob Foerster, Edward Grefenstette, and Tim
+Rockt¨aschel. Evolving curricula with regret-based environ-
+ment design. In International Conference on Machine Learn-
+ing, pages 17473–17498. PMLR, 2022. 2, 3
+[16] Nicholas Pfaff, Thomas Cohn, Sergey Zakharov, Rick Cory,
+and Russ Tedrake.
+Scenesmith:
+Agentic generation of
+simulation-ready indoor scenes. In Forty-third International
+Conference on Machine Learning, 2026. 2, 12
+[17] Yikai Qin, Yifei Deng, Mingjian Liang, Wenxuan Song,
+Zepeng Lin, Zhiyi Jiang, Jiajun Fu, Qiao Sun, Huashuo Lei,
+Xicheng Gong, et al.
+Embodiedsmith: Scaling embodied
+data through recursive self-improvement flywheel in simula-
+tion. arXiv preprint arXiv:2610.07969, 2026. 3
+9
+
+
+[18] Alexander Raistrick, Lingjie Mei, Karhan Kayan, David
+Yan, Yiming Zuo, Beining Han, Hongyu Wen, Meenal
+Parakh, Stamatis Alexandropoulos, Lahav Lipson, et al. In-
+finigen indoors: Photorealistic indoor scenes using proce-
+dural generation. In 2024 IEEE/CVF Conference on Com-
+puter Vision and Pattern Recognition (CVPR), pages 21783–
+21794. IEEE, 2024. 1, 2
+[19] Santhosh K Ramakrishnan, Aaron Gokaslan, Erik Wijmans,
+Oleksandr Maksymets, Alex Clegg, John Turner, Eric Un-
+dersander, Wojciech Galuba, Andrew Westbury, Angel X
+Chang, et al. Habitat-matterport 3d dataset (hm3d): 1000
+large-scale 3d environments for embodied ai. arXiv preprint
+arXiv:2109.08238, 2021. 11
+[20] Manolis Savva, Abhishek Kadian, Oleksandr Maksymets,
+Yili Zhao, Erik Wijmans, Bhavana Jain, Julian Straub, Jia
+Liu, Vladlen Koltun, Jitendra Malik, et al. Habitat: A plat-
+form for embodied ai research. In 2019 IEEE/CVF Interna-
+tional Conference on Computer Vision (ICCV), pages 9338–
+9346. IEEE, 2019. 13
+[21] Zhihong Shao, Peiyi Wang, Qihao Zhu, Runxin Xu, Junxiao
+Song, Xiao Bi, Haowei Zhang, Mingchuan Zhang, YK Li,
+Yang Wu, et al. Deepseekmath: Pushing the limits of math-
+ematical reasoning in open language models. arXiv preprint
+arXiv:2402.03300, 2024. 12
+[22] Fan-Yun Sun, Weiyu Liu, Siyi Gu, Dylan Lim, Goutam
+Bhat, Federico Tombari, Manling Li, Nick Haber, and Jiajun
+Wu. Layoutvlm: Differentiable optimization of 3d layout
+via vision-language models. In 2025 IEEE/CVF Conference
+on Computer Vision and Pattern Recognition (CVPR), pages
+29469–29478. IEEE, 2025. 2, 12
+[23] Jiapeng Tang, Yinyu Nie, Lev Markhasin, Angela Dai, Jus-
+tus Thies, and Matthias Nießner.
+Diffuscene: Denoising
+diffusion models for generative indoor scene synthesis. In
+2024 IEEE/CVF Conference on Computer Vision and Pat-
+tern Recognition (CVPR), pages 20507–20518. IEEE, 2024.
+1, 2
+[24] Rui Wang, Joel Lehman, Jeff Clune, and Kenneth O Stanley.
+Paired open-ended trailblazer (poet): Endlessly generating
+increasingly complex and diverse learning environments and
+their solutions. arXiv preprint arXiv:1901.01753, 2019. 3
+[25] Ruiqi Wang, Qimin Chen, Daniel Ritchie, Angel X Chang,
+Manolis Savva, Kai Wang, and Hao Zhang. Function2scene:
+3d indoor scene layout from functional specifications. arXiv
+preprint arXiv:2605.30819, 3, 2026. 3
+[26] Shaoan Wang, Yuanfei Luo, Xingyu Chen, Aocheng Luo,
+Dongyue Li, Chang Liu, Sheng Chen, Yangang Zhang,
+Fanchen Meng, and Junzhi Yu. Vlingnav: Embodied nav-
+igation with adaptive reasoning and visual-assisted linguistic
+memory. IEEE Transactions on Robotics, 2026. 3
+[27] Xinjie Wang,
+Liu Liu,
+Taojun Ding,
+Andrew Choi,
+Chaodong Huang, Mengao Zhao, Ziang Li, Jackson Jiang,
+Chunlei Yu, Shengxiang Liu, et al. Embodiedgen v2: An
+agentic, simulation-ready 3d world engine for embodied ai.
+arXiv preprint arXiv:2607.07459, 2026. 2, 12
+[28] Hongchi Xia, Xuan Li, Zhaoshuo Li, Qianli Ma, Jiashu Xu,
+Ming-Yu Liu, Yin Cui, Tsung-Yi Lin, Wei-Chiu Ma, Shen-
+long Wang, et al. Sage: Scalable agentic 3d scene generation
+for embodied ai. arXiv preprint arXiv:2602.10116, 2026. 2,
+3
+[29] Xinda Xue, Junjun Hu, Minghua Luo, Shichao Xie, Jintao
+Chen, Zixun Xie, Quan Kuichen, Wei Guo, Zedong Chu, Mu
+Xu, et al. Omninav: A unified framework for prospective ex-
+ploration and visual-language navigation. In International
+Conference on Learning Representations, pages 106216–
+106231, 2026. 11
+[30] Karmesh Yadav, Ram Ramrakhya, Santhosh Kumar Ra-
+makrishnan, Theo Gervet, John Turner, Aaron Gokaslan,
+Noah Maestre, Angel Xuan Chang, Dhruv Batra, Manolis
+Savva, et al. Habitat-matterport 3d semantics dataset. In
+2023 IEEE/CVF Conference on Computer Vision and Pat-
+tern Recognition (CVPR), pages 4927–4936. IEEE, 2023. 6,
+11
+[31] Yue Yang, Fan-Yun Sun, Luca Weihs, Eli VanderBilt, Al-
+varo Herrasti, Winson Han, Jiajun Wu, Nick Haber, Ranjay
+Krishna, Lingjie Liu, et al. Holodeck: Language guided gen-
+eration of 3d embodied ai environments. In 2024 IEEE/CVF
+Conference on Computer Vision and Pattern Recognition
+(CVPR), pages 16277–16287. IEEE, 2024. 2, 3, 12
+[32] Yandan Yang, Baoxiong Jia, Shujie Zhang, and Siyuan
+Huang. Sceneweaver: All-in-one 3d scene synthesis with
+an extensible and self-reflective agent. Advances in neural
+information processing systems, 38:140319–140351, 2026.
+2
+[33] Naoki Yokoyama, Sehoon Ha, Dhruv Batra, Jiuguang Wang,
+and Bernadette Bucher.
+Vlfm: Vision-language frontier
+maps for zero-shot semantic navigation. In 2024 IEEE In-
+ternational Conference on Robotics and Automation (ICRA),
+pages 42–48. IEEE, 2024. 1, 3
+[34] Abhay Zala, Jaemin Cho, Han Lin, Jaehong Yoon, and
+Mohit Bansal. Envgen: Generating and adapting environ-
+ments via llms for training embodied agents. arXiv preprint
+arXiv:2403.12014, 2024. 3
+[35] Albert J Zhai and Shenlong Wang.
+Peanut:
+Predicting
+and navigating to unseen targets.
+In 2023 IEEE/CVF In-
+ternational Conference on Computer Vision (ICCV), pages
+10892–10901. IEEE, 2023. 3
+[36] Jiazhao Zhang, Kunyu Wang, Shaoan Wang, Minghan Li,
+Haoran Liu, Songlin Wei, Zhongyuan Wang, Zhizheng
+Zhang, and He Wang.
+Uni-navid: A video-based vision-
+language-action model for unifying embodied navigation
+tasks. arXiv preprint arXiv:2412.06224, 2024. 1, 3
+10
+
+
+Appendix
+A. Additional Implementation Details
+Policy optimization.
+We initialize the navigation pol-
+icy from the released LongNav-R1 RL checkpoint [8].
+We optimize the language-model LoRA parameters [7]
+while keeping the pretrained backbone, including the vi-
+sual encoder, frozen.
+LoRA is applied to the attention
+projections (q proj, k proj, v proj, and o proj)
+and feed-forward projections (gate proj, up proj, and
+down proj).
+Each sampling cycle collects 16 new trajectories using
+the current policy. The newly collected trajectories are op-
+timized for two epochs, with gradients accumulated over
+four trajectories per optimizer update.
+This yields eight
+optimizer updates per cycle. Advantage estimation uses a
+rolling history of at most 256 trajectories. Training rollouts
+permit at most 350 actions. The reference policy is a frozen
+copy of the initial policy. Optimization hyperparameters are
+summarized in Table 5.
+The learning-rate schedule retains its configured 20,000-
+update horizon; each training round is stopped after the 128
+optimizer updates specified in the main paper.
+Evaluation subset construction.
+For each evaluation
+dataset, we construct a fixed 180-episode subset covering
+six target categories: bed, chair, plant, sofa, toilet, and
+TV. Each category contributes 30 episodes. Within each
+category, eligible episodes are divided into three equal-
+frequency bins according to their initial geodesic distances,
+with ten episodes selected from each bin. Selection addi-
+tionally preserves scene coverage and promotes spatial di-
+versity among starting positions. The procedure uses a base
+random seed of 20261103 and excludes technically invalid
+episodes. Policy success, SPL, and action outcomes are not
+used for subset selection. The resulting episode sets remain
+fixed across methods and training rounds.
+B. Navigation Performance on Full Evaluation
+Sets
+Evaluation setup.
+To examine whether the findings from
+the fixed evaluation subsets extend to a broader evaluation
+scope, we evaluate on the full evaluation sets of HM3D V1
+and HM3D V2 [19, 30], and HSSD [11]. We evaluate the
+policies trained in the main experiments without further pa-
+rameter updates. Within each dataset, all policies are tested
+using the same scenes, starting states, and goals. All other
+evaluation settings remain unchanged from the main paper.
+Table 6 reports success rate (SR) and average final dis-
+tance to the target (ADL) for each dataset.
+Table 5. Optimization settings for the LongNav-R1 experiments.
+Parameter
+Value
+Optimizer
+AdamW
+Learning rate
+2 × 10−6
+LoRA rank
+128
+LoRA scaling factor
+256
+LoRA dropout
+0
+Effective batch size (trajectories)
+4
+New trajectories per cycle
+16
+Optimization epochs per cycle
+2
+Advantage-history size
+256
+Discount factor
+0.95
+KL coefficient
+0.001
+Entropy coefficient
+0.002
+Maximum gradient norm
+1.0
+Warmup updates
+32
+Learning-rate schedule
+Linear
+Configured schedule length
+20,000
+Results.
+Table 6 shows that PAGen achieves the high-
+est SR and lowest ADL on all three full evaluation sets.
+Overall, PAGen attains an SR of 80.30%, exceeding Sce-
+neSmith, the strongest baseline in overall SR, by 2.08 per-
+centage points, while reducing overall ADL from 2.085 m
+to 1.722 m. The magnitude of improvement varies across
+datasets. On HM3D V2, PAGen achieves an SR of 89.10%,
+outperforming SceneSmith by 7.00 percentage points. The
+SR gains on HM3D V1 and HSSD are smaller, but PAGen
+still achieves lower ADL than all baselines. Thus, policies
+trained on PAGen scenes complete more tasks and terminate
+closer to the target on average across the evaluated episodes.
+The consistent advantages across the three datasets support
+the findings from the fixed subsets in the main paper, in-
+dicating that the training utility of PAGen-generated scenes
+extends beyond the selected evaluation subsets.
+C. Generalization Across Navigation Policies
+Experimental objective.
+We conduct additional experi-
+ments with CompassNav [12] and OmniNav [29] to exam-
+ine the applicability of PAGen to different navigation poli-
+cies. For each policy, we construct a corresponding PAGen
+scene collection based on its execution feedback and use
+these scenes to train the policy, comparing against train-
+ing on scenes generated by other methods. This experiment
+considers a single round of scene construction and policy
+training to assess whether the training benefits of PAGen
+extend beyond the navigation policy used in the main ex-
+periments.
+Scene construction and comparison setup.
+For Com-
+passNav and OmniNav, we construct policy-specific PAGen
+training scene collections using feedback from their respec-
+tive initial policies, following the procedure described in
+the main paper. These scenes are then used to fine-tune
+11
+
+
+Table 6. Navigation performance of LongNav-R1 trained on scenes generated by different methods, evaluated on the full evaluation sets
+of HM3D V1, HM3D V2, and HSSD. Overall metrics are weighted by the respective episode counts of 2,000, 1,000, and 1,248. SR is
+reported in percentages and ADL in meters. Best results in each column are highlighted in bold.
+HM3D V1
+HM3D V2
+HSSD
+Overall
+Scene source
+SR↑
+ADL↓
+SR↑
+ADL↓
+SR↑
+ADL↓
+SR↑
+ADL↓
+Holodeck
+74.95
+2.311
+80.60
+1.502
+72.11
+2.236
+75.45
+2.099
+LayoutVLM
+69.90
+2.841
+76.60
+1.733
+67.31
+2.870
+70.72
+2.588
+EmbodiedGen V2
+75.60
+2.672
+80.30
+1.359
+74.52
+2.209
+76.39
+2.227
+SceneSmith
+76.75
+2.514
+82.10
+1.337
+77.48
+1.997
+78.22
+2.085
+PAGen (Ours)
+77.35
+1.977
+89.10
+1.106
+77.96
+1.807
+80.30
+1.722
+Table 7. Navigation performance of CompassNav trained on scenes generated by different methods. Evaluation comprises 180 episodes
+per dataset, totaling 540 episodes across HM3D V1, HM3D V2, and HSSD. SR is reported in percentages and ADL in meters. Overall is
+the arithmetic mean across the three datasets. Best results in each column are highlighted in bold.
+HM3D V1
+HM3D V2
+HSSD
+Overall
+Training scene source
+SR↑
+ADL↓
+SR↑
+ADL↓
+SR↑
+ADL↓
+SR↑
+ADL↓
+Holodeck
+40.00
+4.373
+77.78
+1.867
+55.56
+1.971
+57.78
+2.737
+LayoutVLM
+44.44
+2.773
+75.00
+2.816
+50.00
+2.183
+56.48
+2.591
+EmbodiedGen V2
+39.44
+3.782
+79.44
+1.805
+52.22
+2.213
+57.03
+2.600
+SceneSmith
+43.89
+3.365
+80.00
+1.667
+54.44
+2.044
+59.44
+2.359
+PAGen(Ours)
+45.56
+2.645
+81.11
+0.728
+58.33
+1.526
+61.67
+1.633
+Table 8. Navigation performance of OmniNav trained on scenes generated by different methods. Evaluation comprises 180 episodes per
+dataset, totaling 540 episodes across HM3D V1, HM3D V2, and HSSD. SR is reported in percentages and ADL in meters. Overall is the
+arithmetic mean across the three datasets. Best results in each column are highlighted in bold.
+HM3D V1
+HM3D V2
+HSSD
+Overall
+Training scene source
+SR↑
+ADL↓
+SR↑
+ADL↓
+SR↑
+ADL↓
+SR↑
+ADL↓
+Holodeck
+45.55
+5.133
+50.00
+3.155
+40.00
+4.618
+45.18
+4.302
+LayoutVLM
+46.67
+4.690
+50.55
+3.011
+49.44
+3.974
+48.89
+3.892
+EmbodiedGen V2
+42.77
+5.525
+57.22
+2.673
+43.33
+4.634
+47.77
+4.277
+SceneSmith
+43.33
+4.981
+58.33
+2.644
+40.00
+4.656
+47.22
+4.094
+PAGen (Ours)
+47.77
+4.612
+60.00
+2.449
+50.55
+4.355
+52.77
+3.805
+the corresponding policy. Policy parameters remain fixed
+during scene construction. We compare training on scenes
+generated by Holodeck [31], LayoutVLM [22], Embodied-
+Gen V2 [27], SceneSmith [16], and PAGen. For each pol-
+icy, all comparison runs are independently initialized from
+the same released checkpoint, with all experimental settings
+held constant except for the source of training scenes.
+CompassNav adaptation.
+We initialize the policy from the released CompassNav-
+7B checkpoint and reuse its public navigation candidate
+module, input template, and hybrid reward [12].
+Train-
+ing uses group relative policy optimization (GRPO) [21].
+We collect navigation training data in the generated scenes,
+compute geodesic distances to target viewpoints using the
+navigation mesh, and filter anomalous trajectories and low-
+quality target images. For parameter-efficient fine-tuning,
+we insert LoRA adapters into the attention and feed-forward
+projections of all language-model layers while freezing all
+original model parameters. We use a LoRA rank of 128,
+a scaling factor of 256, and zero dropout. Training uses
+a learning rate of 10−6, five sampled responses per input,
+a KL regularization coefficient of 0.01, and 128 optimizer
+updates.
+OmniNav adaptation. We initialize the policy from the re-
+leased OmniNav-relay checkpoint and use its ActionFormer
+navigation branch. Training follows the official supervised
+fine-tuning implementation with waypoint, heading, and
+arrival prediction objectives. We construct training sam-
+ples from continuous navigation demonstrations collected
+in the generated scenes, including historical observations,
+12
+
+
+Table 9. Ablation of oracle-assisted hints on 90 matched episodes.
+Oracle semantic location is the default in PAGen. Best results
+among the listed configurations are highlighted in bold.
+Configuration
+SR (%)↑
+SPL↑
+Standard (none)
+68.88
+0.4057
+Oracle pose
+63.33
+0.3641
+Oracle map
+46.67
+0.2948
+Oracle goal location
+56.66
+0.3753
+Oracle target visibility
+70.00
+0.4167
+Oracle semantic location
+74.44
+0.4075
+current three-view images, and future navigation targets.
+We apply LoRA to the attention projections of the language
+model and optimize only the adapter parameters, keeping
+all remaining model parameters frozen. The LoRA rank
+and scaling factor are set to 8 and 16, respectively, with a
+dropout rate of 0.05. We use a learning rate of 10−5, a co-
+sine learning-rate schedule, an effective batch size of 2, and
+a fixed budget of 1,000 optimizer updates.
+Evaluation protocol. We use the same fixed evaluation
+subsets as in the main paper, comprising 180 episodes each
+from HM3D V1, HM3D V2, and HSSD, for a total of 540
+episodes. Evaluation scenes are separate from the training
+scenes. For each policy, all comparison runs use identical
+evaluation tasks, initial states, success criteria, and maxi-
+mum episode lengths. No auxiliary information is provided
+during evaluation. We report success rate (SR) and average
+final distance to the goal (ADL) to quantify the performance
+changes associated with each training scene source. Overall
+metrics are aggregated over all 540 episodes.
+Results. In Table 7, CompassNav trained on our generated
+scenes achieves the highest SR and lowest ADL on all three
+datasets. Its overall SR reaches 61.67%, exceeding Sce-
+neSmith, the strongest baseline overall, by 2.23 percentage
+points. Overall ADL decreases from 2.359 m to 1.633 m, a
+reduction of 0.726 m. On HM3D V2, the model achieves
+an SR of 81.11% and reduces ADL from the best baseline
+result of 1.667 m to 0.728 m. Both metrics also outperform
+all baselines on HM3D V1 and HSSD.
+In Table 8, training OmniNav on PAGen scenes yields
+the highest SR on all three datasets, together with the best
+overall SR and ADL. PAGen achieves an overall SR of
+52.77%, approximately 3.9 percentage points above Lay-
+outVLM, while reducing overall ADL from 3.892 m to
+3.805 m. On HM3D V2, PAGen improves SR from the best
+baseline result of 58.33% to 60.00% and reduces ADL from
+2.644 m to 2.449 m. It also achieves the best results on both
+metrics on HM3D V1. On HSSD, PAGen attains the high-
+est SR, whereas LayoutVLM achieves the lowest ADL, in-
+dicating that improved task completion does not necessarily
+imply a lower average final distance across all episodes.
+Taken together, the CompassNav and OmniNav compar-
+isons support the training utility of PAGen-generated scenes
+across different navigation policies.
+D. Ablation of Oracle-Assisted Hints
+Objective and setup.
+This section supplements Sec. 4.3
+with an ablation of different forms of oracle-assisted hints.
+We fix the navigation policy parameters and vary only the
+auxiliary information provided during execution-grounded
+diagnosis to assess its effects on navigation performance
+and paired execution outcomes. The oracle-assisted con-
+dition in PAGen uses semantic location hints, termed oracle
+semantic location in this section; the remaining configura-
+tions serve as comparisons.
+We evaluate the policy on 90 paired navigation tasks
+across 15 generated scenes, with six initial poses per scene.
+All conditions share identical scene geometry, targets, ini-
+tial poses, policy weights, and random seeds. Each episode
+allows at most 500 steps and succeeds when the policy is-
+sues a stop action at a geodesic distance of less than 1 m
+from a valid target viewpoint. No additional policy training
+is performed.
+Hint configurations.
+We compare standard execution
+without auxiliary information against five oracle-assisted
+configurations. All configurations use the same navigation
+policy and retain the original RGB observations, differing
+only in the additional information provided.
+Oracle pose. We obtain the agent’s ground-truth 3D posi-
+tion and orientation from Habitat-Sim [20] and provide its
+world coordinates and heading as text. The prompt specifies
+that coordinates are expressed in meters, the Y-axis is verti-
+cal, and heading is measured from the world negative Z-axis
+toward the positive X-axis. Neither the target location nor
+an environment map is provided in this condition.
+Oracle map. We extract a complete navigability map at
+the agent’s current height from the Habitat-Sim navigation
+mesh (NavMesh), using a spatial resolution of 0.1 m, and
+render it as an additional 640 × 640 image. The map dis-
+tinguishes traversable and non-traversable regions by color
+and marks the agent’s current position and heading. The
+policy receives the map image, a textual legend and coordi-
+nate convention, and the position and heading information
+specified in the oracle pose condition.
+Oracle goal location. Using the agent’s ground-truth pose
+and the target object’s ground-truth center, we compute the
+target’s direction relative to the agent’s heading and their
+horizontal Euclidean distance. This information is provided
+as text, with direction discretized into eight directional bins.
+The prompt explicitly identifies the distance as a straight-
+line measurement and clarifies that the indicated direction
+does not imply a collision-free path.
+Oracle target visibility. We determine target visibility from
+the ground-truth semantic instance annotations of the cur-
+13
+
+
+SceneSmith
+Holodeck
+EmbodiedGen V2
+Ours
+S
+G
+Reachable
+S
+G
+Unreachable
+Required study absent
+S
+G
+Reachable
+(a) Study-chair navigation
+S
+G
+Unreachable
+S
+G
+Unreachable
+Target absent *
+S
+G
+Reachable
+(b) Sofa navigation
+S
+G
+Unreachable
+S
+G
+Unreachable
+S
+G
+Unreachable
+S
+G
+Reachable
+(c) Toilet navigation
+Figure 4. Additional qualitative results. Each row compares scenes associated with the same task description: (a) study-chair navigation,
+(b) sofa navigation, and (c) toilet navigation. S and G denote the start and goal approach position, respectively. Solid blue lines indicate
+feasible geometric paths; dashed blue lines are schematic connections, with red crosses marking verified impassable locations. Reachability
+is evaluated using the robot dimensions specified in the experimental setup.
+rent camera view. The target is considered visible if at least
+one pixel belongs to the target instance. When visible, the
+centroid of the target pixels determines its location within
+a 3 × 3 image grid, such as the middle-left region. Target
+visibility and the corresponding image region are supplied
+to the policy as text.
+Oracle semantic location. Following the construction de-
+scribed in the main paper, we provide the target room and,
+when available, a nearby reference object satisfying the se-
+lection criteria.
+This is the default assistance configura-
+tion in PAGen, with reference-object selection following the
+same rules as in the main paper.
+The five configurations are evaluated independently
+rather than cumulatively. Under all conditions, the policy
+autonomously selects all navigation actions, including the
+stop action.
+Evaluation metrics.
+We report success rate (SR) and SPL
+to measure task completion and path efficiency, respec-
+tively, under each hint configuration. All configurations are
+evaluated on the same navigation tasks.
+Results.
+As shown in Table 9, oracle semantic location
+achieves the highest SR among the listed configurations,
+increasing SR from 68.18% to 74.24%.
+SPL improves
+marginally from 0.4057 to 0.4075, indicating that the ob-
+served gains primarily concern task completion. Oracle tar-
+get visibility achieves the highest SPL, with a smaller im-
+provement in SR. In contrast, oracle pose, map, and goal
+location yield lower SR than standard execution. These re-
+sults suggest that additional ground-truth information alone
+does not ensure improved navigation performance; its util-
+ity also depends on the compatibility of its content and rep-
+resentation with the policy. The improvement obtained with
+oracle semantic location therefore provides empirical sup-
+port for the assistance configuration adopted in PAGen’s
+paired execution diagnosis.
+14
+
+
+E. Additional Qualitative Results
+Figure 4 presents additional qualitative comparisons across
+three navigation tasks: finding a study chair, a sofa, and a
+toilet. Each row corresponds to one task, while the columns
+show scenes associated with different methods. The visual-
+izations highlight room layouts, target availability, and the
+spatial relationships between the start and goal approach po-
+sitions.
+These examples illustrate differences in target availabil-
+ity and spatial accessibility. In Fig. 4(a), both SceneSmith
+and our method provide feasible paths to the target chair,
+whereas the Holodeck scene exhibits an obstructed ap-
+proach and the EmbodiedGen V2 scene lacks the required
+separate study. Figure 4(b) illustrates obstructed access to
+the sofa or the absence of the target sofa. In Fig. 4(c), the
+target toilet is present in all three baseline scenes, but im-
+passable locations prevent access from the start to the goal
+approach region. The illustrated scenes from our method
+contain the corresponding targets and provide feasible paths
+to valid goal approach positions.
+15

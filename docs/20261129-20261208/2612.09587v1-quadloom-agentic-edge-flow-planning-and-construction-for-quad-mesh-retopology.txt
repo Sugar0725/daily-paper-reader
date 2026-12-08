@@ -1,0 +1,1348 @@
+QuadLoom: Agentic Edge-Flow Planning and Construction for
+Quad Mesh Retopology
+Yuming Zhao
+Junhui Hou∗
+City University of Hong Kong
+yumzhao2-c@my.cityu.edu.hk, jh.hou@cityu.edu.hk
+QuadLoom
+QuadriFlow
+Figure 1. QuadLoom builds quad meshes whose loops follow the shape. On the right, our mesh of a head, shown in green, closes
+the loops around the eyes and the mouth that a face needs in order to deform, which are colored in blue and yellow, respectively.
+By contrast, on the mesh of QuadriFlow [21] at the same face budget, shown in red, none of the strips traced from the same places
+closes.
+ABSTRACT
+Retopology, which rebuilds a dense surface as a clean quad mesh whose edge loops follow its shape and
+deformation, is an essential but still largely manual step in 3D content creation. Traditional field-aligned
+remeshing methods align quads with curvature and sharp features, but they overlook how the surface will
+deform. Recent learning-based methods generate artist-like meshes directly, yet they are limited by the
+scarcity of quad data and resort to synthetic quad meshes, which lack high-level semantic information
+such as closed edge loops. To address these limitations, we introduce QuadLoom, to our knowledge
+the first agent for retopology, which exploits the artistic knowledge of large language models (LLMs) to
+build artist-style quad meshes without any training. Since LLMs are still insensitive to scale, an image
+model first sketches the intended edge flow over renders of the input, which is converted into an ordered
+plan of modeling operations. Following the plan, an LLM agent builds the mesh region by region with
+artist-style modeling tools, and each round is verified by an independent critic and deterministic checks on
+validity and shape fidelity. Furthermore, we construct RetopoBench to evaluate retopology against artist
+meshes. Experiments on generated meshes demonstrate that QuadLoom outperforms seven field-based
+and generative baselines in edge-flow quality.
+1
+Introduction
+Retopology, which rebuilds a dense and unstructured surface as a clean quad mesh, is an essential step in modern 3D
+content creation. The quality of the resulting mesh largely depends on its edge flow, i.e., the arrangement of edge
+loops and poles. For instance, a face needs loops around the eyes and the mouth to blink and speak, a limb needs
+∗Corresponding author.
+1
+arXiv:2612.09587v1  [cs.AI]  6 Dec 2026
+
+
+QUADLOOM
+A PREPRINT
+loops around its joints to bend, and poles should be hidden in regions with little deformation [14, 37]. However, scans,
+sculpts and the outputs of 3D generators [30, 56, 65] have no such structure, and retopology still relies on manual artist
+work, which is expensive and difficult to scale.
+To automate this process, field-aligned remeshing methods [2, 21, 22, 45] were developed, which align quads with
+curvature and sharp features. However, where a surface will bend depends on its articulation, a property that is “im-
+possible to automatically extract from static meshes” [38], while animation-aware methods [37, 70] require example
+poses that do not exist before rigging.
+More recently, learning-based methods [10, 27, 32, 69] have been proposed to generate artist-like meshes directly.
+However, these data-driven methods are fundamentally limited by the scarcity of quad data. High-quality quad meshes
+are far scarcer than triangle meshes, e.g., 120K against 1.47M in [58]. To make up for the shortage, existing gener-
+ative methods typically resort to synthetic quad data, obtained by merging triangles [32, 66, 69] or by automatic
+remeshing [8]. Unfortunately, such non-native quad meshes lack sufficient high-level semantic information, such as
+closed edge loops, and no large-scale dataset annotates edge loops or density [53]. As a result, these models learn the
+appearance of artist meshes rather than their function.
+We argue that both families lack the knowledge that an artist brings, i.e., what the object is, where it will bend and
+how its loops should run. Artists learn it from drawn topology guides [43] and apply it by sketching: they draw strokes
+over a view, and the tool projects them onto the surface [7, 50]. Our key observation is that large language models
+(LLMs) have also acquired such artistic knowledge. However, they are still insensitive to scale, e.g., weak at placing
+vertices precisely and counting them [57, 62], whereas image models can directly draw the intended edge flow on a
+view. Therefore, we let models draw and judge in image space, while geometric tools place vertices on the surface and
+code checks what can be measured.
+To this end, we propose QuadLoom, a training-free multimodal agent that retopologizes a dense mesh in a plan–build–
+check loop. Specifically, an image model first sketches the intended edge flow over renders of the input, and a VLM
+converts the sketch into an ordered plan of single modeling operations, each located by landmarks and given a vertex
+count. A tool-using agent then builds the mesh with typed tools that mirror artists’ operations and snap each new vertex
+onto the surface, without calling any automatic remesher. Since an unconstrained agent tends to fill large areas with
+regular grids or to script the whole mesh, we restrict it to one region per round and one element per call. Note that a
+correct retopology looks the same as its input once shaded, so the appearance comparison adopted by existing Blender
+agents [18, 64] is uninformative. Instead, the builder and a separate VLM critic observe the wireframe over the input
+from fixed, gridded views, such that each issue is located by a view and a pixel. Finally, as self-assessment tends to be
+lenient [29, 44], a round is accepted only when both the critic and deterministic gates on validity and two-way shape
+fidelity pass.
+Experiments show that QuadLoom significantly outperforms existing methods in quad mesh quality, especially in the
+construction of edge loops. In summary, our main contributions are as follows.
+• We propose QuadLoom, to our knowledge the first agent for retopology, which fully exploits the artistic knowledge
+of LLMs to produce artist-style quad meshes with well-arranged edge loops.
+• To address the insensitivity of LLMs to scale, we let an image model first sketch the plan of edge flow, which
+improves the scale accuracy of the LLM’s actions.
+• We construct RetopoBench, which evaluates retopology against artist meshes, and on which QuadLoom outperforms
+existing quad retopology methods.
+2
+Related Work
+Automatic and interactive quad meshing. Mixed-integer quadrangulation [2] and quantized global parametriza-
+tion [5] cast quad meshing as field-aligned parametrization; Instant Meshes [22] and QuadriFlow [21] scale it up,
+QuadWild [45] adds feature-driven patch layouts, and layout methods optimize patch structure directly [4]; see [3] for
+a survey. Direction fields learned from artist meshes [14], neural and generated cross fields [15, 16] and generated
+quad layouts [25] improve the field or the layout, but intent still enters only through parameters, symmetry options or
+guide strokes [17]. In CrossLift [13], an image model draws quad patterns over renders, which are lifted to a cross
+field: a global parametrization still decides whether a loop closes and where poles fall, whereas our drawing becomes
+an ordered plan in which each loop is built by an explicit call and checked. Closest to us are systems in which the
+2
+
+
+QUADLOOM
+A PREPRINT
+Sketch-guided Planning
+ Sketcher
+input H
+sketch͓
+Planner
+plan = planner(views, sketch)
+plan.steps = [
+ring('eye'), ﬁll('eye'),
+extrude('eye'), loop('nose'),
+loop('mouth'), ......,
+symmetrize() ]
+Region-by-region Building͓
+Builder
+“one region per round, one element per call”
+key loop
+extrude
+fill
+bridge
+mirror
+Round-wise Checking͓
+Critic
+ĺ
+ĺ
+front
+3/4
+Ĳ Gates
+quads
+n
+poles
+n
+process
+n
+coverage
+o
+pass
+output M
+fail
+Figure 2. Overview of QuadLoom. Plan: an image model sketches loops, poles and density over a render of the dense mesh H,
+and a VLM turns the sketch into ordered build steps. Build: a tool-using agent builds one region per round, one element per call,
+from the first key loop to the mirror. Check: an independent critic and deterministic gates judge each round on shared views of M
+over H, their findings set the next round’s task.
+user sketches the patch layout and the system fills it [38, 50], a paradigm that QuadLoom automates, animation-aware
+quadrangulation [37, 70], and interactive tools such as RetopoFlow [7], whose operations our toolset mirrors.
+Learned mesh generation.
+Autoregressive models decode meshes token by token [9, 10, 31, 41, 48, 52],
+with preference or reinforcement fine-tuning for artist-like quality [67, 69]; recent work generates quad-dominant
+meshes [32, 58, 66, 69], learns structural layouts and cross fields [8], assembles local patches [59] or predicts topology
+as a vector field [27]. These models learn the style of artist meshes rather than its function (Sec. 1), decode in one pass
+without checking or repairing a region, and are bounded in face count by their sequence length.
+Agents for 3D content creation. LLM and VLM agents write Blender code to edit scenes and materials, often
+inspecting renders [18–20, 64], model assets [34], arrange scenes through solvers and tool APIs [26, 42, 49, 55, 62],
+drive CAD software [36], assemble buildable structures [46] and draw 3D strokes [57]; benchmarks probe these
+abilities [18, 33, 61]. MeshQuery [47] is closest in acting on an existing mesh: a VLM agent plans UV seams on
+a production quad mesh through a query language. Two lessons recur: typed actions beat raw code [26, 42], and
+deterministic checks beat model judgment for correctness [46, 55]. We carry both to the connectivity of a mesh built
+over an existing surface, where appearance-based verification fails because a correct result looks like its input.
+Grounding and verification. Marks on images improve VLM grounding [60], symbolic cues help more than raw
+pixels [23], and models place objects poorly when they write coordinates directly [62]: our planner names landmarks,
+and tools resolve a pixel of a gridded render on the surface by ray casting. VLM judges [54, 68] must be checked
+against humans [18], and self-reports are poor verification [29, 44]: our acceptance requires metric gates and a critic
+distinct from the builder.
+3
+QuadLoom
+3.1
+Overview
+As shown in Fig. 2, QuadLoom consists of three stages coordinated by an orchestrator, and all geometric operations
+are executed in a single headless Blender [1] process. In the planning stage, which runs only once, an image model
+that we call the sketcher draws the intended edge flow over renders of H, and a VLM planner converts the sketches
+into ordered build steps. Subsequently, in the building stage, a tool-using agent called the builder constructs one region
+of the plan per round with an artist’s toolset, placing a single element in each call. After every round, a VLM critic
+and a set of deterministic gates check the new region together with the whole mesh, and their findings are turned into
+the task of the next round. Since the builder and the critic have to refer to the same positions on the surface, both of
+them observe the mesh through a shared set of fixed views that overlay M on H, so that a pixel position read from an
+image always maps back to the same point on the surface.
+3
+
+
+QUADLOOM
+A PREPRINT
+(a) Sketch
+(b) Agent’s view
+(c) Build process
+Figure 3. One run of QuadLoom on a generated rabbit bust of 172k triangles. (a) The sketch. (b) A view shared by builder and
+critic: M (blue) over H (gray) with the coordinate grid; open edges are orange. (c) The mesh as the build proceeds, new faces in
+dark orange.
+In this way, a judgment made on an image and a defect measured in 3D can both be acted on directly at the surface. In
+the following, we describe the planning (Sec. 3.2), building (Sec. 3.3), and checking (Sec. 3.4) stages in detail.
+3.2
+Sketch-guided Planning
+As discussed in Sec. 1, LLMs are still insensitive to scale and weak at placing and counting vertices precisely, whereas
+image models can directly draw the intended edge flow on a view. Hence, we let an image model draw the edge flow
+before any geometry is built. Specifically, as shown in Fig. 3a, the sketcher edits a plain render of H with thick strokes
+for the principal loops and red dots for the poles. The strokes follow the conventions of artists, such as concentric
+rings around the eyes and mouth, loops around the joints and lines along muscles or panels, and the spacing between
+neighboring strokes indicates the intended density. Note that the sketch only serves as a reference for the flow, and the
+sketcher neither counts nor places vertices.
+Given the renders and the sketches, the planner then writes a build plan that specifies the object type, the symmetry
+mode, the target face count, the loops, poles and density, and a sequence of build steps. Each step builds one element
+of one region, and it names the region, the move, its location, the view whose sketch shows it best and a vertex count,
+where the move is one of ring, contour, loop, strip, extrude, bridge, fill and symmetrize. For instance, a step for an
+eye reads “eye; ring; on the closed eyelid of the +x eye, just inside the lid crease; front view; 24 vertices”. Locations
+are described by landmarks in words, which the builder later finds on its own renders. Moreover, the steps follow the
+order in which an artist works, defining the loops first and then adding growth, connections and fills, and the vertex
+counts are chosen such that the later bridges and fills can be formed. The face budget F further determines a target
+edge length ℓ∗=
+p
+AH/F, which sets the size of rings, strips and extrusion steps. Under mirror symmetry, only the
++x half is built and then mirrored with symmetrize.
+3.3
+Building with an Artist’s Toolset
+The builder is a tool-using agent that runs in a ReAct loop [63] with native function calling. Its system prompt
+describes how artists work, namely defining the key loops first, then extruding and bridging from them, and finally
+filling, welding, relaxing and mirroring the mesh. Its first message contains the plan, the sketches and the task of the
+current round. Since element indices change with every edit, each turn executes exactly one tool call and returns its
+observation either as text or as a render. A round ends when the builder calls finish with a summary of what it has
+built and which chains are still open.
+We observe that a builder without constraints tends to pave large grids or to script whole regions at once. Hence, we fix
+the granularity of construction at two levels. First, each round builds a single region of the plan in order, starting from
+its defining loops. Second, each editing call places a single element, which can be one ring, contour, loop or strip, one
+extrusion of a few rows, one bridge or one fill. Rather than relying on the prompt alone, we enforce this rule by code.
+Specifically, the orchestrator measures what each editing call adds, and a call that adds more than max(128, 0.04F)
+faces, or a run_python call that adds more than two faces or four vertices, is reported to both the builder and the
+critic and fails the process gate of Sec. 3.4.
+To support this workflow, the builder is equipped with 24 typed tools in five groups, which are listed in Tab. 1 and
+most of which mirror a tool of RetopoFlow [7]. All tools are implemented with bmesh and create vertices and faces
+4
+
+
+QUADLOOM
+A PREPRINT
+Table 1. Toolset. The builder’s 24 tools in five groups.
+Group
+Tool
+Description
+Key loops
+add_contour
+loop around a tubular part
+add_ring
+ring around an eye or mouth
+add_loop
+loop along a path
+add_strip
+strip of quads along a path
+Growing
+extrude_chain
+rows of quads from a chain
+bridge_chains
+quads between two chains
+fill_chain
+quad patch in a closed hole
+add_quad
+single quad
+Editing
+merge_by_distance welds open-edge vertices
+move_vertex
+moves and snaps a vertex
+delete_region
+deletes the faces in a ball
+relax
+smooths interior vertices
+symmetrize
+mirrors the built half
+Observing get_stats, shape_check, render, pick_points, bounds, chains, chain_points
+Control
+checkpoint, rollback, run_python, finish
+Table 2. Gates. D: bounding-box diagonal of H; ¯ℓ: mean edge length of M.
+Metric
+Definition
+Gate
+Coverage
+share of up to 3,000 vertices of H within max(0.5¯ℓ, 0.003D) of M
+≥0.97
+Quad ratio
+quads / faces
+≥0.97
+Pole ratio
+interior vertices of valence̸ = 4 / vertices
+≤0.10
+Non-manifold edges with more than two faces
+= 0
+Deviation
+max distance from face centers of M to H, over D
+≤0.015
+Open chains
+boundary and loose chains of M
+≤openings of H
+Chamfer
+mean of the mean distances M →H and H →M, over D
+≤0.005
+HD95
+larger 95th-percentile distance of the two directions, over D
+≤0.01
+Normals
+mean | cos | between the normals of matched samples
+≥0.85
+Process
+editing calls that break the rules of Sec. 3.3
+= 0
+directly, without invoking any automatic remesher. Unlike an artist working in an interactive viewport, the builder
+specifies every operation through textual arguments, so we adopt four designs that make the tools usable by a model.
+First, every new vertex is snapped to H, with rays and normals that remain stable at thin walls such as ears. Second,
+since chain indices change with every edit, an open chain, which serves as the handle of the builder, can be referenced
+by any point near it. Third, before acting, the tools check the vertex counts required for quad meshing, namely equal
+counts for a bridge and an even count for a fill, where the fill is realized as a Coons patch [11]. Fourth, a bad argument
+or a Blender error is returned as an observation, so that the builder can correct its next call.
+3.4
+Round-wise Checking
+After each round, the orchestrator computes the metrics, renders M over H from the fixed views and snapshots the
+mesh. The critic is a VLM that takes no part in building, and it receives the sketches, the current renders, all metrics,
+the plan and the build log of the round. It first judges the process, and a round that paved a large patch, built geometry
+with run_python or touched more than one region fails and is to be rolled back. It then judges the mesh built so far,
+checking whether the loops follow the plan and the form, whether deforming regions have concentric loops, whether
+the poles are few and well placed, and whether spirals, zigzags, overlaps, folds, slivers, density jumps or a changed
+silhouette appear. Finally, the critic returns a verdict passed, a score from 0 to 10, the region to build next and a list
+of issues, each of which carries its severity, region, view, position (x, y), problem and fix.
+Besides the judgment of the critic, the quantities in Tab. 2 are measured by code. Among them, coverage and deviation
+are one-sided, so a mesh can lie on H and still cut across a concavity or flatten a ridge. Hence, the shape gates measure
+the samples of each surface against the other in both directions. When these gates fail, the metrics list the patches of
+H with the worst local HD95, and each patch is reported with a view, a pixel position and a label that tells whether
+5
+
+
+QUADLOOM
+A PREPRINT
+M leaves the surface there, marked as off, or misses a form of H, marked as missed. In addition, the builder can call
+shape_check to measure a single spot densely.
+Combining the two judges, round k is accepted if and only if
+acceptk = passedk ∧V
+g∈G
+
+mg(Mk) ▷◁g θg
+
+,
+(1)
+where gate g compares metric mg with threshold θg, so that the critic and the gates cannot override each other.
+Otherwise, the task of the next round lists the issues of the critic by severity together with their views and pixel
+positions, followed by the region to build next and one line for each failed gate that names the largest uncovered
+regions or the worst patches. The task also contains the summaries of the last six rounds, which keep the builder
+oriented. The run stops when a round is accepted or after 25 rounds, and the orchestrator always exports the current
+mesh.
+4
+RetopoBench
+To evaluate retopology against the work of artists, we construct RetopoBench from public artist quad meshes [12,
+24, 28, 35, 39, 40], which cover characters and creatures, smooth objects and hard-surface parts at different levels of
+complexity. For each artist mesh, we create tasks under several face budgets relative to its face count. Every task
+requires a quad mesh that keeps the boundary loops of the ground truth, and where they apply, the tasks further require
+mirror symmetry, sharp features and closed loops around landmarks such as elbows, knees, eyes and mouths.
+Note that the edge flow of the artist must not leak into the input, since a method could otherwise recover the ground
+truth by simply following the input edges. Hence, we remesh every artist mesh into a smooth and dense triangle mesh
+as the input. Such an input keeps the shape of the artist mesh but none of its edge flow, and it resembles the high-poly
+meshes produced by 3D generative models and digital sculpting.
+For evaluation, a result is regarded as valid if it is a manifold quad mesh that keeps the boundary loops, meets the
+face budget and stays close to the input surface. Beyond validity, we measure the geometric accuracy, the topological
+quality and the behavior under Catmull–Clark subdivision [6]. Each metric is normalized per task between a naive
+voxel remesh and the artist mesh, and the normalized metrics are averaged into the RetopoScore. Moreover, we count
+the constraints that each result satisfies, where a landmark loop is counted only if it is closed and winds around the
+landmark.
+5
+Experiments
+5.1
+Setup
+Implementation. The sketcher is Gemini 3.1 Flash Image, planner and critic are Gemini 3.1 Pro, and the builder is
+Claude Opus 5.5. A run has at most 25 rounds and uses three views at 7682 pixels; every reasoning step, tool call,
+observation and verdict is logged to a replayable trace.
+Baselines. We compare with the two families that turn a dense mesh into a low-poly one without user input. Field-
+based remeshers output quads aligned with a cross field: Instant Meshes [22], QuadWild [45] and NeurCross [16],
+which optimizes a neural cross field per shape. Generative methods are trained on artist meshes: SQuadGen [25]
+generates a quad layout, and BPT [52], DeepMesh [67] and MeshAnything V2 [10] generate triangles. Following
+recent quad generators [32, 66, 69], whose weights are not released, we merge these triangles into quads with the
+operator of [66].
+Metrics. We report the two-sided Chamfer (CD) and Hausdorff (HD) distance to the input, the quad ratio (QR), the
+broken ratio (BR) [69] and a user study (US, Sec. 5.5), recomputed for every method. To measure edge flow, we add
+the share of irregular interior vertices (Irr.) and, building on the loop simplicity of [25], the share of the surface on
+simple closed loops (Loop); against the artist’s mesh, we add the F-score of pole positions (Pole) and the mean angle
+to the artist’s edge directions (Flow).
+Protocol. Every method receives the same dense mesh; generators sample point clouds from it as their releases
+prescribe. The target face count is that of QuadLoom’s result on generated meshes and of the artist’s mesh on Re-
+topoBench: field-based remeshers are tuned towards it through their density parameter, SQuadGen’s layout is refined
+6
+
+
+QUADLOOM
+A PREPRINT
+Input
+Instant Meshes
+QuadWild
+NeurCross
+Ours
+Input
+Instant Meshes
+QuadWild
+NeurCross
+Ours
+Figure 4. Comparison with field-based remeshers. On our meshes, the loops around the eyes (orange), mouth (purple) and nose
+(yellow) all close. On Instant Meshes [22], QuadWild [45] and NeurCross [16], the strips from the same places do not form closed
+loops. Û Zoom in for details.
+SQuadGen
+BPT
+DeepMesh
+MeshAnything V2
+Ours
+SQuadGen
+BPT
+DeepMesh
+MeshAnything V2
+Ours
+Figure 5. Comparison with generative methods. QuadLoom returns an all-quad mesh on every input, closed wherever the input
+is closed. The outputs of SQuadGen [25], BPT [52], DeepMesh [67] and MeshAnything V2 [10] fold, have holes, miss parts or
+keep triangles after merging (red). Û Zoom in for details.
+to it with edge loops, and the triangle generators, which take no count, are reported at the size they emit. Generators
+are sampled three times with fixed seeds and averaged; QuadLoom runs three times.
+5.2
+Main Results
+As shown in Fig. 4, we first compare QuadLoom with the field-based remeshers. Every quad strip of our meshes is
+a closed loop, and we color the 61 loops around the eyes, mouths and noses. The field-based meshes are regular and
+follow the curvature, but their strips rarely close and instead run across the face or down the neck. This is because a
+cross field is determined by the curvature of the surface, whereas the place where a loop closes depends on the parts of
+the shape. QuadWild, which traces a patch layout over the whole surface, closes more strips than Instant Meshes and
+NeurCross, but its patches still follow the sharp features rather than the parts that will deform. This indicates that the
+7
+
+
+QUADLOOM
+A PREPRINT
+Table 3. Quantitative comparison on RetopoBench. #F: mean face count; CD and HD in 10−3D; BR, QR, Irr. and Loop in
+percent.
+Method
+#F
+CD↓
+HD↓
+BR↓QR↑Irr.↓Loop↑
+Field-based remeshers
+Instant Meshes [22]
+6.0k
+0.66
+25.7
+0.0
+100
+6.4
+3.0
+QuadWild [45]
+8.7k
+1.12
+18.4
+0.0
+100
+4.8
+16.5
+NeurCross [16]
+6.1k
+0.78
+30.4
+0.0
+100
+3.2
+5.9
+Generative methods
+SQuadGen [25]
+6.0k
+7.45
+78.4
+55.6
+100
+5.5
+12.5
+BPT [52]
+1.8k
+9.54
+120.6
+44.4
+72.2
+31.1
+2.7
+DeepMesh [67]
+10.2k
+9.28
+88.3
+44.4
+85.8
+13.1
+7.3
+MeshAnything V2 [10]
+1.2k
+5.94
+79.1
+88.9
+77.5
+17.3
+2.4
+Ours
+6.1k
+0.72
+28.9
+11.1
+100
+2.9
+43.0
+Table 4. Quantitative comparison on RetopoBench. #F: mean face count; CD and HD in 10−3D; BR, QR, Irr. and Loop in
+percent.
+Method
+#F
+CD↓
+HD↓
+BR↓
+QR↑
+Irr.↓
+Loop↑
+LLM only
+6.1k
+0.71
+25.5
+0.0
+100
+4
+1.4
+w/o plan
+8.7k
+1.12
+37.2
+29.3
+100
+5.4
+8.9
+Full
+6.1k
+0.72
+28.9
+11.1
+100
+2.9
+43.0
+edge flow of an artist cannot be recovered from the geometry alone and requires knowledge about the shape, which
+the language model provides in QuadLoom.
+We then compare QuadLoom with the generative methods. As shown in Fig. 5, QuadLoom returns an all-quad mesh
+on all eight shapes, closed wherever the input is closed, whereas the generative methods reproduce the local look of
+artist meshes but often fail to produce a valid mesh. SQuadGen folds on the ears of the rabbit, the dog and the bust with
+hair, and the triangle generators ignore the target face count and return open meshes with missing parts and remaining
+triangles on almost every shape. These failures concentrate on thin, long or detailed parts, where many generated
+tokens have to stay consistent with each other. Trained on scarce quad data with a bounded sequence length, these
+models accumulate errors that cannot be corrected once generated, whereas QuadLoom checks every region against
+the input before building the next one.
+As reported in Tab. 3, three observations can be made from the quantitative results. First, the two families of baselines
+sit at opposite ends. The field-based remeshers are accurate and always valid but rarely form loops, whereas the
+generative methods are often broken and far from the input. QuadLoom is the only method that combines a valid mesh
+with closed loops over a large part of the surface. Second, a regular mesh is not necessarily a well-organized one.
+NeurCross has almost as few irregular vertices as ours, yet only a small part of its surface lies on closed loops, which
+shows that the field-based methods pursue the regularity of each vertex but cannot organize the strips into loops, so
+that even their most regular mesh lacks the edge flow of an artist. Third, our meshes are slightly farther from the input
+than those of the field-based remeshers, since QuadLoom, like an artist, spends edges on the loops around the features
+rather than on approximating the surface as closely as possible. This small loss in accuracy is the cost of the structure,
+and it remains far below the error of the generative methods.
+5.3
+Ablations
+Figure 6 and Table 4 removes the two parts that carry the method, with the same models and inputs. Without our
+tools and review rounds, the language model, given the dense mesh, the face budget and Blender, calls the built-in
+QuadriFlow remesher [21]: the mesh is regular, but its quads run in bands across the face, and no loop closes around
+the eyes or the mouth.
+8
+
+
+QUADLOOM
+A PREPRINT
+LLM only
+Full
+LLM only
+Full
+Figure 6. Ablation. With the agent (Full), the loops around the eyes, mouth and nose all close (colors as in Fig. 4). Without it, the
+language model calls QuadriFlow [21] (LLM only), on which only one of the 46 strips from the same places closes.
+Table 5. Animation of the monkey in Fig. 7. Shear: mean change of the corner angles of the deforming quads. Align: mean angle
+between their edges and the direction of the largest stretch. Both in degrees. Bad: share of these quads left with a corner below 30◦
+or above 150◦, in percent.
+Shear↓
+Align↓
+Bad↓
+Pose
+Ours QuadriFlow Ours QuadriFlow Ours QuadriFlow
+Blink
+15.1
+27.1
+10.2
+12.6
+13.8
+23.6
+Half blink
+9.3
+14.7
+9.5
+13.3
+6.0
+13.0
+Surprise
+7.3
+9.2
+12.4
+17.4
+1.9
+2.0
+Ear flap
+5.1
+5.7
+11.1
+15.5
+0.0
+3.2
+Muzzle sway
+5.4
+6.4
+14.5
+20.3
+0.0
+0.0
+5.4
+Animation
+To examine whether our edge flow supports deformation, we animate the monkey of Fig. 6 with one expression rig,
+which is defined on the dense input alone and applied to the input, our mesh and that of QuadriFlow without any
+tuning. As shown in Fig. 7, our mesh reproduces every pose of the input, since its loops around the eyes and the mouth
+carry the motion, whereas the edges of QuadriFlow cross the eyelids and its mesh crumples when the eyes close.
+Table 5 further measures the shear of the deforming quads, the deviation of their edges from the direction of the largest
+stretch and the share of badly shaped quads, denoted as Shear, Align and Bad, respectively. Our advantage is most
+pronounced on large and local motions such as the blink, where the quads of QuadriFlow shear much more and many
+more of them degenerate, and our edges also follow the stretch more closely when the eyes close, the brows rise and
+the ears flap. This indicates that our loops follow the motion that an artist expects for each part, so that the edge flow
+built by QuadLoom directly benefits animation.
+5.5
+User Study
+In our user study, our method received significantly higher ratings, consistently outperforming various quad-mesh
+retopology methods. We recruited 100 participants, each of whom completed 50 pairwise comparisons. As shown in
+Fig. 8, human artists more frequently preferred our results in terms of quad-mesh quality.
+9
+
+
+QUADLOOM
+A PREPRINT
+Rest
+Blink
+Surprise
+Ear flap
+Muzzle sway
+Input
+Ours
+QuadriFlow
+Figure 7. Animating the result. One expression rig, defined on the input alone, drives the input, our mesh (2,018 quads) and that
+of QuadriFlow [21] (1,947 quads); the insets magnify the red boxes. On our mesh, the eyelids close along one loop and the loops
+around the mouth open with it, whereas on the mesh of QuadriFlow the eye crumples and the mouth hardly opens.
+Ours vs. field-based remeshers
+Instant Meshes
+86.1%
+QuadWild
+88.9%
+NeurCross
+69.4%
+Ours vs. generative methods
+SQuadGen
+98.6%
+BPT
+97.5%
+DeepMesh
+83.3%
+MeshAnything V2
+97.2%
+All baselines
+88.7%
+Ours
+Baseline
+Figure 8. User study results. Share of the comparisons in which the participants preferred the mesh of QuadLoom over that of
+each baseline.
+6
+Conclusion
+Retopology is design under constraints. By letting models draw and judge in pixels, tools place vertices on the surface
+and code check what can be measured, QuadLoom turns a sketch of edge flow into a quad mesh one inspectable
+operation at a time, with closed loops where the surface deforms. The verified trajectories it produces may supply the
+intent-labeled data that learned methods lack.
+Limitations. While QuadLoom builds the principal loops of a shape well, it is still not precise enough on fine struc-
+tures such as nostrils and the folds of an ear, which cover only a small area of the fixed views. Moreover, since the
+builder and the critic have to inspect renders of the mesh repeatedly, a run consumes a large number of tokens. In
+future work, we plan to explore close-up views of such structures and more compact observations of the mesh.
+References
+[1] Blender Online Community. Blender – a 3D modelling and rendering package. https://www.blender.org, 2026.
+Version 5.2.
+10
+
+
+QUADLOOM
+A PREPRINT
+[2] David Bommes, Henrik Zimmer, and Leif Kobbelt. Mixed-integer quadrangulation. ACM Transactions on Graphics, 28(3),
+2009.
+[3] David Bommes, Bruno Lévy, Nico Pietroni, Enrico Puppo, Claudio Silva, Marco Tarini, and Denis Zorin.
+Quad-mesh
+generation and processing: A survey. Computer Graphics Forum, 32(6):51–76, 2013.
+[4] Marcel Campen, David Bommes, and Leif Kobbelt. Dual loops meshing: Quality quad layouts on manifolds. ACM Transac-
+tions on Graphics, 31(4), 2012.
+[5] Marcel Campen, David Bommes, and Leif Kobbelt. Quantized global parametrization. ACM Transactions on Graphics, 34
+(6), 2015.
+[6] Edwin Catmull and James Clark. Recursively generated B-spline surfaces on arbitrary topological meshes. Computer-Aided
+Design, 10(6):350–355, 1978.
+[7] CG Cookie. RetopoFlow: Retopology tools for Blender. https://github.com/CGCookie/retopoflow, 2025.
+[8] Yuguang Chen, Xinhai Liu, Xiangyu Zhu, Yiling Zhu, Zhuo Chen, Dongyu Zhang, and Chunchao Guo. TopGen: Learning
+structural layouts and cross-fields for quadrilateral mesh generation. arXiv preprint arXiv:2603.10606, 2026.
+[9] Yiwen Chen et al. MeshAnything: Artist-created mesh generation with autoregressive transformers. In ICLR, 2025.
+[10] Yiwen Chen et al. MeshAnything V2: Artist-created mesh generation with adjacent mesh tokenization. In ICCV, 2025.
+[11] Steven A. Coons. Surfaces for computer-aided design of space forms. Technical Report MAC-TR-41, MIT Project MAC,
+1967.
+[12] Keenan
+Crane.
+Keenan’s
+3D
+model
+repository.
+https://www.cs.cmu.edu/~kmcrane/Projects/
+ModelRepository/, 2024.
+[13] Dale Decatur, Jacob Serfaty, Oded Stein, Amir Vaxman, and Rana Hanocka. Crosslift: Lifting cross fields from 2d visual
+priors. arXiv preprint arXiv:2605.26062, 2026.
+[14] Alexander Dielen et al. Learning direction fields for quad mesh generation. Computer Graphics Forum, 40(5), 2021.
+[15] Qiujie Dong, Jiepeng Wang, Rui Xu, Cheng Lin, Yuan Liu, Shiqing Xin, Zichun Zhong, Xin Li, Changhe Tu, Taku Komura,
+Leif Kobbelt, Scott Schaefer, and Wenping Wang. CrossGen: Learning and generating cross fields for quad meshing. ACM
+Transactions on Graphics, 44(6), 2025.
+[16] Qiujie Dong, Huibiao Wen, Rui Xu, Shuangmin Chen, Jiaran Zhou, Shiqing Xin, Changhe Tu, Taku Komura, and Wenping
+Wang. Neurcross: A neural approach to computing cross fields for quad mesh generation. ACM Transactions on Graphics
+(TOG), 44(4):1–17, 2025.
+[17] Exoside. Quad remesher. https://exoside.com, 2025.
+[18] Yunqi Gu, Ian Huang, Jihyeon Je, Guandao Yang, and Leonidas Guibas. BlenderGym: Benchmarking foundational model
+systems for graphics editing. In CVPR, 2025.
+[19] Kunal Gupta, Gaurav Joshi, Yen-Ru Chen, Seemandhar Jain, Ishit Mehta, and Manmohan Chandraker. Material apprentice:
+Reflecting process expertise in procedural material generation. In ECCV, 2026.
+[20] Ian Huang, Guandao Yang, and Leonidas Guibas. BlenderAlchemy: Editing 3D graphics with vision-language models. In
+ECCV, 2024.
+[21] Jingwei Huang, Yichao Zhou, Matthias Nießner, Jonathan Richard Shewchuk, and Leonidas J. Guibas. QuadriFlow: A
+scalable and robust method for quadrangulation. Computer Graphics Forum, 37(5), 2018.
+[22] Wenzel Jakob, Marco Tarini, Daniele Panozzo, and Olga Sorkine-Hornung. Instant field-aligned meshes. ACM Transactions
+on Graphics, 34(6), 2015.
+[23] Muhammad Kamran Janjua, Hugo Silva, Di Niu, and Bahador Rashidi. Don’t show pixels, show cues: Unlocking visual tool
+reasoning in language models via perception programs. In Proceedings of the IEEE/CVF Conference on Computer Vision and
+Pattern Recognition (CVPR), pages 5165–5174, 2026.
+[24] Khronos Group. glTF sample assets. https://github.com/KhronosGroup/glTF-Sample-Assets, 2025.
+11
+
+
+QUADLOOM
+A PREPRINT
+[25] Youkang Kong, Yang Liu, Yue Dong, Xin Tong, and Heung-Yeung Shum. SQuadGen: Generating simple quad layouts via
+chart distance fields. ACM Transactions on Graphics (SIGGRAPH), 45(4), 2026.
+[26] Zhengfei Kuang, Rui Lin, Long Zhao, Gordon Wetzstein, Saining Xie, and Sanghyun Woo. VULCAN: Tool-augmented multi
+agents for iterative 3D object arrangement. In CVPR, 2026.
+[27] Haoxuan Li, Ziya Erkoç, Daniele Sirigatti, Vladislav Rosov, Lei Li, Angela Dai, and Matthias Nießner. TriFlow: Generating
+artist-like 3D mesh topology via nearest-vertex vector fields. In ECCV, 2026.
+[28] Ruilong Li et al. Learning formation of physically-based face attributes. In CVPR, 2020.
+[29] Xirui Li, Peng Shi, Mingwen Dong, Sheng Zhang, Zhuoyan Xu, Dongkyu Lee, Shuaichen Chang, Yi Xiang, Lin Pan, and
+Jiarong Jiang. LEGO-Anything: Coding agents for 3D scene reconstruction. arXiv preprint arXiv:2609.36380, 2026.
+[30] Yangguang Li, Zi-Xin Zou, Zexiang Liu, Dehu Wang, Yuan Liang, Zhipeng Yu, Xingchao Liu, Yuan-Chen Guo, Ding Liang,
+Wanli Ouyang, et al. Triposg: High-fidelity 3d shape synthesis using large-scale rectified flow models. IEEE Transactions on
+Pattern Analysis and Machine Intelligence, 2025.
+[31] Stefan Lionar et al. TreeMeshGPT: Artistic mesh generation with autoregressive tree sequencing. In CVPR, 2025.
+[32] Jian Liu, Chunshi Wang, Song Guo, Haohan Weng, Zhen Zhou, Zhiqi Li, Jiaao Yu, Yiling Zhu, Jing Xu, Biwen Lei, Zhuo
+Chen, and Chunchao Guo. QuadGPT: Native quadrilateral mesh generation with autoregressive models. In ICLR, 2026.
+[33] Ling Liu, Bingchen Gong, Amal Dev Parakkat, and Maks Ovsjanikov. 3DHarnessBench: Probing agentic 3D-to-code capa-
+bilities of frontier vision-language models. arXiv preprint arXiv:2609.06535, 2026.
+[34] Sining Lu, Guan Chen, Nam Anh Dinh, Itai Lang, Ari Holtzman, and Rana Hanocka. LL3M: Large language 3D modelers.
+arXiv preprint arXiv:2508.08228, 2025.
+[35] MakeHuman Community.
+MakeHuman 1.x base mesh.
+https://github.com/makehumancommunity/
+makehuman, 2024. CC0.
+[36] Dimitrios Mallis et al. CAD-Assistant: Tool-augmented VLLMs as generic CAD task solvers. In ICCV, 2025.
+[37] Giorgio Marcias, Nico Pietroni, Daniele Panozzo, Enrico Puppo, and Olga Sorkine-Hornung. Animation-aware quadrangula-
+tion. Computer Graphics Forum, 32(5), 2013.
+[38] Giorgio Marcias, Kenshi Takayama, Nico Pietroni, Daniele Panozzo, Olga Sorkine-Hornung, Enrico Puppo, and Paolo
+Cignoni. Data-driven interactive quadrangulation. ACM Transactions on Graphics, 34(4), 2015.
+[39] MB-Lab Community. MB-Lab humanoid library. https://github.com/animate1978/MB-Lab, 2024. AGPL-3.0.
+[40] NASA. NASA 3D resources. https://github.com/nasa/NASA-3D-Resources, 2024.
+[41] Charlie Nash, Yaroslav Ganin, S. M. Ali Eslami, and Peter W. Battaglia. PolyGen: An autoregressive generative model of 3D
+meshes. In ICML, 2020.
+[42] SeongRae Noh, SeungWon Seo, Gyeong-Moon Park, and HyeongYeop Kang. Edit-As-Act: Goal-regressive planning for
+open-vocabulary 3D indoor scene editing. In CVPR, 2026.
+[43] Jason Osipa. Stop Staring: Facial Modeling and Animation Done Right. Wiley, 3rd edition, 2010.
+[44] Enrong Pan, Ryan Zhou, and Ting Hu. Self-reports are not verification: Environment-grounded auditing of LLM operators in
+evolutionary search. arXiv preprint arXiv:2609.00652, 2026.
+[45] Nico Pietroni, Stefano Nuvoli, Thomas Alderighi, Paolo Cignoni, and Marco Tarini.
+Reliable feature-line driven quad-
+remeshing. ACM Transactions on Graphics, 40(4), 2021.
+[46] Ava Pun et al. Generating physically stable and buildable brick structures from text. In ICCV, 2025.
+[47] Marco Schouten, Arthur Roullier, Elie Michel, Ruben Wiersma, Axel Paris, and Tamy Boubekeur. MeshQuery: Agentic seam
+planning for UV parametrization. arXiv preprint arXiv:2610.02507, 2026.
+[48] Yawar Siddiqui et al. MeshGPT: Generating triangle meshes with decoder-only transformers. In CVPR, 2024.
+[49] Fan-Yun Sun et al. LayoutVLM: Differentiable optimization of 3D layout via vision-language models. In CVPR, 2025.
+12
+
+
+QUADLOOM
+A PREPRINT
+[50] Kenshi Takayama, Daniele Panozzo, Alexander Sorkine-Hornung, and Olga Sorkine-Hornung. Sketch-based generation and
+editing of quad meshes. ACM Transactions on Graphics, 32(4), 2013.
+[51] Gabriel Taubin. A signal processing approach to fair surface design. In SIGGRAPH, 1995.
+[52] Haohan Weng et al. Scaling mesh generation via compressive tokenization. In CVPR, 2025.
+[53] Jiafeng Wu, Zhuofan Lou, Jian Liu, Dazhao Du, Chunchao Guo, and Song Guo. From visual synthesis to interactive worlds:
+Toward production-ready 3D asset generation. arXiv preprint arXiv:2604.23629, 2026.
+[54] Tong Wu, Guandao Yang, Zhibing Li, Kai Zhang, Ziwei Liu, Leonidas Guibas, Dahua Lin, and Gordon Wetzstein. GPT-
+4V(ision) is a human-aligned evaluator for text-to-3D generation. In CVPR, 2024.
+[55] Hongchi Xia, Xuan Li, Zhaoshuo Li, Qianli Ma, Jiashu Xu, Ming-Yu Liu, Yin Cui, Tsung-Yi Lin, Wei-Chiu Ma, Shenlong
+Wang, Shuran Song, and Fangyin Wei. SAGE: Scalable agentic 3D scene generation for embodied AI. In CVPR, 2026.
+[56] Jianfeng Xiang et al. Structured 3D latents for scalable and versatile 3D generation. In CVPR, 2025.
+[57] Hongcan Xiao, Xinyue Xiao, Yilin Wang, Yue Zhang, and Yonggang Qi. 3DrawAgent: Teaching LLM to draw in 3D with
+early contrastive experience. In CVPR, 2026.
+[58] Rui Xu, Dafei Qin, Kaichun Qiao, Qiujie Dong, Huaijin Pi, Qixuan Zhang, Longwen Zhang, Lan Xu, Jingyi Yu, Wenping
+Wang, et al. Strips as tokens: Artist mesh generation with native uv segmentation. arXiv preprint arXiv:2604.09132, 2026.
+[59] Rui Xu, Tianyang Xue, Qiujie Dong, Le Wan, Zhe Zhu, Peng Li, Zhiyang Dou, Cheng Lin, Shiqing Xin, Yuan Liu, Wenping
+Wang, and Taku Komura. MeshMosaic: Scaling artist mesh generation via local-to-global assembly. In CVPR, 2026.
+[60] Jianwei Yang, Hao Zhang, Feng Li, Xueyan Zou, Chunyuan Li, and Jianfeng Gao. Set-of-mark prompting unleashes extraor-
+dinary visual grounding in GPT-4V. arXiv preprint arXiv:2310.11441, 2023.
+[61] Luyu Yang, Yutong Dai, An Yan, Viraj Prabhu, Ran Xu, and Zeyuan Chen. DreamHouse: How far are vision-language models
+from constructing the real world? In ECCV, 2026.
+[62] Yue Yang, Fan-Yun Sun, Luca Weihs, et al. Holodeck: Language guided generation of 3D embodied AI environments. In
+CVPR, 2024.
+[63] Shunyu Yao, Jeffrey Zhao, Dian Yu, Nan Du, Izhak Shafran, Karthik Narasimhan, and Yuan Cao. ReAct: Synergizing
+reasoning and acting in language models. In ICLR, 2023.
+[64] Shaofeng Yin, Jiaxin Ge, Zora Zhiruo Wang, Chenyang Wang, Xiuyu Li, Michael J. Black, Trevor Darrell, Angjoo Kanazawa,
+and Haiwen Feng. Vision-as-inverse-graphics agent via interleaved multimodal reasoning. In ECCV, 2026.
+[65] Longwen Zhang et al. CLAY: A controllable large-scale generative model for creating high-quality 3D assets. ACM Trans-
+actions on Graphics, 43(4), 2024.
+[66] Yiheng Zhang, Zhe Zhu, Tingrui Shen, Zhuojiang Cai, Tianxiao Li, Zixing Zhao, Qiujie Dong, Zhiyang Dou, Jiepeng Wang,
+Le Wan, Yuwang Wang, Wenping Wang, Yuan Liu, and Cheng Lin. QuadLink: Autoregressive quad-dominant mesh genera-
+tion via point-relation learning. arXiv preprint arXiv:2605.16813, 2026.
+[67] Ruowen Zhao et al. DeepMesh: Auto-regressive artist-mesh creation with reinforcement learning. In ICCV, 2025.
+[68] Lianmin Zheng et al. Judging LLM-as-a-judge with MT-Bench and Chatbot Arena. In NeurIPS Datasets and Benchmarks
+Track, 2023.
+[69] Zhou et al. Mesh-Pro: Asynchronous advantage-guided ranking preference optimization for artist-style quadrilateral mesh
+generation. In CVPR, 2026.
+[70] Jiaran Zhou, Marcel Campen, Denis Zorin, Changhe Tu, and Claudio T Silva. Quadrangulation of non-rigid objects using
+deformation metrics. Computer Aided Geometric Design, 62:3–15, 2018.
+13
+
+
+QUADLOOM
+A PREPRINT
+Supplementary Material
+In this supplementary material, we first summarize the main loop of QuadLoom in Sec. S1 and list the complete toolset
+in Sec. S2. We then describe the geometric operations behind the tools in Sec. S3, the metrics and checks computed
+in every round in Sec. S4, and the orchestration in Sec. S5. Finally, we give the details of the experiments in Sec. S6.
+S1
+Main loop
+Algorithm S1 summarizes the main loop of QuadLoom. Before planning, the orchestrator fixes the cameras from the
+bounding box of H, derives the target edge length ℓ∗=
+p
+AH/F from the surface area AH and the face budget F,
+and estimates the mirror plane. The sketcher then draws the edge flow over renders of H, and the planner turns the
+sketches into ordered build steps, each of which builds one element of one region. If sketching fails, the planner works
+from the plain renders instead. In every round, the builder works on the current task until it calls finish, and the
+orchestrator logs what each of its editing calls adds to the mesh. After the round, the orchestrator computes the metrics
+of the current mesh Mk, renders it over H and takes a snapshot, and the critic reviews the round given the sketches,
+the renders, the metrics, the plan and the build log. The run ends once the critic passes the round and all gates pass,
+the process gate included. Otherwise, the next task combines the issues raised by the critic, the next region of the plan,
+the failed gates with their uncovered regions and worst patches, and the summaries of the last six rounds. The current
+mesh is exported after at most 25 rounds, and it is also exported whenever an error occurs.
+Algorithm S1 QuadLoom
+Require: dense mesh H, face budget F
+1: fix the cameras from the bounding box of H; ℓ∗←
+p
+AH/F; estimate the mirror plane
+2: S ←SKETCHER(renders of H)
+▷plain renders if sketching fails
+3: P ←PLANNER(renders, S)
+▷ordered build steps, one element of one region each
+4: T ←first task: build the first region of P
+5: for k = 1, . . . , 25 do
+6:
+run BUILDER(P, S, T) until finish
+▷one call per turn; log what each editing call adds
+7:
+compute the metrics of Mk; render Mk over H; snapshot Mk
+8:
+Vk ←CRITIC(S, renders, metrics, P, build log)
+9:
+if Vk passed and all gates pass, the process gate included then break
+10:
+T ←issues of Vk + next region + failed gates with uncovered regions and worst patches + last six summaries
+11: export the current mesh
+▷also on any error
+S2
+Toolset
+Table S1 lists all 24 tools of the builder together with their arguments, the RetopoFlow tool that each of them mirrors,
+and the number of times each tool was called in four runs of our system. The tools fall into five groups. The key-loop
+tools lay the loops that define a region, such as contours around the neck and the limbs or rings around the eyes and
+the mouth, and the growing tools extend the mesh from these loops by extrusion, bridging and filling. The editing
+tools weld, move, delete, relax and mirror existing elements, the observing tools return measurements and renders of
+the current mesh, and the control tools take and restore snapshots, run inspection code and end the round. Note that a
+chain can be referenced either by its index or by any nearby 3D point, and that the tools placing rings, loops and strips
+also accept a view together with pixel coordinates in place of 3D points.
+S3
+Geometric details
+S3.1
+Shared views and picking
+The models perceive the mesh only through renders, so a position in an image must always refer to the same point
+on the surface. To this end, all renders are produced by the same orthographic cameras, which are determined by the
+bounding box of H alone. Specifically, denoting the center of the bounding box by c and its half-diagonal by r, we
+14
+
+
+QUADLOOM
+A PREPRINT
+Table S1. The 24 tools of the builder. Chains can be referenced by index or by any nearby 3D point, and the arguments written as
+v+xy accept a view and pixel coordinates in place of 3D points. Calls counts the calls of each tool over four runs of our system,
+4,528 in total.
+Group
+Tool
+Arguments
+What it does
+RetopoFlow
+Calls
+Key loops
+add_contour
+plane point, plane normal, n
+cuts H with a plane and resamples the section into an n-vertex
+loop, e.g. for necks, limbs and fingers
+Contours
+163
+add_ring
+n, radius, center or v+xy, second ra-
+dius, axis
+circular or elliptic ring around a point, snapped by rays along ±
+the normal, e.g. for eyes, mouth and nostrils
+Contours
+8
+add_loop
+n, closed, points or v+xy
+n vertices evenly along a path, e.g. a stroke traced on a render
+where the sketch shows a loop
+Strokes
+130
+add_strip
+segments, width, points or v+xy
+one-face-wide strip along a path, whose sides follow normal ×
+tangent, e.g. for brows and the jaw line
+PolyStrips
+6
+Growing
+extrude_chain
+chain, steps, distance, range, toward,
+flip, smooth
+rows of quads along the surface, spaced by the chain’s mean
+edge length by default
+–
+125
+bridge_chains
+two chains, ranges, cuts
+bridges two chains with equal counts, where cuts insert interme-
+diate loops
+Patches
+302
+fill_chain
+chain, span, offset
+fills a closed hole with an even count n by a Coons patch of span
+× (n/2−span)
+Patches
+79
+add_quad
+four points
+a single quad that reuses nearby vertices
+PolyPen
+13
+Editing
+merge_by_distance
+distance
+welds nearly touching open-edge vertices, by default within
+0.3¯ℓ
+–
+16
+move_vertex
+near, to
+moves the vertex nearest to a point and snaps it
+Tweak
+1,401
+delete_region
+center, radius
+deletes the faces and loose vertices inside a ball, so that the part
+can be rebuilt
+–
+26
+relax
+iterations, factor, center, radius
+smooths interior vertices and re-snaps them, keeping open edges
+fixed
+Relax
+241
+symmetrize
+axis, kept side, plane
+mirrors the kept half across the estimated plane, welds the seam
+and keeps quads
+Mirror
+7
+Observing
+get_stats
+–
+quad ratio, poles, open chains, edge-length spread, coverage
+with the largest uncovered regions, and the two-way shape
+match with the worst-fitting patches
+–
+128
+shape_check
+center or v+xy, radius
+dense two-way shape match inside a sphere of default radius
+D/10 and its worst spots, each marked off or missed
+–
+24
+render
+views
+H in gray and M in blue with black edges, orange open edges
+and a grid every 0.1, framed identically in every round
+–
+143
+pick_points
+view, xy
+maps pixel coordinates to surface points by Eq. (S1) and returns
+nothing on a miss
+–
+4
+bounds
+–
+bounding box of H
+–
+3
+chains
+–
+open chains, each with its type, closedness, vertex count, refer-
+ence point, center and length
+–
+249
+chain_points
+chain
+ordered vertices of a chain, used to specify ranges
+–
+523
+Control
+checkpoint
+tag
+snapshots M
+Undo
+138
+rollback
+tag
+restores a snapshot, one of which is taken automatically after
+each round
+Undo
+57
+run_python
+code
+runs Blender Python with the tool library loaded for inspection
+and small local fixes, may not add geometry, and does not undo
+changes made before an error
+–
+664
+finish
+summary
+ends the round with what was built, the remaining open chains
+and the unresolved issues
+–
+78
+place each camera at a distance of 10r from c with an orthographic scale of s = 2.2r, and render the front, left and
+three-quarter views at a resolution of 768 × 768. As the framing depends only on H, a pixel corresponds to the same
+surface point in all rounds. As shown in Fig. 3b, each render overlays M in blue on H in gray, with interior edges
+drawn in black and open edges in orange. On top of it, a red grid with a spacing of 0.1 and its origin at the top left
+allows a model to read normalized coordinates (x, y) ∈[0, 1]2 directly from the image. To keep M visible over H,
+its faces and edges are subdivided by a factor of 4, snapped to H and lifted along the normal by 0.003r and 0.006r,
+respectively, and all images are stored as JPEG at quality 88.
+A point (x, y) in view v is mapped back to the surface through the orthographic ray
+pv(x, y) = ev + s (x −1
+2) uv + s ( 1
+2 −y) wv + t dv,
+t ≥0,
+(S1)
+where ev is the camera position, uv and wv are its right and up axes, dv is its viewing direction and s is the ortho-
+graphic scale defined above. The first hit of this ray on H, which is found with a BVH, is taken as the surface point.
+Accordingly, the tools that place rings, loops and strips accept (v, x, y) in place of 3D coordinates, and both the issues
+raised by the critic and the worst-fitting patches reported by the metrics are located in the same form.
+15
+
+
+QUADLOOM
+A PREPRINT
+S3.2
+Snapping, normals and growing
+Every new vertex is snapped to the nearest surface point of H, which a BVH over H in world coordinates returns.
+Rings are the exception, since they cast rays in both directions along the normal so that they do not land on the far side
+of a thin wall. New faces take the winding of their adjacent faces, and isolated faces follow the normal of H.
+Since thin parts such as ears carry surfaces of opposite orientation within a small distance, a plain average of face
+normals can cancel out there. We therefore estimate the normal at a point p by averaging the faces within a radius r
+with area weights capped at πr2, keeping only the faces that lie roughly on the side of the normal n0 of the nearest
+face, which is formulated as
+ˆn(p) = normalize
+ P
+f∈N +
+r (p) min(Af, πr2) nf
+
+,
+N +
+r (p) = {f ∈Nr(p) : nf · n0 > −0.55}.
+(S2)
+In this way, the back of a thin sheet no longer cancels its front, and the estimate yields the bisector at creases sharper
+than about 60◦. Moreover, if the nearest face is tiny, with A < 0.05πr2, and faces of the opposite orientation at the
+same depth outweigh the faces on the same side three to one, the nearest face is treated as a flipped sliver.
+When a chain is extruded, its vertex vi grows along di = ˆn(vi) × ti, where ti is the tangent of the chain. The sign
+of di is chosen so that the new rows grow away from the adjacent faces. A chain without adjacent faces follows the
+toward argument instead, and a loose closed loop without this argument grows outward. The default step equals the
+mean edge length of the chain, which yields nearly square faces. Each new row then receives two passes of tangential
+Taubin smoothing [51] with λ = 0.5 and µ = −0.53, which are skipped for closed chains with fewer than 12 vertices
+and for open chains with fewer than 5. Vertices that advance less than half a step are reverted to their unsmoothed
+positions.
+To bridge two closed loops A and B of n vertices, we choose the offset o and the direction s that minimize the total
+distance between corresponding vertices,
+(o∗, s∗) = arg
+min
+o, s∈{±1}
+Pn−1
+i=0
+Ai −B(o+s i) mod n
+.
+(S3)
+For two open chains, the two pairings of their endpoints are compared instead. The intermediate loops are interpolated
+between the two chains and snapped to H. Note that a zipper bridge, whose chains share vertices, creates triangles at
+the shared vertices and reports them to the builder. A fill splits a closed loop of n vertices into four sides of lengths
+a, b, a, b with a + b = n/2, and places the interior vertices with the bilinear Coons patch [11]
+P(u, v) = (1 −v)B(u) + vT(u) + (1 −u)L(v) + uR(v)
+−
+
+(1 −u)(1 −v)P00 + u(1 −v)P10
++ (1 −u)vP01 + uvP11
+
+,
+(S4)
+where B, T, L and R denote the bottom, top, left and right sides and Pij the corners. The interior vertices are finally
+snapped to H.
+S3.3
+Chains, welding and symmetry
+Since the builder often refers to an open chain by a nearby point, the resolution of a point to a chain has to be
+unambiguous and stable. To this end, chains are first sorted deterministically by length and center. A point is then
+resolved to the chain that minimizes max(min(dseg, dcen), 10−4), with ties broken by dseg, where dseg and dcen denote
+the distances to the segments and to the centroid of the chain. As a result, the center of concentric rings resolves to the
+inner ring. In addition, each chain reports a reference point that resolves to it alone.
+Welding only involves vertices on open edges, by default within 0.3¯ℓ, and a pair of vertices is considered only if it is
+closer than half of the shortest edge of each vertex. Clusters grow from the closest pairs by union–find, and two clusters
+merge only if they share no edge or face and every pair across them lies within the threshold, which corresponds to
+complete linkage. In this way, corners where three or more patches meet are closed without collapsing neighboring
+vertices.
+16
+
+
+QUADLOOM
+A PREPRINT
+When the plan declares mirror symmetry, the builder constructs only the +x half and mirrors it with symmetrize
+across a plane estimated from H. Until the mirroring, the coverage, the uncovered regions and the worst patches
+are reported for the +x half only, so that the builder is not drawn to the other side, whereas the gates are always
+evaluated on the whole mesh. To estimate the mirror plane robustly, we mirror 600 samples of H across candidate
+planes x = c, which comprise 41 positions within half a span of the bounding-box center together with c = 0, and
+measure the distances of the mirrored samples to H. The candidates are compared by the median distance, which
+tolerates asymmetric parts that cover almost half of the samples. Ties within 10−4D are broken by the 80th percentile,
+which separates shapes elongated along x, and then by the distance to the box center. Finally, golden-section search
+refines the selected plane.
+S4
+Metrics and checks in the loop
+The shape metrics compare M with H in both directions. Specifically, we draw 3,000 area-weighted points on each
+surface with a fixed seed, so that an unchanged mesh yields the same numbers, and measure the distance from each
+point to the nearest point of the other surface relative to D. Denoting the two sets of distances by dM→H and dH→M,
+we compute
+Chamfer = 1
+2
+ mean dM→H + mean dH→M
+
+,
+HD95 = max
+ P95(dM→H), P95(dH→M)
+
+.
+(S5)
+Normal consistency is the mean absolute cosine between the face normal at a sample and the normal of the other
+surface at its nearest point, taken over the samples closer than 0.02D. The thresholds of Tab. 2 follow hand-made
+retopologies measured against their dense inputs, whose Chamfer distances lie between 0.001D and 0.004D.
+Beyond these global numbers, the metrics also locate where the fit is worst. To this end, k-means splits the samples of
+H into 24 patches of about equal area. Since the split depends only on H, the patch identifiers persist across rounds.
+Every sample of both surfaces is assigned to the nearest patch center, and each patch reports its local Chamfer distance,
+HD95 and maximum distance, the view that its surface faces most, the pixel of its center in that view, and whether
+dM→H or dH→M dominates, which is marked as off or missed, respectively. The metrics list the six worst patches
+by HD95 together with the median over all patches, which distinguishes a single outlier from a uniformly coarse fit.
+Moreover, shape_check repeats this measurement with 20,000 samples per surface inside a sphere and returns up
+to five well-separated worst spots.
+Coverage is complemented by a report of the uncovered regions. The sampled vertices of H that are farther from M
+than the coverage tolerance are binned into voxels of size D/16 and merged by 26-connectivity, and the five largest
+clusters are reported with their centers, shares and bounding boxes. When the coverage gate fails, these clusters are
+passed on to the task of the next round, in the same way as a failed shape gate passes on the three worst patches.
+Finally, the process gate relies on the build log. Before and after every editing call, the orchestrator reads the face and
+vertex counts of M, except for rollbacks and mirroring, which legitimately change many faces. The differences are
+appended to the build log of the round, whose last 80 entries are given to the critic. A call that exceeds the limits of
+Sec. 3.3 is marked in the log and reported to the builder together with the observation of the call, and it turns into a
+failure of the process gate at the end of the round.
+S5
+Orchestration and robustness
+In the orchestrator front end, all models are called through an OpenAI-compatible gateway, and their identifiers are
+listed in Tab. S2.
+Table S2. Model identifiers used in the experiments of Sec. 5.
+Role
+Model identifier
+Sketcher
+gemini-3.1-flash-image
+Planner
+gemini-3.1-pro-preview
+Builder
+claude-opus-5-5, falling back to gpt-5.6
+Critic
+gemini-3.1-pro-preview at temperature 0
+17
+
+
+QUADLOOM
+A PREPRINT
+The tools are passed to the builder as function definitions with JSON schemas, which specify types, enumerations and
+3D points and are validated by the API. Every request forces a tool call and disables parallel calls. Images returned by
+a tool follow as a user message, and tool arguments are sanitized to valid JSON before they enter the history. A reply
+that contains only text triggers a reminder and counts as a call. The plan images stay in the context, whereas renders
+older than the last two messages are replaced by placeholders. A round ends when the builder calls finish, with a
+safety cap of 500 calls.
+The orchestrator is designed so that a failure of a model or of Blender never loses the current mesh. A critic reply
+without an explicit passed field counts as a failed round. Model failures do not count as calls. Instead, an empty
+or filtered reply is retried once and then sent to the fallback model, three consecutive turns in which every model
+fails stop the run, and an exhausted API budget stops it at once. Loading, planning and all rounds are wrapped in a
+single try/finally block, so that the current mesh and a result file are written whatever happens, and the exit code
+distinguishes accepted runs, exhausted rounds and errors. Blender runs as a separate process that is reached over a
+local socket. Each launch carries a random token, a client that disappears releases the port within two seconds, and a
+request that times out and whose ping also fails marks Blender as hung and stops the run.
+Besides the orchestrator, which plays all roles with gateway models, a second front end lets a coding agent play the
+roles itself through stateless shell commands and keeps the loop state, namely the plan, the round, the task and the
+build log, in a session file. In this front end, the agent plans and builds, and the critic is either a sub-agent started in
+a fresh context, which receives only the critic prompt, the images and the build log, or the gateway critic. Both front
+ends share the prompts, the tools, the gates, the process check and the Blender operations. The run of Fig. 3 and our
+head in Fig. 1 were built with the second front end, with Claude Opus 5.5 as planner and builder and fresh-context
+sub-agents of Claude Sonnet 5.5 or Opus 5.5 as critic.
+S6
+Experimental details
+S6.1
+Baselines
+All baselines run from their official releases. Instant Meshes [22] runs in its pure-quad mode with 4-RoSy orientation
+and 4-PoSy position fields, and QuadWild [45] runs on a CPU with a manifold input. For both methods, the density
+parameter is searched until the face count lies within 10% of the target, where the method allows it. NeurCross [16]
+optimizes its cross field per shape for 480 s on the input decimated to 50k triangles, and the quads are extracted
+from the field with libQEx. For NeurCross, inputs with genus above zero are first voxel-remeshed, and the output
+vertices are snapped back to the original surface. SQuadGen [25] generates a quad layout at a subdivision level of
+its own choice, and we keep the layout with its singularities and refine it with edge loops to the target face count.
+For BPT [52] and DeepMesh [67], we use the released 8k-face model and the released 0.5B model, respectively.
+These two generators and MeshAnything V2 [10] are conditioned on point clouds with normals sampled from the
+dense input, and for MeshAnything V2 we adopt the Marching Cubes preprocessing that its authors recommend for
+such inputs. Their triangles are merged into quads with the released operator of QuadLink [66] at its default settings.
+Since these generators take no face count, they are evaluated at the size they emit, which is at most 1,600 faces for
+MeshAnything V2. Where a method requires a manifold input, all methods receive the same repaired mesh. Before
+evaluation, all outputs pass the same cleanup, which merges duplicate vertices and removes duplicate faces, and QR is
+measured after the triangle-to-quad conversion. Note that QuadLoom runs offline except for the model APIs, and that
+run_python has no network access.
+S6.2
+Evaluation metrics
+The metrics listed in Sec. 5.1 evaluate every result in terms of geometric fidelity, mesh validity and edge flow, and all
+of them are recomputed for every method with the same evaluator. For geometric fidelity, we sample N = 40k points
+P on the output surface S and N points Q on the input surface S∗, uniformly by area with a fixed seed, and compute
+the two-sided Chamfer distance CD and the Hausdorff distance HD as
+CD =
+1
+2D
+  ¯d(P, S∗) + ¯d(Q, S)
+
+,
+HD = 1
+D max
+ dmax(P, S∗), dmax(Q, S)
+
+,
+(S6)
+18
+
+
+QUADLOOM
+A PREPRINT
+where ¯d(X, S) and dmax(X, S) are the mean and the maximum distance from the points X to their nearest points on
+the surface S, and D is the bounding-box diagonal of the input.
+For mesh validity, the quad ratio QR is the share of quads among all faces, measured after the triangle-to-quad con-
+version. Following [69], we further cast parallel rays along the six axis directions and count a hit as wrong if the first
+face it meets is back-facing, which happens at holes, flipped faces and interpenetrating parts. Specifically, we cast a
+grid of 1282 rays per direction over the bounding box of the mesh, together with a second set per direction tilted by a
+small random vector. A mesh is regarded as broken if more than 1% of its hits are wrong, and the broken ratio BR is
+the share of broken meshes.
+For edge flow, Irr. is the share of interior manifold vertices whose valence is not four. Since Irr. only inspects each
+vertex on its own, Loop further measures whether the strips of a mesh form loops. Specifically, edge loops are traced
+straight through regular vertices and end at irregular vertices, and face loops are traced across the opposite edges of
+quads and end at boundaries and at non-quad faces. A loop is regarded as simple if it passes through no vertex of an
+edge loop or no face of a face loop twice and its rotation index is at most 1, where the rotation index is the signed total
+turning of the loop projected onto its best-fit plane divided by 2π. Loop is then the smaller of two shares, namely the
+area share of faces on simple closed face loops, where every quad lies on two such loops, and the share of edges on
+simple closed edge loops, where each edge is weighted by the area of its adjacent faces. Non-quad faces count in the
+denominator. Note that we count only closed loops, since artists close loops around features such as an eye or a mouth
+to let them deform, which an open strip ending at a pole or a triangle cannot do. The loop score of SQuadGen [25], in
+contrast, also counts open loops and thus rewards loops that are cut short by triangles, so that it gives 79–84% to the
+three triangle generators but only 59% to QuadLoom.
+S6.3
+Ablation
+QuadriFlow [21] in the ablation of Tab. 4 and Fig. 6 is the remesher built into Blender 5.2.1, which we run without
+symmetry on the nine generated shapes. Since its output does not match the requested face count exactly, we rescale
+the request until the count is within 5% of ours. Blender rejects five of the inputs, four because of edges below its length
+limit and one because of the non-manifold edges that merging coincident vertices creates. We therefore decimate two
+of them to 200k triangles first, and load the other three without merging and remesh them at ten times their size before
+scaling them back, which leaves the surface unchanged. The colored strips of Fig. 6 are computed in the same way
+as in Fig. 4, for 46 closed loops of our six meshes. In this figure, the monkey is Blender’s Suzanne [1], which is not
+among the nine shapes of Tab. 4. Our mesh of it has 2,018 quads, and QuadriFlow, run with the boundaries preserved,
+yields 1,947 quads. The dog is the 3,450-quad mesh of Fig. 1, for which QuadriFlow is rerun at that budget and yields
+3,428 quads.
+S6.4
+Animation
+The rig of Fig. 7 and Tab. 5 is defined as a set of functions of the rest position, so that the same deformation can be
+evaluated at the vertices of every mesh. It is built from the dense input alone. Specifically, the eyelid openings and the
+eyeball surfaces are measured on the input, and the brows, the ear roots, the mouth line and the hinge of the jaw are
+picked on its orthographic views. The eyelids slide toward a closing line through the two eye corners while staying in
+front of the eyeball, the ears turn about their roots, the part of the muzzle below the mouth turns about the hinge, and
+the muzzle bends sideways about its base. The blink closes the lids by 97% and the half blink by 55%. The eyeballs,
+which are separate parts in all three meshes, do not move with the lids.
+The two animated meshes are ours and that of QuadriFlow for the monkey in Fig. 6, and both are displayed as their
+Catmull–Clark surfaces after two subdivision steps. Note that the mesh of QuadriFlow closes the four openings of the
+input and keeps only 6 of its 336 boundary edges, so that quads cover its eyelid openings. In Tab. 5, a quad counts as
+deforming when the pose changes the ratio of its two principal stretches by more than 5%, which applies to 71 to 498
+quads per mesh and pose. Shear is the mean absolute change of the four corner angles of a quad, averaged over the
+deforming quads with area weights. The deformation of a quad is taken as the linear map between its two mean edge
+vectors at rest and in the pose, and Align is the smallest angle between the principal directions of this map and the two
+edge directions, averaged with weights of area times strain. Align is thus 0 when the edges follow the deformation and
+about 22.5◦when they are unrelated to it.
+19
+
+
+QUADLOOM
+A PREPRINT
+S6.5
+Figures
+A strip is the chain of quads reached by repeatedly crossing to the opposite edge of a quad, and all colored strips in our
+figures are traced in this way. In Fig. 1, the green head is our mesh of a generated human bust, which has 7,099 quads
+and 117 strips that are all closed, and nine of its loops are colored, namely three around each eye and three around the
+mouth. The red head is the result of QuadriFlow in Blender 5.2.1 without symmetry on the same input decimated to
+200k triangles, which has 6,902 quads and 35 strips, 17 of which are closed. For each colored loop, the strip colored
+on the red head passes through the quad nearest to the lowest quad of the loop, in the direction closest to that of the
+loop, and is followed for the length of the loop in both directions. None of these nine strips closes within that length.
+The five blue meshes come from an earlier version of our system without the process rules and the shape gates, at
+budgets of 2,000 to 3,500 faces, namely a full-body character with 2,825 quads, the rabbit with 2,744 quads, Blender’s
+Suzanne [1] with 2,018 quads, a smiling bust with 3,308 quads and a dog head with 3,450 quads. Note that the input
+of Suzanne has separate eyeballs and four open boundaries.
+The colored strips of Fig. 4 are computed in the same way for the 61 closed loops of our eight meshes, with the
+baselines set up as described above. The last row of Figs. 4 and 5 shows an extra set run with the same settings,
+namely Suzanne with a target of 3,000 faces, for which our mesh has 2,018 quads, and a generated full-body character
+with a target of 8,000 faces, for which our mesh from the earlier version has 14,456 quads. On Suzanne, NeurCross
+runs on a copy of the input whose eye openings are closed, and SQuadGen runs on a voxel-remeshed copy. In these
+two figures, the smiling bust, the stylized head and the dog are also meshes of the earlier version, and the dog is the
+3,450-quad mesh of Fig. 1, whereas the baselines were run for a target of 5,992 faces. Finally, the meshes of Fig. 1
+and our meshes in Figs. 4 to 6 are displayed as their Catmull–Clark surfaces after two subdivision steps, with lines
+drawn along the edges of the original mesh, while the meshes of the other methods in the latter figures are displayed
+as they are.
+20

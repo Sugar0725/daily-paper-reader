@@ -1,0 +1,1142 @@
+Perception Before Simulation: Sketch-Based Generation of
+Multibody Simulation Code With Vision Language Models
+Tobias Möltner
+1a, Peter Manzl
+b, Sebastian Weyrer
+a, Michael
+Pieber
+a
+aDepartment of Mechatronics, University of Innsbruck, Technikerstraße
+13, Innsbruck, 6020, Austria
+bInstitute of Materials Resource Management (MRM), University of Augsburg, Am
+Technologiezentrum 8, Augsburg, 86159, Germany
+Abstract
+Large language models (LLMs) can generate multibody simulation models
+from textual descriptions, but for complex mechanical systems these de-
+scriptions become lengthy and error-prone, whereas a sketch conveys the
+same mechanical system compactly. This study investigates whether Vision
+Language Models (VLMs) can generate physically correct multibody simu-
+lation code directly from sketches of mechanical models. In an automated
+closed-loop benchmark, 23 parameterized mechanical models are rendered as
+annotated sketches, and every generated simulation model is verified against
+ground truth by executability, graph isomorphism, and parameter and tra-
+jectory agreement. Across 12 open-weight VLMs, a two-stage pipeline that
+first extracts a code-agnostic intermediate representation of the sketched
+mechanical model doubles the success rate of simulation code generation
+compared to direct code generation by the VLM (48.0 % vs. 23.9 %). With
+code generation held fixed by a single coder LLM, so that only perception
+varies, replacing the textual description with a sketch lowers success from
+94.8 % to 48.0 %, and to 78.2 % when the textual description accompanies
+the sketch. An ablation attributes the gain to pre-selecting the element types
+shown in the sketch. Error classification and robustness tests to scaling and
+rotation locate the remaining failures in reading the drawing rather than in
+code generation. The pipeline transfers to hand-drawn sketches. Turning an
+engineer’s sketch directly into a verified dynamic simulation opens a route to
+automating model creation in computational mechanics.
+Keywords:
+multibody dynamics, computational mechanics, vision language
+models, large language models, image-based simulation
+1Corresponding author E-mail: tobias.moeltner@uibk.ac.at
+arXiv:2611.41871v1  [cs.AI]  30 Nov 2026
+
+
+1. Introduction
+Data-driven surrogates such as Physics-Informed Neural Networks
+(PINNs) [1], Physics Augmented Neural Networks (PANNs) [2], Neural
+Ordinary Differential Equations (NODEs) [3, 4] or, for damped multibody
+systems, SLIDE [5] can directly predict the response of mechanical systems,
+but they rely on large datasets and offline training and must be retrained for
+new problems. Explainable AI [6] can reveal part of their inner workings.
+White-box simulation models avoid this, yet typically require manual design
+and comprehensive system knowledge [7]. A multibody simulation model,
+for example, describes a mechanical system as bodies connected by joints,
+springs and constraints and loaded by forces, from which the solver assembles
+the equations of motion. Large Language Models (LLMs) offer a way to
+create such simulation models automatically as code, as our previous work
+showed for multibody simulation models generated from text [8, 9], including
+the MecEng benchmark [10] (Sec. 2).
+All of these studies use textual descriptions of mechanical models as input.
+As systems grow, such descriptions become lengthy and error-prone, while
+engineers naturally communicate a mechanical system as a sketch (Fig. 1).
+MecEng’s outlook accordingly proposes a preceding module that turns images
+or sketches into accurate descriptions [10]. This work builds and evaluates
+that module. It keeps MecEng’s evaluation and changes one variable, the
+input modality.
+The contributions of this work are:
+• a quantification of the text-to-sketch gap for multibody simulation model
+generation across 12 open-weight Vision Language Models (VLMs), with
+text, sketch-plus-text and sketch-only conditions on identical tasks,
+• a perception-first pipeline, in which a closed-vocabulary element pre-
+selection feeds a code-agnostic Intermediate Representation (IR) that
+a separate coder LLM turns into simulation code, together with an
+ablation that locates its benefit, and
+• a robustness and transfer analysis covering scaled, rotated and hand-
+drawn sketches, and an error classification that localizes the failures.
+2. Related work
+Text to simulation. In multibody dynamics, two strategies have been used
+to generate physics-based simulation code with LLMs. Wang et al. [11]
+2
+
+
+customize LLMs for the multibody code PyChrono, mainly by continued
+pre-training and fine-tuning.
+The associated benchmark SimBench [12]
+evaluates the generated PyChrono scripts in multi-turn interactions with
+a simulator-specific LLM as judge, which scores them against predefined
+rules using reference code and documentation. Our previous work instead
+uses LLMs without fine-tuning and provides the required knowledge by in-
+context learning with retrieved context for the multibody code Exudyn [13].
+Gerstmayr et al. [8] showed that frontier LLMs can generate multibody
+simulation models from natural language descriptions. Previous work [9]
+developed a parameterized virtual laboratory that creates, evaluates and
+self-validates such simulation models with a broad range of open-weight
+LLMs. MecEng [10] extends this to flexible multibody systems with exact 3D
+geometry, finite-element meshing and model order reduction, and separates
+structural from parameter errors by system-graph isomorphism, all compared
+deterministically against expert ground truth. All of these approaches take
+text as input. The present study adopts the component selection and code
+generation of [9] and the graph-based checks of MecEng, and replaces the
+text by a sketch.
+Vision language models. LLMs, built on the transformer [14, 15, 16, 17,
+18, 19, 20] and improved by scaling [21] and alignment [22], generalize to
+programming [23, 24, 25, 26, 27], although whether this reflects genuine
+understanding is debated [28, 29, 30]. Vision transformers [31, 32, 33, 34]
+provide the image encoders of modern VLMs. VLMs extend LLMs to images
+and, unlike detectors with a fixed set of categories [35], reason with open
+vocabularies over visual and textual input [36]. LLaVA [37] connected a
+pre-trained vision encoder to an LLM through visual instruction tuning, and
+GPT-4V [38] demonstrated this at the scale of frontier LLMs. Among open-
+weight VLMs, Qwen2-VL [39] processes images at their native resolution,
+which matters for detail-rich inputs such as technical drawings, and Qwen2.5-
+VL [40] and Qwen3-VL [41] extend this line. This study also evaluates the
+VLMs Gemma 3 [42], Gemma 4 [43] and Ministral 3 [44]. Benchmarks relevant
+to sketch interpretation address mathematical reasoning from images [45],
+translating visual designs into code [46], multi-step spatial reasoning [47] and
+intrinsic geometric understanding [48], and survey spatial-reasoning deficits
+of LLMs [49, 50].
+Large language models for engineering artifacts. Text2CAD [51] and CAD-
+Coder [52] generate parametric CAD from text, and sketch2prototype [53]
+turns a single hand-drawn sketch into a 3D-printable prototype. For sim-
+3
+
+
+ulation beyond multibody dynamics, FEABench [54] evaluates whether
+LLMs and LLM agents solve multiphysics problems from natural-language
+descriptions by operating the finite-element software COMSOL Multiphysics,
+and MetaOpenFOAM [55] uses multiple LLM agents to set up and run
+computational fluid dynamics simulations in OpenFOAM. OpenSeeSimE [56]
+benchmarks VLM question answering on engineering simulation scenes, and
+EngiAI [57] and EngiBench [58] evaluate LLMs across broader engineering
+workflows.
+None of these works generates executable dynamic simulation models from
+drawings and verifies them against ground truth, which is the gap addressed
+here.
+3. Methods
+3.1. Benchmark and sketches
+The benchmark comprises 23 mechanical models (Tab. 1), from single mass
+points over pendulums, oscillators, rigid bodies, and a four-bar mechanism
+to a spring truss and three beam structures. For each mechanical model, a
+domain expert implemented a parameterized ground-truth simulation model
+in Exudyn [13]2, which is instantiated at 5 randomly drawn parameter sets
+(115 tasks). The parameter sets vary, e.g., masses, forces, distances and
+the number of bodies. Each instance is rendered as an annotated sketch by
+visualizing its ground-truth simulation model in a sketch-like style (Fig. 1a).
+The sketch shows every element with the information needed to build the
+simulation model, since missing or ambiguous information would propagate
+into the evaluation. Objects and the points of application of forces, torques
+and constraints have fixed positions, annotations float to avoid overlaps, and
+sine and cosine are shown together with angles to avoid round-off.
+Every sketch is standardized to 1092 × 728 pixels (aspect ratio 1.5), mul-
+tiples of 28 pixels, which is one visual token of the Qwen2.5-VL encoder
+(14-pixel patches merged 2 × 2). Each VLM then applies its own image
+preprocessing. These 115 standard sketches are used for all results unless
+stated otherwise. To test robustness, the standard sketches are down-scaled
+from 0.9× to 0.2× in steps of 0.05 and rotated within α = ±45◦in steps of
+5◦, re-padded to the same canvas without cutting off content, and evaluated
+2Version 1.11.0.
+4
+
+
+a)
+b)
+Figure 1: Four-bar mechanism (ID 19, Tab. 1) with point masses and distance constraints:
+a) generated sketch, b) hand-drawn sketch of set A.
+for four VLMs of two model families (Qwen and Gemma) that span the per-
+formance range. Rotations are applied symmetrically, so that the agreement
+between +α and −α distinguishes an orientation effect from noise. To test
+genuine drawings, 8 of the mechanical models (IDs 1, 3, 4, 6, 7, 8, 11 and
+19) were drawn on a tablet by three people (Fig. 1b, sets A, B and C). Set A
+was used during pipeline development and is not held out, and sets B and
+C were redrawn from the set-A images, so the three sets share layout and
+parameters and differ in handwriting, notation and annotation style.
+3.2. Pipelines
+Fig. 2 summarizes the process from the ground-truth simulation model
+to the evaluation. A pipeline run consists of up to four stages (Tab. 2).
+Stages 1a and 1b extract the IR from the sketch (Sec. 3.3). Since LLMs can
+fail at seemingly simple arithmetic [59], they are used to write code for a
+simulation tool rather than to compute results directly. Exudyn models are
+written in Python, which is widely represented in the training data of LLMs.
+Accordingly, only 2 of the 5 635 codes generated for the standard sketches
+contain Python syntax errors. Stages 2a and 2b follow the code-generation
+approach of [9].
+In Stage 2a, the LLM that writes the code selects the
+required Exudyn simulation components from a list of 27 available ones (e.g.
+ground, point mass, rigid bodies, spring-dampers, joints and 2D beams), and
+in Stage 2b it writes the simulation code, given the code syntax and usage of
+exactly these components as context. The naive pipeline runs only Stages 2a
+and 2b, so the VLM writes the code directly from the image, and naive +
+text additionally receives the expert-written textual description of the task.
+5
+
+
+Table 1: Mechanical models of the benchmark, numbered by increasing complexity.
+ID
+model name
+ID
+model name
+1
+flying mass point
+13
+n-pendulum
+2
+free fall mass point
+14
+n-pendulum elastic spring
+3
+single mass oscillator
+15
+mass point on string elastic
+4
+double mass oscillator
+16
+mass point on string rigid
+5
+single mass oscillator gravity
+17
+flying rigid body
+6
+two mass points with distances
+18
+double pendulum rigid bodies
+7
+two mass points with springs
+19
+four bar mechanism point masses
+8
+single pendulum elastic spring
+20
+springs bridge
+9
+double pendulum
+21
+beam example
+10
+double pendulum elastic spring
+22
+beam cantilever
+11
+n-mass oscillator
+23
+beam bridge
+12
+single pendulum
+IR and IR + text run all four stages, and a separate coder LLM generates
+the code from the extracted IR. Only naive and IR are deployable when a
+drawing is the only input. IR + text extracts its IR from sketch and text. In
+a text-only baseline, the coder LLM receives the description instead of the
+sketch. For the flying mass point of Fig. 3, the description reads:
+Projectile motion of a point mass with the following properties: mass m
+= 10 kg, gravity g = 9.81 m/s2, initial velocity in x/y/z-direction: vx
+= 5 m/s, vy = 1 m/s, vz = 0 m/s. The initial position is given as x=0
+and y=0. Gravity acts along the negative y-axis, and there is no other
+external propulsion or resistance. The motion shall be evaluated for 1 s.
+Contact with ground is not modelled, so the projectile can go below y=0.
+The baseline and the IR pipelines share the same fixed coder LLM,
+Qwen2.5-Coder-32B-Instruct, the best-performing LLM of [9]. This isolates
+perception, because the input to the coder LLM is the only difference between
+them. The naive pipelines necessarily use the VLM as coder LLM, since the
+coder LLM cannot process images. Both Stage-2 prompts are identical across
+all pipelines. Only the description of the mechanical model passed to them
+differs (none, the expert description or the extracted IR), and in the naive
+pipelines the sketch is attached as an image. All prompts are included in the
+published code (see Data availability).
+3.3. Intermediate representation
+In Stage 1a, the VLM selects the element types present in the sketch
+from a closed vocabulary of eleven tags: ground, point mass, spring damper,
+6
+
+
+Textual 
+descriptions
+Templates
+ Parameters
+Textual 
+descriptions
+Templates
+ Parameters
+*GT solution
+evaluation
+textual 
+descriptions
+templates
+2a) simulation code 
+components selection
+2b) LLM-gen. model
+LLM-gen. code
+LLM-based
+solution 
+code generation (VLM for               or coder LLM for               )
+textual description 
+ parameters
+*GT code
+*GT simulation model
+created by domain-expert
+ components context
+*GT sketch
+VLM for (              )
+1a & 1b) sketch to IR 
+(Intermediate Representation)
+JSON / text
+*GT sketch
+generated / hand-drawn
+preprocessing
+results:
+- executability
+- topology agreement
+- parameter agreement
+- trajectory agreement
+textual description 
+1
+2
+/
+1
+2
+/
+3
+4
+/
+3
+4
+/
+4
+3
+4
+/
+3
+4
+/
+1
+naive
+0
+baseline
+2
+naive + text
+3
+IR
+4
+IR + text
+1
+2
+/
+0
+2
+/
+*GT = Ground-Truth
+Figure 2: Pipeline for code generation from sketches. Sketches are rendered from param-
+eterized ground-truth simulation models, converted into simulation code by one of the
+pipelines of Tab. 2, and evaluated against the ground truth.
+distance constraint, gravity, force, torque, rigid body, spherical joint, revolute
+joint and 2D beam. Each tag comes with a short description of its sketch
+convention, e.g. a zigzag line annotated with k and/or d for a spring damper
+and a plain bar for a distance constraint. The VLM returns the selected
+tags as a JSON list. Only the IR templates of the selected tags are passed
+to Stage 1b, which keeps only the relevant templates in the prompt. In
+Stage 1b, the VLM writes the IR, by default a JSON object that groups
+the elements into world (gravity), grounds, parts, connectors, constraints,
+joints, loads, beams and excitation (Fig. 3). Besides its value, each field can
+carry a short free-text justification of how the VLM read it from the sketch,
+e.g. why an arrow was interpreted as the gravity direction. Fig. 3 omits
+these justifications but shows the empty arrays of every generated IR. The
+schema covers all mechanical models of the benchmark and is agnostic to
+the simulation code. It could equally target other code-based tools such as
+Project Chrono [60]. Two extraction rules encode explicit design decisions:
+a drawn gravity direction is taken as given, and a hinge circle counts as a
+spherical joint only if the sketch labels it so.
+7
+
+
+Table 2: Pipeline variants. Where a coder LLM input is listed, the code is written by the
+fixed coder LLM, otherwise by the VLM.
+name
+VLM input
+coder LLM input
+stages
+0
+baseline
+–
+text
+2a, 2b
+1
+naive
+sketch
+–
+2a, 2b
+2
+naive + text
+sketch & text
+–
+2a, 2b
+3
+IR
+sketch
+IR
+1a, 1b, 2a, 2b
+4
+IR + text
+sketch & text
+IR
+1a, 1b, 2a, 2b
+{
+"modelDescription": "...",
+"world": {"gravity":
+{"direction": [0.0,-9.81,0.0]}},
+"grounds": [],
+"parts": [
+{"id": "m1",
+"position": [0.0,0.0,0.0],
+"initialVelocity": [5.0,1.0,0.0],
+"mass": 10.0}
+],
+"connectors": [], "constraints": [],
+"joints": [], "loads": [],
+"excitation": []
+}
+Figure 3: Sketch of the flying mass point (ID 1) and the JSON IR extracted by Qwen3-
+VL-32B-Instruct (abbreviated).
+To locate the benefit of the IR, two design choices are ablated on the
+115 standard sketches for all 12 VLMs: JSON versus an equivalent free-text
+description (the same Stage-1b prompt, asking for prose instead of JSON),
+and with versus without Stage 1a, in which case the full representation is
+extracted in one step.
+3.4. Evaluation
+Each generated simulation model is compared to its ground-truth simula-
+tion model with checks of MecEng [10], applied in the following order.
+Executability. Everything after mbs.Assemble(), the Exudyn call that
+finalizes the simulation model, is replaced by the solver call of the ground-
+truth simulation model, so that both simulation models are solved with
+identical settings. A generated simulation model is executable if it runs to
+completion under this call and writes a solution file.
+8
+
+
+Topology agreement or graph isomorphism.
+The simulation model is
+converted into a graph whose nodes are its Exudyn items and whose edges are
+their mutual references. Items here can be Exudyn objects, nodes, markers,
+and loads. Sensors are excluded, as they do not affect the dynamics, and
+isolated ground objects are removed. The topology is correct if this graph
+is isomorphic to the graph of the ground-truth simulation model under a
+categorical match of the node types. A binary isomorphism check is used
+rather than a graph distance, because flipped kinematic chains or several
+unconnected subsystems admit more than one valid node correspondence.
+The search is aborted after 60 s, and ground-truth graphs beyond 150 nodes
+are not attempted. Both cases are flagged as unverified rather than counted
+as failures.
+Parameter agreement.
+Given a topological match, each graph node
+carries the physical parameters of its Exudyn item, such as position, mass or
+stiffness. Since several node correspondences can be topologically valid, e.g.
+for a flipped kinematic chain, all of them (up to 1000 correspondences, or
+120 s) are searched for the one with the fewest mismatching values. Each value
+is compared numerically with relative tolerance rtol = 10−4 and absolute
+tolerance atol = 10−6, i.e. two values a and b agree if |a −b| ≤atol +
+rtol max(|a|, |b|). If the topology could not be verified, no node correspondence
+is available and the parameter check is skipped. Such simulation models are
+judged by executability and trajectory agreement alone. In this benchmark,
+this applies only to the beam bridge (ID 23).
+Trajectory agreement. In the order of the checks, this check applies to
+simulation models whose topology and parameters already agree or could
+not be verified, and thus additionally confirms that the assembled simulation
+model reproduces the ground-truth motion. The state coordinates of both
+simulation models (positions, orientations and their time derivatives) are
+stacked over all solver time steps, and the solution is correct if the norm of
+their numerical difference is below ϵ = 0.1 [9]. This tolerance is wider than
+the 10−5 of MecEng [10], because the VLMs often round angle-dependent
+coordinates (e.g. 0.866 for sin 60◦), and slightly inconsistent initial positions
+cause a short transient when the solver enforces a distance constraint. As
+the norm accumulates over all coordinates and output times, such deviations
+alone exceed 10−5 for otherwise correct simulation models.
+Overall success requires all four checks. If the topology could not be
+verified, it rests on executability and trajectory agreement alone. A generated
+simulation model that matches the ground-truth trajectory with a wrong
+structure or wrong parameters, e.g. a wrong mass in free fall, therefore does
+not count as successful. Whether Stage 2a selected all components used in
+9
+
+
+the ground-truth simulation model is reported separately, with surplus com-
+ponents not penalized, as it describes the pipeline rather than the generated
+simulation model.
+3.5. Experimental setup
+The 12 open-weight VLMs are listed in Tab. 3. All VLMs and the coder
+LLM run unquantized at bf16 precision, served with vLLM [61], with zero
+sampling temperature and without extended reasoning, on a single NVIDIA
+RTX PRO 6000 (96 GB). Each VLM processes the 115 standard sketches in
+all four pipelines, and the coder LLM processes the 115 descriptions for the
+baseline. Repeating this evaluation with 10 instead of 5 parameter sets per
+mechanical model, i.e. on 230 tasks of which 88 % are drawn independently
+of the original ones, reproduces every pipeline mean within 0.6 Percentage
+Points (PPs). Two pipelines evaluated on the same tasks differ by about
+1 PP under this repetition, so differences of a few PPs between pipelines are
+meaningful. Gaps between VLMs below about 5 PPs are not distinguishable:
+of the 264 pairs of VLMs within the four pipelines, none with a gap above
+7.8 PPs changed order between the two task draws, so VLMs are compared
+as groups. This repetition and the comparison with the proprietary VLM in
+Sec. 4 were run with the original research code. The published code, which
+contains only the components of the original repository required for this
+project, reproduces the pipeline means of the main evaluation within 0.4 PPs,
+i.e. within this run-to-run variation. Differences between pipelines are tested
+with a two-sided Wilcoxon signed-rank test over the paired success rates of
+the 12 VLMs.
+4. Results
+4.1. Comparison of input modalities
+Tab. 3 gives the overall success of every VLM and pipeline on the standard
+sketches. With the fixed coder LLM, the text-only baseline reaches 94.8 %.
+Since this coder LLM succeeds when the mechanical model is described in
+words, coding ability does not limit the IR pipelines, and any loss is caused
+by the perception of the sketch. Replacing the description by a sketch lowers
+the mean success to 78.2 % with the text alongside (IR + text) and to 48.0 %
+without it (IR).
+Within the deployable pair, the IR stage doubles overall success, from
+23.9 % (naive) to 48.0 % (IR), with a median gain of 17.8 PPs and an
+improvement for 11 of 12 VLMs (p = 0.003). The gain is largest for VLMs
+10
+
+
+that fail end-to-end, e.g. Qwen3.5-27B (1.7 % to 75.7 %) and Qwen3-VL-32B-
+Instruct (30.4 % to 76.5 %), whereas the two VLMs with the highest naive
+success, gemma-4-31B-it (74.8 %) and Qwen3.6-27B (66.1 %), reach similar
+values with the IR (67.0 % and 68.7 %). Naive and IR compare an end-to-end
+with a separated architecture, because the VLM also writes the code in the
+naive pipeline. When a textual description is present, however, the two
+architectures do not differ systematically (naive + text 70.2 % vs. IR + text
+78.2 %, median +1.7 PPs, better for 6 of 12 VLMs, p = 0.38). The change
+of coder LLM therefore does not drive the gain. The IR is a perception aid,
+which helps when the sketch is the only source of the mechanical model.
+A same-model comparison with one proprietary VLM, Claude Opus 53,
+which writes the code itself in both conditions, confirms the gap: on the 115
+standard tasks it reaches 100.0 % from the text alone and 79.1 % (91/115) from
+the sketch alone (naive). Among the open-weight VLMs, newer generations
+outperform larger older ones, e.g. Qwen3-VL-8B-Instruct (56.5 %) compared
+to Qwen2.5-VL-32B-Instruct (43.5 %) in the IR pipeline.
+4.2. Ablation of the intermediate representation
+Tab. 4 separates the two design choices of the IR. Removing the element
+pre-selection of Stage 1a lowers overall success for 11 of 12 VLMs with the
+JSON IR and for 9 of 12 with the free-text IR, and the penalty is about
+twice as large for JSON. Without pre-selection, free text beats JSON by a
+median of 17.0 PPs (11 of 12 VLMs, p = 0.001). With pre-selection, the gap
+shrinks to 6.5 PPs, still in favour of free text for every VLM that differs (10
+better, 2 tied, p = 0.002). The pre-selection thus absorbs most of the cost of
+imposing a schema. This reproduces, in a sketch-to-simulation setting, the
+format-restriction effect reported by [62], which [63] attributes to the limited
+capacity of the LLMs. The benefit of the IR stage therefore traces to the
+closed-vocabulary pre-selection, which acts as a perception checklist, rather
+than to the JSON structure.
+4.3. Robustness to scaling and rotation
+Fig. 4 shows the overall success of IR and naive + text under down-
+scaling and rotation. For IR, success stays near 59 % from 0.9× to 0.7×, falls
+measurably below 0.6×, and reaches 33.9 % at 0.3×, 18.5 % at 0.25× and
+4.1 % at 0.2× (between 0 and 10.4 % for the individual VLMs), where the
+sketch measures 218 × 146 pixels and its annotations are no longer legible.
+3Anthropic, API model claude-opus-5, accessed August 2026.
+11
+
+
+Table 3: Overall success (in %) per VLM and pipeline on the standard sketches, sorted by
+the IR pipeline, followed by the mean over all 12 VLMs and the text-only baseline with
+the fixed coder LLM.
+overall success (%)
+VLM
+2
+naive
++ text
+1 naive
+3 IR
+4
+IR
++ text
+Qwen3-VL-32B-Instruct
+94.8
+30.4
+76.5
+88.7
+Qwen3.5-27B
+47.8
+1.7
+75.7
+92.2
+Qwen3.6-27B
+99.1
+66.1
+68.7
+86.1
+gemma-4-31B-it
+100.0
+74.8
+67.0
+87.0
+Qwen3.5-9B
+81.7
+20.0
+64.3
+87.8
+Qwen3-VL-8B-Instruct
+68.7
+6.1
+56.5
+93.0
+Ministral-3-8B-Instruct-2512
+78.3
+15.7
+44.3
+75.7
+Qwen2.5-VL-32B-Instruct
+87.0
+38.3
+43.5
+70.4
+Ministral-3-14B-Instruct-2512
+67.8
+18.3
+37.4
+81.7
+gemma-3-27b-it
+85.2
+14.8
+24.3
+77.4
+Qwen2.5-VL-7B-Instruct
+31.3
+0.9
+17.4
+67.8
+gemma-3-4b-it
+0.9
+0.0
+0.9
+30.4
+mean
+70.2
+23.9
+48.0
+78.2
+0 text-only baseline (no VLM): 94.8%
+Rotation degrades IR symmetrically beyond ±10◦, from 57.6 % upright to
+30.7 % at −45◦and 28.7 % at +45◦(individual VLMs: 3.5–48.7 % and 5.2–
+52.2 %), and matched angles agree within 2 PPs in the mean. Naive + text
+is unaffected by both and stays between 83.9 % and 89.3 % under scaling
+and between 85.7 % and 88.0 % under rotation. Perception of the drawing is
+thus load-bearing only where the drawing is the sole source of the mechanical
+model.
+4.4. Hand-drawn sketches
+Tab. 5 compares the generated and the hand-drawn sketches of the 8
+mechanical models, evaluated with Qwen3-VL-32B-Instruct. For IR, the
+hand-drawn sets A, B, and C yield 8, 6 and 7 of 8 successful simulation
+models, against 7 of 8 for the generated sketches, so no systematic loss from
+genuine drawings is visible at this sample size. The pipelines that also receive
+the description solve 7 or 8 of 8 in every set, and naive solves 2 of 8 in every
+set, so the gap between the two deployable pipelines persists on hand-drawn
+input. One failure recurs in all hand-drawn sets, where naive + text misreads
+12
+
+
+Table 4: Overall success (in %) on the 115 standard sketches, ablating the IR format
+(JSON vs. free text) and the Stage-1a element pre-selection (tags). The JSON column
+with tags equals the IR column of Tab. 3.
+with tags (Stage 1a)
+no tags (no Stage 1a)
+VLM
+JSON IR
+text IR
+JSON IR
+text IR
+Qwen3-VL-32B-Instruct
+76.5
+84.3
+37.4
+53.9
+Qwen3.5-27B
+75.7
+81.7
+42.6
+60.0
+Qwen3.6-27B
+68.7
+83.5
+35.7
+68.7
+gemma-4-31B-it
+67.0
+73.9
+41.7
+59.1
+Qwen3.5-9B
+64.3
+64.3
+37.4
+47.8
+Qwen3-VL-8B-Instruct
+56.5
+64.3
+36.5
+40.0
+Ministral-3-8B-Instruct-2512
+44.3
+51.3
+11.3
+40.0
+Qwen2.5-VL-32B-Instruct
+43.5
+44.3
+13.9
+42.6
+Ministral-3-14B-Instruct-2512
+37.4
+60.0
+25.2
+41.7
+gemma-3-27b-it
+24.3
+29.6
+0.9
+34.8
+Qwen2.5-VL-7B-Instruct
+17.4
+18.3
+9.6
+23.5
+gemma-3-4b-it
+0.9
+0.9
+3.5
+2.6
+Table 5: Successful simulation models out of 8 for the 8 hand-drawn mechanical models
+(one parameter set each, Qwen3-VL-32B-Instruct): generated sketches against the three
+hand-drawn sets A, B and C.
+pipeline
+generated sketches
+set A
+set B
+set C
+naive
+2/8
+2/8
+2/8
+2/8
+naive + text
+8/8
+7/8
+7/8
+7/8
+IR
+7/8
+8/8
+6/8
+7/8
+IR + text
+8/8
+7/8
+8/8
+8/8
+the topology of the two mass points with distances (ID 6), while the generated
+sketch succeeds. Since the three sets share a layout, a cause specific to that
+layout cannot be excluded.
+4.5. Origin of the failures
+Each run is assigned to exactly one of four categories, checked in this
+order: execution error, wrong topology, wrong parameters or correct (Fig. 5).
+The categories follow the checks of Sec. 3.4, so the share of correct runs is
+the overall success. An execution error is broader than a failed executability
+check, as it also includes runs that execute but yield no comparable solution,
+e.g. a diverging or timed-out solver run. In the naive pipeline, execution
+errors form the largest share, whereas in the IR pipeline wrong topology and
+13
+
+
+Figure 4: Overall success under down-scaling (left) and rotation (right) for IR (sketch only)
+and naive + text (sketch and description). Thick lines show the mean over four VLMs,
+thin lines the individual VLMs.
+wrong parameters dominate. Averaged over the VLMs in the IR pipeline,
+component selection succeeds in 98.1 % and execution in 91.6 % of the runs,
+but the correct topology is reached in only 68.3 % and correct parameters
+in 48.1 %. The largest losses therefore arise in reading the structure and
+the values from the sketch. Once topology and parameters are correct, the
+trajectory matches as well.
+The only trajectory mismatches with correct topology and parameters,
+in less than 0.2 % of all runs, are correct simulation models of the springs
+bridge (ID 20) whose mass points are numbered in a different order than in
+the ground truth, which the coordinate-wise trajectory comparison does not
+map. These simulation codes are conservatively counted as failures.
+Infrastructure causes are negligible, as only about 0.1 % of all runs hit a
+timeout and none exceeded the context window, so the execution errors are
+genuine code defects. Comprehension of the sketch, not the simulation of the
+physics, is the main bottleneck.
+5. Discussion and limitations
+The results locate the bottleneck of sketch-based model generation in
+perception rather than in coding or simulation. With a fixed coder LLM, the
+loss from text to sketch is caused by reading the drawing, and once topology
+and parameters are read correctly, the trajectory follows. The two-stage
+pipeline targets exactly this step, and its benefit comes from a lightweight
+closed-vocabulary pre-selection that requires no fine-tuning.
+14
+
+
+Figure 5: Share of runs per error category and pipeline. For each pipeline, the left bar is the
+mean over all VLMs and the right, dotted bar the best VLM (Qwen3-VL-32B-Instruct).
+Several design choices bound the scope of these findings.
+The main
+benchmark uses generated sketches, which enables systematic variation and
+verification against ground truth. The hand-drawn study (8 mechanical
+models in three sets, of which set A was used during development) indi-
+cates transfer to genuine drawings, and a larger, independently drawn set
+would strengthen it. The robustness test covers four VLMs that span the
+performance range. The fixed coder LLM and the absence of extended rea-
+soning isolate perception and keep inference cost low, as extended reasoning
+increased inference time by more than a factor of ten for some LLMs in
+MecEng [10]. The proprietary VLM was evaluated in the text-only and naive
+conditions, so whether the IR also helps proprietary VLMs remains to be
+tested. The pipeline runs its stages in a fixed order, and the LLMs take
+no decisions about the workflow itself. This keeps each stage evaluable on
+its own and the comparison of input modalities controlled, but errors are
+detected not corrected. Agentic approaches, in which LLMs plan, execute
+and revise their own steps, as MechAgents [64] for mechanics problems or
+MetaOpenFOAM [55] for computational fluid dynamics, could close this loop,
+e.g. by re-reading the sketch after a failed execution.
+15
+
+
+6. Conclusions
+Open-weight VLMs can generate executable multibody simulation mod-
+els from sketches. With code generation held fixed, replacing the textual
+description of a mechanical model by a sketch lowers overall success from
+94.8 % to 48.0 %, and to 78.2 % when the description accompanies the sketch.
+Separating perception from code generation doubles sketch-only success com-
+pared to end-to-end generation by the VLM (48.0 % vs. 23.9 %), and the
+gain traces to the closed-vocabulary element pre-selection rather than to the
+output format. The perception is stable down to 0.7× scaling and within
+±10◦rotation, degrades beyond, down to 4.1 % at 0.2× and about 30 % at
+±45◦, and transfers to hand-drawn sketches. Most failures arise in reading
+structure and values from the drawing, while the simulated trajectory follows
+once these are correct. Being code-agnostic, the IR is in principle transferable
+to other multibody codes, including commercial tools, which is not evaluated
+here. Future work could embed the pipeline in an agentic workflow, with a
+critic agent that checks results and triggers re-modeling [64], possibly coupled
+to learning from execution feedback [65], and extend the sketch input to the
+flexible multibody tasks of MecEng [10].
+CRediT authorship contribution statement
+Tobias Möltner: Methodology, Software, Investigation, Visualization, Vali-
+dation, Writing – original draft, Writing – review & editing. Peter Manzl:
+Methodology, Software, Investigation, Visualization, Validation, Writing –
+original draft, Writing – review & editing. Sebastian Weyrer: Methodology,
+Software, Writing – original draft, Writing – review & editing. Michael
+Pieber: Conceptualization, Methodology, Software, Validation, Writing –
+original draft, Writing – review & editing.
+Declaration of competing interest
+The authors declare that they have no known competing financial interests
+or personal relationships that could have appeared to influence the work
+reported in this paper.
+Funding
+This research did not receive any specific grant from funding agencies in the
+public, commercial, or not-for-profit sectors.
+16
+
+
+Data availability
+The code, prompts, and sketches to reproduce the results are available at
+https://github.com/tmoeltnerUIBK/sketch2sim.git.
+Declaration of generative AI and AI-assisted technologies in the
+manuscript preparation process
+During the preparation of this work the authors used Anthropic’s Claude
+Opus and OpenAI’s GPT-6 in order to improve language, check spelling and
+translate. After using this tool/service, the authors reviewed and edited the
+content as needed and take full responsibility for the content of the published
+article.
+Acknowledgments
+The authors thank Fabian Schuster for contributing one of the three indepen-
+dently drawn sets of hand-drawn sketches used in Sec. 4.4 (set C).
+References4
+[1] S. Cai, Z. Wang, S. Wang, P. Perdikaris, G. E. Karniadakis, Physics-
+Informed Neural Networks for Heat Transfer Problems, Journal of Heat
+Transfer 143 (6) (2021) 060801. doi:10.1115/1.4050542.
+[2] D. K. Klein, R. Ortigosa, J. Martínez-Frutos, O. Weeger, Finite electro-
+elasticity with physics-augmented neural networks, Computer Methods
+in Applied Mechanics and Engineering 400 (2022) 115501. doi:10.1016/
+j.cma.2022.115501.
+[3] R. T. Q. Chen, Y. Rubanova, J. Bettencourt, D. K. Duvenaud, Neural
+Ordinary Differential Equations, arXiv preprint (2018). doi:10.48550/
+arXiv.1806.07366.
+[4] J. Wang, S. Wang, H. M. Unjhawala, J. Wu, D. Negrut, MBD-NODE:
+physics-informed data-driven modeling and simulation of constrained
+multibody systems, Multibody System Dynamics 64 (3) (2025) 543–585.
+doi:10.1007/s11044-024-10012-6.
+4For references with more than ten contributing authors, only the first ten authors are
+listed, followed by “et al.”, to maintain readability and brevity in the list of references.
+17
+
+
+[5] P. Manzl, A. Humer, Q. Khadim, J. Gerstmayr, SLIDE: A machine-
+learning based method for forced dynamic response estimation of multi-
+body systems, Mechanics Based Design of Structures and Machines
+54 (1) (2026) 2559325. doi:10.1080/15397734.2025.2559325.
+[6] A. Rai, Explainable AI: From black box to glass box, Journal of
+the Academy of Marketing Science 48 (2020) 137–141. doi:10.1007/
+s11747-019-00710-5.
+[7] Z. Yang, D. Eddy, S. Krishnamurty, I. Grosse, P. Denno, Y. Lu, P. With-
+erell, Investigating Grey-Box Modeling for Predictive Analytics in Smart
+Manufacturing, in: Proceedings of the ASME 2017 International Design
+Engineering Technical Conferences and Computers and Information in
+Engineering Conference, Vol. 2B: 43rd Design Automation Conference,
+American Society of Mechanical Engineers, 2017, p. V02BT03A024.
+doi:10.1115/DETC2017-67794.
+[8] J. Gerstmayr, P. Manzl, M. Pieber, Multibody Models Generated from
+Natural Language, Multibody System Dynamics 62 (2) (2024) 249–271.
+doi:10.1007/s11044-023-09962-0.
+[9] T. Möltner, P. Manzl, M. Pieber, J. Gerstmayr, Creation, evaluation and
+self-validation of simulation models with large language models, Neuro-
+computing 663 (2026) 132030. doi:10.1016/j.neucom.2025.132030.
+[10] J. Gerstmayr, S. Weyrer, T. Möltner, P. Manzl, M. Pieber, Large Lan-
+guage Models and their Awareness of Mechanics and Spatial Geometry,
+arXiv preprint (2026). doi:10.48550/arXiv.2608.14615.
+[11] J. Wang, A. Negrut, H. Zhang, K. Slaton, S. Wang, R. Serban, J. Wu,
+D. Negrut, ChronoLLM: Customizing language models for physics-based
+simulation code generation, Multibody System Dynamics 67 (2026)
+895–939. doi:10.1007/s11044-026-10152-x.
+[12] J. Wang, A. Negrut, H. Wang, H. Zhang, D. Negrut, SimBench: A
+Framework for Evaluating and Diagnosing LLM-Based Digital-Twin
+Generation for Multi-Physics Simulation, IEEE Access 14 (2026) 61784–
+61808. doi:10.1109/ACCESS.2026.3685519.
+[13] J. Gerstmayr, Exudyn – a C++-based Python package for flexible
+multibody systems, Multibody System Dynamics 60 (2024) 533–561.
+doi:10.1007/s11044-023-09937-1.
+18
+
+
+[14] A. Vaswani, N. Shazeer, N. Parmar, J. Uszkoreit, L. Jones, A. N. Gomez,
+Ł. Kaiser, I. Polosukhin, Attention is all you need, Advances in Neural
+Information Processing Systems 30 (2017).
+[15] J. Devlin, M.-W. Chang, K. Lee, K. Toutanova, BERT: Pre-training of
+Deep Bidirectional Transformers for Language Understanding, in: Pro-
+ceedings of the 2019 Conference of the North American Chapter of the
+Association for Computational Linguistics: Human Language Technolo-
+gies, Volume 1 (Long and Short Papers), Association for Computational
+Linguistics, 2019, pp. 4171–4186. doi:10.18653/v1/N19-1423.
+[16] M. Lewis, Y. Liu, N. Goyal, M. Ghazvininejad, A. Mohamed, O. Levy,
+V. Stoyanov, L. Zettlemoyer, BART: Denoising Sequence-to-Sequence
+Pre-training for Natural Language Generation, Translation, and Compre-
+hension, in: Proceedings of the 58th Annual Meeting of the Association
+for Computational Linguistics, Association for Computational Linguis-
+tics, 2020, pp. 7871–7880. doi:10.18653/v1/2020.acl-main.703.
+[17] OpenAI, Improving Language Understanding by Generative Pre-
+Training, https://openai.com/index/language-unsupervised/ (ac-
+cessed on November 29, 2026) (2018).
+[18] OpenAI, Language Models are Unsupervised Multitask Learners, https:
+//openai.com/index/better-language-models/ (accessed on Novem-
+ber 29, 2026) (2019).
+[19] T. Brown, B. Mann, N. Ryder, M. Subbiah, J. D. Kaplan, P. Dhariwal,
+A. Neelakantan, P. Shyam, G. Sastry, A. Askell, et al., Language Models
+are Few-Shot Learners, Advances in Neural Information Processing
+Systems 34 (2020) 1877–1901.
+[20] A. Yang, A. Li, B. Yang, B. Zhang, B. Hui, B. Zheng, B. Yu, C. Gao,
+C. Huang, C. Lv, et al., Qwen3 Technical Report, arXiv preprint (2025).
+doi:10.48550/arXiv.2505.09388.
+[21] J. Kaplan, S. McCandlish, T. Henighan, T. B. Brown, B. Chess, R. Child,
+S. Gray, A. Radford, J. Wu, D. Amodei, Scaling Laws for Neural
+Language Models, arXiv preprint (2020). doi:10.48550/arXiv.2001.
+08361.
+[22] L. Ouyang, J. Wu, X. Jiang, D. Almeida, C. Wainwright, P. Mishkin,
+C. Zhang, S. Agarwal, K. Slama, A. Ray, et al., Training language
+models to follow instructions with human feedback, Advances in Neural
+19
+
+
+Information Processing Systems 35 (2022) 27730–27744. doi:10.52202/
+068431-2011.
+[23] T. Y. Zhuo, M. C. Vu, J. Chim, H. Hu, W. Yu, R. Widyasari, I. N. B.
+Yusuf, H. Zhan, J. He, I. Paul, et al., BigCodeBench: Benchmarking Code
+Generation with Diverse Function Calls and Complex Instructions, in:
+Proceedings of the International Conference on Learning Representations
+(ICLR), 2025, pp. 66602–66656.
+[24] C. E. Jimenez, J. Yang, A. Wettig, S. Yao, K. Pei, O. Press,
+K. Narasimhan, SWE-bench: Can Language Models Resolve Real-world
+Github Issues?, in: Proceedings of the International Conference on
+Learning Representations (ICLR), 2024, pp. 54107–54157.
+[25] A. Singh, A. Fry, A. Perelman, A. Tart, A. Ganesh, A. El-Kishky,
+A. McLaughlin, A. Low, A. Ostrow, A. Ananthram, et al., Openai GPT-5
+System Card, arXiv preprint (2026). doi:10.48550/arXiv.2601.03267.
+[26] B. Hui, J. Yang, Z. Cui, J. Yang, D. Liu, L. Zhang, T. Liu, J. Zhang,
+B. Yu, K. Lu, et al., Qwen2.5-Coder Technical Report, arXiv preprint
+(2024). doi:10.48550/arXiv.2409.12186.
+[27] D. Guo, Q. Zhu, D. Yang, Z. Xie, K. Dong, W. Zhang, G. Chen, X. Bi,
+Y. Wu, Y. Li, et al., Deepseek-Coder: When the Large Language Model
+Meets Programming–The Rise of Code Intelligence, arXiv preprint (2024).
+doi:10.48550/arXiv.2401.14196.
+[28] E. M. Bender, T. Gebru, A. McMillan-Major, S. Shmitchell, On the
+Dangers of Stochastic Parrots: Can Language Models be Too Big?, in:
+Proceedings of the 2021 ACM conference on fairness, accountability, and
+transparency, 2021, pp. 610–623. doi:10.1145/3442188.3445922.
+[29] D. Hendrycks, C. Burns, S. Basart, A. Zou, M. Mazeika, D. Song,
+J. Steinhardt, Measuring Massive Multitask Language Understanding,
+arXiv preprint (2021). doi:10.48550/arXiv.2009.03300.
+[30] S. Bubeck, V. Chandrasekaran, R. Eldan, J. Gehrke, E. Horvitz, E. Ka-
+mar, P. Lee, Y. T. Lee, Y. Li, S. Lundberg, et al., Sparks of Artificial
+General Intelligence: Early experiments with GPT-4, arXiv preprint
+(2023). doi:10.48550/arXiv.2303.12712.
+[31] A. Dosovitskiy, L. Beyer, A. Kolesnikov, D. Weissenborn, X. Zhai,
+T. Unterthiner, M. Dehghani, M. Minderer, G. Heigold, S. Gelly, et al.,
+20
+
+
+An Image is Worth 16x16 Words: Transformers for Image Recognition
+at Scale, arXiv preprint (2021). doi:10.48550/arXiv.2010.11929.
+[32] A. Radford, J. W. Kim, C. Hallacy, A. Ramesh, G. Goh, S. Agarwal,
+G. Sastry, A. Askell, P. Mishkin, J. Clark, G. Krueger, I. Sutskever,
+Learning Transferable Visual Models From Natural Language Supervi-
+sion, in: Proceedings of the 38th International Conference on Machine
+Learning (PMLR), Vol. 139, 2021, pp. 8748–8763.
+[33] M. Caron, H. Touvron, I. Misra, H. Jégou, J. Mairal, P. Bojanowski,
+A. Joulin, Emerging Properties in Self-Supervised Vision Transformers,
+in: Proceedings of the IEEE/CVF International Conference on Computer
+Vision (ICCV), 2021, pp. 9650–9660. doi:10.1109/ICCV48922.2021.
+00951.
+[34] K. He, X. Chen, S. Xie, Y. Li, P. Dollár, R. Girshick, Masked Autoen-
+coders are Scalable Vision Learners, in: Proceedings of the IEEE/CVF
+Conference on Computer Vision and Pattern Recognition, 2022, pp.
+16000–16009. doi:10.1109/CVPR52688.2022.01553.
+[35] J. Redmon, S. Divvala, R. Girshick, A. Farhadi, You Only Look Once:
+Unified, Real-Time Object Detection, in: Proceedings of the IEEE
+conference on computer vision and pattern recognition, 2016, pp. 779–
+788. doi:10.1109/CVPR.2016.91.
+[36] J. Bai, S. Bai, S. Yang, S. Wang, S. Tan, P. Wang, J. Lin, C. Zhou,
+J. Zhou, Qwen-VL: A Versatile Vision-Language Model for Understand-
+ing, Localization, Text Reading, and Beyond, arXiv preprint (2023).
+doi:10.48550/arXiv.2308.12966.
+[37] H. Liu, C. Li, Q. Wu, Y. J. Lee, Visual Instruction Tuning, Advances
+in Neural Information Processing Systems 36 (2023) 34892–34916. doi:
+10.52202/075280-1516.
+[38] OpenAI, GPT-4V(ision) System Card, https://openai.com/index/
+gpt-4v-system-card/ (accessed on November 29, 2026) (2023).
+[39] P. Wang, S. Bai, S. Tan, S. Wang, Z. Fan, J. Bai, K. Chen, X. Liu,
+J. Wang, W. Ge, et al., Qwen2-VL: Enhancing Vision-Language Model’s
+Perception of the World at Any Resolution, arXiv preprint (2024).
+doi:10.48550/arXiv.2409.12191.
+21
+
+
+[40] S. Bai, K. Chen, X. Liu, J. Wang, W. Ge, S. Song, K. Dang, P. Wang,
+S. Wang, J. Tang, et al., Qwen2.5-VL Technical Report, arXiv preprint
+(2025). doi:10.48550/arXiv.2502.13923.
+[41] S. Bai, Y. Cai, R. Chen, K. Chen, X. Chen, Z. Cheng, L. Deng, W. Ding,
+C. Gao, C. Ge, et al., Qwen3-VL Technical Report, arXiv preprint
+(2025). doi:10.48550/arXiv.2511.21631.
+[42] A. Kamath, J. Ferret, S. Pathak, N. Vieillard, R. Merhej, S. Perrin,
+T. Matejovicova, A. Ramé, M. Rivière, L. Rouillard, et al., Gemma 3
+Technical Report, arXiv preprint (2025). doi:10.48550/arXiv.2503.
+19786.
+[43] S. El Abd, V. Aggarwal, R. Algayres, A. Andreev, O. Bachem, I. Ballan-
+tyne, C. Brick, V. Cărbune, M. Casbon, M. Chaturvedi, et al., Gemma
+4 Technical Report, arXiv preprint (2026). doi:10.48550/arXiv.2607.
+02770.
+[44] A. H. Liu, K. Khandelswal, S. Subramanian, V. Jouault, A. Rastogi,
+A. Sadé, A. Jeffares, A. Jiang, A. Cahill, A. Sablayrolles, et al., Ministral
+3 14B Model Card, arXiv preprint (2026). doi:10.48550/arXiv.2601.
+08584.
+[45] K. Wang, J. Pan, W. Shi, Z. Lu, H. Ren, A. Zhou, M. Zhan, H. Li,
+Measuring Multimodal Mathematical Reasoning with MATH-Vision
+Dataset, Advances in Neural Information Processing Systems 37 (2024)
+95095–95169. doi:10.52202/079017-3014.
+[46] C. Si, Y. Zhang, R. Li, Z. Yang, R. Liu, D. Yang, Design2Code:
+Benchmarking Multimodal Code Generation for Automated Front-
+End Engineering, in: Proceedings of the 2025 Conference of the Na-
+tions of the Americas Chapter of the Association for Computational
+Linguistics:
+Human Language Technologies (Volume 1:
+Long Pa-
+pers), Association for Computational Linguistics, 2025, pp. 3956–3974.
+doi:10.18653/v1/2025.naacl-long.199.
+[47] K. Tang, J. Gao, Y. Zeng, H. Duan, Y. Sun, Z. Xing, W. Liu, K. Chen,
+K. Lyu, LEGO-Puzzles: How Good Are MLLMs at Multi-step Spa-
+tial Reasoning?, in: Computer Vision – ECCV 2026, Springer Nature
+Switzerland, 2026, pp. 1–19. doi:10.1007/978-3-032-37553-7_1.
+22
+
+
+[48] I. Abdullaeva, A. Vasiliuk, E. Goncharova, T. Rahmatullaev, Z. Ivan,
+M. Kurkin, A. Kuznetsov, NoReGeo: Non-Reasoning Geometry Bench-
+mark, Proceedings of the AAAI Conference on Artificial Intelligence
+40 (23) (2026) 18901–18909. doi:10.1609/aaai.v40i23.38960.
+[49] M. Sharma, Exploring and Improving the Spatial Reasoning Abilities of
+Large Language Models, arXiv preprint (2023). doi:10.48550/arXiv.
+2312.01054.
+[50] Y. Yamada, Y. Bao, A. K. Lampinen, J. Kasai, I. Yildirim, Evaluating
+Spatial Understanding of Large Language Models, arXiv preprint (2024).
+doi:10.48550/arXiv.2310.14540.
+[51] M. S. Khan, S. Sinha, T. U. Sheikh, D. Stricker, S. A. Ali, M. Z.
+Afzal, Text2CAD: Generating Sequential CAD Designs from Beginner-to-
+Expert Level Text Prompts, Advances in Neural Information Processing
+Systems 37 (2024) 7552–7579. doi:10.52202/079017-0242.
+[52] Y. Guan, X. Wang, X. Xing, J. Zhang, D. Xu, Q. Yu, CAD-Coder: Text-
+to-CAD Generation with Chain-of-Thought and Geometric Reward,
+Advances in Neural Information Processing Systems 38 (2025) 59765–
+59789. doi:10.52202/085713-1999.
+[53] K. M. Edwards, B. Man, F. Ahmed, Sketch2Prototype: Rapid Concep-
+tual Design Exploration and Prototyping with Generative AI, arXiv
+preprint (2024). doi:10.48550/arXiv.2405.12985.
+[54] N. Mudur, H. Cui, S. Venugopalan, P. Raccuglia, M. P. Brenner, P. Nor-
+gaard, FEABench: Evaluating Language Models on Multiphysics Reason-
+ing Ability, arXiv preprint (2025). doi:10.48550/arXiv.2504.06260.
+[55] Y. Chen, X. Zhu, H. Zhou, Z. Ren, MetaOpenFOAM: an LLM-based
+multi-agent framework for CFD, arXiv preprint (2024). doi:10.48550/
+arXiv.2407.21320.
+[56] J. Ezemba, J. Pohl, C. Tucker, C. McComb, A large-scale bench-
+mark to assess vision-language model question answering capabili-
+ties in engineering simulations, Communications Engineering (2026).
+doi:10.1038/s44172-026-00786-2.
+[57] G. Molinari, F. Felten, S. Massoudi, M. Fuge, EngiAI: A Multi-Agent
+Framework and Benchmark Suite for LLM-Driven Engineering Design,
+arXiv preprint (2026). doi:10.48550/arXiv.2605.19743.
+23
+
+
+[58] X. Zhou, X. Wang, Y. He, Y. Wu, R. Zou, Y. Cheng, Y. Xie, W. Liu,
+H. Zhao, Y. Xu, et al., EngiBench: A Benchmark for Evaluating Large
+Language Models on Engineering Problem Solving, arXiv preprint (2025).
+doi:10.48550/arXiv.2509.17677.
+[59] J. Qian, H. Wang, Z. Li, S. Li, X. Yan, Limitations of Language Models in
+Arithmetic and Symbolic Induction, in: Proceedings of the 61st Annual
+Meeting of the Association for Computational Linguistics (Volume 1:
+Long Papers), 2023, pp. 9285–9298. doi:10.18653/v1/2023.acl-long.
+516.
+[60] H. Mazhar, T. Heyn, A. Pazouki, D. Melanz, A. Seidl, A. Bartholomew,
+A. Tasora, D. Negrut, CHRONO: A parallel multi-physics library for
+rigid-body, flexible-body, and fluid dynamics, Mechanical Sciences 4
+(2013) 49–64. doi:10.5194/ms-4-49-2013.
+[61] W. Kwon, Z. Li, S. Zhuang, Y. Sheng, L. Zheng, C. H. Yu, J. E.
+Gonzalez, H. Zhang, I. Stoica, Efficient Memory Management for Large
+Language Model Serving with PagedAttention, in: Proceedings of the
+29th Symposium on Operating Systems Principles (SOSP), 2023, pp.
+611–626. doi:10.1145/3600006.3613165.
+[62] Z. R. Tam, C.-K. Wu, Y.-L. Tsai, C.-Y. Lin, H.-y. Lee, Y.-N. Chen,
+Let Me Speak Freely? A Study on the Impact of Format Restrictions
+on Performance of Large Language Model, in: Proceedings of the 2024
+Conference on Empirical Methods in Natural Language Processing:
+Industry Track, Association for Computational Linguistics, 2024, pp.
+1218–1236. doi:10.18653/v1/2024.emnlp-industry.91.
+[63] H. Fan, Capacity, Not Format: Rethinking Structured Reasoning Fail-
+ures, arXiv preprint (2026). doi:10.48550/arXiv.2606.09410.
+[64] B. Ni, M. J. Buehler, MechAgents: Large language model multi-agent
+collaborations can solve mechanics problems, generate new data, and
+integrate knowledge, Extreme Mechanics Letters 67 (2024) 102131. doi:
+10.1016/j.eml.2024.102131.
+[65] J. Gehring, K. Zheng, J. Copet, V. Mella, T. Cohen, G. Synnaeve, RLEF:
+Grounding Code LLMs in Execution Feedback with Reinforcement
+Learning, arXiv preprint (2025). doi:10.48550/arXiv.2410.02089.
+24

@@ -1,0 +1,2001 @@
+{
+  "mode": "standard",
+  "generated_at": "2026-12-08T15:00:41.640531+00:00",
+  "stats": {
+    "mode": "standard",
+    "tag_count": 4,
+    "deep_divecandidates": 33,
+    "deep_cap": 9,
+    "deep_selected": 26,
+    "quick_candidates": 39,
+    "quick_skim_target": 14,
+    "quick_selected": 14
+  },
+  "deep_dive": [
+    {
+      "id": "2611.40798v1",
+      "source": "arxiv",
+      "title": "AgentAssemble: Self-Improving Agents for Articulated 3D Asset Assembly",
+      "abstract": "Articulated 3D assets, doors, drawers, faucets, appliances, are essential ingredients for physical simulation, embodied AI training, and interactive content, yet authoring them remains expensive, because every part must be placed at the right pose and scale and every joint must be given the right pivot and axis. Feed-forward models are trained on a fixed set of categories and struggle with out-of-distribution objects, and procedural scripts must be written by hand for every new category. LLM agents that operate 3D tools generalize further, but they follow a procedure that a human writes once, so the same mistakes recur on every object. We instead let this procedure, the agent's Skill, improve from its own experience. An LLM-driven agent is given separate part meshes, a reference image, and a kinematic template, and must produce a valid description file. We present AgentAssemble, a self-improvement framework with two nested loops. In the inner Runtime Assembly Loop, an Executor agent assembles the parts under the current Skill, while a Runtime Validator script checks intermediate results without ground truth. In the outer Self-Improvement Loop, a GT-based Evaluator script scores each predicted URDF kinematically, invariant to naming, axis sign, and offset placement, and a Skill Evolver agent rewrites the Skill, including its checks and helper tools, from the resulting diagnostics. Both loops run on a lightweight, agent-native simulation and rendering engine on which many agents assemble in parallel. We also introduce ArtiAssembly, a benchmark of 300 articulated objects with ground-truth URDFs and sanitized part meshes. Experiments show that, through self-improvement alone and without any human edit, AgentAssemble raises the fitness on objects of held-out categories from 0.474 to 0.681, and that the improved Skill transfers to other Executor models.",
+      "authors": [
+        "Lian Fu",
+        "Fengbi Lan",
+        "Ruihan Yu",
+        "Kaipeng Zhang",
+        "Zhixiang Wang"
+      ],
+      "primary_category": "cs.AI",
+      "categories": [
+        "cs.AI"
+      ],
+      "published": "2026-11-30T09:46:01+00:00",
+      "link": "https://arxiv.org/pdf/2611.40798v1",
+      "tags": [
+        "keyword:cad-agents",
+        "keyword:cau",
+        "keyword:mgr",
+        "keyword:ms",
+        "query:cad-agents",
+        "query:cau",
+        "query:mgr",
+        "query:ms"
+      ],
+      "llm_score": 10.0,
+      "llm_evidence_en": "Self-improving language agents use 3D tools to assemble articulated assets",
+      "llm_evidence_cn": "可自我改进的语言模型智能体使用三维工具装配可动资产",
+      "llm_evidence": "可自我改进的语言模型智能体使用三维工具装配可动资产",
+      "canonical_evidence": "可自我改进的语言模型智能体使用三维工具装配可动资产",
+      "llm_tldr_en": "AgentAssemble lets a tool-using language agent revise its own procedure for assembling articulated 3D assets, a task that requires positioning parts and specifying joint pivots and axes.",
+      "llm_tldr_cn": "制作门、抽屉等可动三维资产时，既要确定零件位姿与尺度，也要正确设置关节枢轴和轴线。固定类别训练的模型难以适应新对象，而依赖人工固定流程的工具智能体容易重复同类错误。AgentAssemble 让使用三维工具的语言模型智能体根据装配经验改进自己的操作规程。该方法以可仿真的分件资产为目标，将几何装配和关节设定纳入同一智能体流程。",
+      "llm_tldr": "制作门、抽屉等可动三维资产时，既要确定零件位姿与尺度，也要正确设置关节枢轴和轴线。固定类别训练的模型难以适应新对象，而依赖人工固定流程的工具智能体容易重复同类错误。AgentAssemble 让使用三维工具的语言模型智能体根据装配经验改进自己的操作规程。该方法以可仿真的分件资产为目标，将几何装配和关节设定纳入同一智能体流程。",
+      "llm_title_zh": "AgentAssemble：用于可动三维资产装配的自改进智能体",
+      "llm_motivation_cn": "人工装配可动资产成本较高，固定操作脚本面对新类别时容易重复出错。",
+      "llm_method_cn": "语言模型智能体操作三维工具完成装配，并用自身经验更新装配操作规程。",
+      "llm_result_cn": "所提流程把部件位姿、尺度和关节轴线的设置纳入同一装配任务。",
+      "llm_conclusion_cn": "可更新的操作规程为智能体处理不同类别的可动三维资产提供了途径。",
+      "llm_tags": [
+        "query:cad-agents"
+      ],
+      "matched_query_tag": "query:cad-agents",
+      "matched_query_text": "3D asset generation agent",
+      "matched_requirement_id": "req-20",
+      "selection_source": "fresh_fetch"
+    },
+    {
+      "id": "2611.40922v1",
+      "source": "arxiv",
+      "title": "Adversarial Procedural Modeling: Learning Programs for Building Interiors",
+      "abstract": "We propose Adversarial Procedural Modeling (APM): a framework in which a Generator Agent uses a language-model backend to write and revise a reusable probabilistic program rather than construct each 3D scene through individual placement instructions. The generator runtime executes the probabilistic program via an interpreter and can generate a wide variety of scenes through random sampling. A separate Discriminator Agent writes code that checks generated batches of 3D scenes against constraints and reference statistics, and provenance records trace each failure back to the source line that produced it. The language-model cost is paid once, during development. We demonstrate a realization of this principle for generating building interiors. Generation proceeds from a task specification through an architectural program (a semantic graph), architectural layout, furniture placement, and asset placement. Our results show large improvements in layout quality and generation speed. Compared to Infinigen Indoors, 70% of users prefer our results in a blind pairwise comparison, while our generation speed is 450x faster.",
+      "authors": [
+        "Fedor Rodionov",
+        "Christian Stippel",
+        "Michael Birsak",
+        "Florian Rist",
+        "Ivan Viola",
+        "John Femiani",
+        "Peter Wonka"
+      ],
+      "primary_category": "cs.CV",
+      "categories": [
+        "cs.CV",
+        "cs.AI"
+      ],
+      "published": "2026-11-30T11:12:29+00:00",
+      "link": "https://arxiv.org/pdf/2611.40922v1",
+      "tags": [
+        "keyword:cad-agents",
+        "keyword:cau",
+        "keyword:mgr",
+        "keyword:ms",
+        "query:cad-agents",
+        "query:cau",
+        "query:ms"
+      ],
+      "llm_score": 10.0,
+      "llm_evidence_en": "Language-model agents generate and revise executable 3D scene programs using constraint feedback",
+      "llm_evidence_cn": "语言模型代理利用约束检查反馈迭代修订可执行的三维场景程序",
+      "llm_evidence": "语言模型代理利用约束检查反馈迭代修订可执行的三维场景程序",
+      "canonical_evidence": "语言模型代理利用约束检查反馈迭代修订可执行的三维场景程序",
+      "llm_tldr_en": "One agent writes reusable programs that sample 3D interiors, while another writes checks against constraints and reference statistics and traces failures back to the source lines for revision.",
+      "llm_tldr_cn": "逐条安排物体摆放会让语言模型为每个三维场景重复工作，也不便于复用修正。论文让生成代理编写并修订可复用的概率程序，由解释器运行程序并随机采样场景；判别代理编写批量检查代码，再把不满足约束或参考统计特征的样本追溯到相应源码行。研究以建筑室内场景展示这套流程。程序开发阶段完成修订后，生成新场景无需逐次调用语言模型。",
+      "llm_tldr": "逐条安排物体摆放会让语言模型为每个三维场景重复工作，也不便于复用修正。论文让生成代理编写并修订可复用的概率程序，由解释器运行程序并随机采样场景；判别代理编写批量检查代码，再把不满足约束或参考统计特征的样本追溯到相应源码行。研究以建筑室内场景展示这套流程。程序开发阶段完成修订后，生成新场景无需逐次调用语言模型。",
+      "llm_title_zh": "对抗式程序化建模：学习建筑室内场景生成程序",
+      "llm_motivation_cn": "逐个编写室内场景的物体摆放指令，会重复消耗语言模型推理资源，也不便于定位系统性的生成问题。",
+      "llm_method_cn": "生成代理编写可随机采样的场景程序，判别代理编写批量检查代码，并将失败追溯到对应源码行。",
+      "llm_result_cn": "论文在建筑室内场景上展示该双代理流程，程序开发完成后可通过解释执行生成多个场景实例。",
+      "llm_conclusion_cn": "将检查反馈定位到可编辑的生成程序，可复用修正，并将语言模型调用集中在程序开发阶段。",
+      "llm_tags": [
+        "query:cad-agents"
+      ],
+      "matched_query_tag": "query:cad-agents",
+      "matched_query_text": "Find LLM or multimodal agents that generate and iteratively edit 3D objects, meshes, or scenes through modeling tools and execution or rendering feedback.",
+      "matched_requirement_id": "req-24",
+      "selection_source": "fresh_fetch"
+    },
+    {
+      "id": "2612.02599v1",
+      "source": "arxiv",
+      "title": "ARC3D: Agentic Reconstruction of Complete and Decomposable 3D Environments",
+      "abstract": "Reconstructing an outdoor driving scene requires assembling partially observed buildings, vehicles, and street objects into a coherent 3D world. We propose ARC3D, in which an LLM agent reconstructs such scenes from multi-view video and LiDAR as scene models that are complete, with geometry extending beyond the visible surfaces, and decomposable into separate object instances. Our key contribution is an agentic harness (i.e. a controller) that runs an LLM agent in a build-audit-fix loop, using a toolkit of predefined tools and a parametric scene representation, in which each object is described by a specification: a short list of values that determine its shape and placement. To build the scene, the agent measures each object with these tools (e.g. a vehicle's height from LiDAR) and writes the values into its specification, which a deterministic builder converts into a separate mesh. Because each mesh is generated in full from these values rather than fitted to the visible surfaces, it includes unobserved parts (e.g. building's roof and rear). The scene is then audited by explicit checks that detect physical errors, such as floating vehicles, and mismatches with the input frames. Finally, the agent fixes the failing objects by adjusting their specifications, and the loop repeats until all checks are passed or an iteration budget is exhausted. This results in scene models that are complete and decomposable. To evaluate completeness despite the lack of complete geometric ground truth, we augment nuScenes and KITTI-360 with building layouts from open map data. Experiments on these datasets and SS3DM show that ARC3D recovers more complete geometry than existing reconstruction methods and, compared to a general-purpose coding agent, places objects more plausibly and aligns better with the input frames. Project page: https://nicolasugrinovic.github.io/ARC3D/",
+      "authors": [
+        "Nicolás Ugrinovic",
+        "Xiaoxuan Ma",
+        "Takaaki Shiratori",
+        "Kris Kitani"
+      ],
+      "primary_category": "cs.CV",
+      "categories": [
+        "cs.CV"
+      ],
+      "published": "2026-12-01T19:00:12+00:00",
+      "link": "https://arxiv.org/pdf/2612.02599v1",
+      "tags": [
+        "keyword:cad-agents",
+        "keyword:cau",
+        "keyword:mgr",
+        "keyword:ms",
+        "query:cad-agents",
+        "query:cau",
+        "query:ms"
+      ],
+      "llm_score": 10.0,
+      "llm_evidence_en": "An LLM uses modeling tools in a build-audit-fix loop over editable parametric 3D scenes.",
+      "llm_evidence_cn": "语言模型调用建模工具，在参数化三维场景上循环构建、审查与修正。",
+      "llm_evidence": "语言模型调用建模工具，在参数化三维场景上循环构建、审查与修正。",
+      "canonical_evidence": "语言模型调用建模工具，在参数化三维场景上循环构建、审查与修正。",
+      "llm_tldr_en": "ARC3D reconstructs driving scenes from video and LiDAR with a tool-using LLM that builds, audits, and fixes parametric object models to recover geometry beyond the visible surfaces.",
+      "llm_tldr_cn": "道路场景中的建筑、车辆和街道设施往往只被部分观测，仅重建可见表面难以得到完整且可独立编辑的对象。该框架以多视角视频和激光雷达为输入，让语言模型调用预定义工具测量对象，并通过构建、审查和修正的循环更新形状与位置参数。框架输出按对象实例拆分的参数化场景，并补全观测表面之外的几何。这为将真实场景重建成可逐对象检查和修改的三维模型提供了方法。",
+      "llm_tldr": "道路场景中的建筑、车辆和街道设施往往只被部分观测，仅重建可见表面难以得到完整且可独立编辑的对象。该框架以多视角视频和激光雷达为输入，让语言模型调用预定义工具测量对象，并通过构建、审查和修正的循环更新形状与位置参数。框架输出按对象实例拆分的参数化场景，并补全观测表面之外的几何。这为将真实场景重建成可逐对象检查和修改的三维模型提供了方法。",
+      "llm_title_zh": "ARC3D：完整且可分解三维环境的智能体式重建",
+      "llm_motivation_cn": "多视角道路数据仍有遮挡与缺失，仅重建可见表面难以获得完整且可独立编辑的场景对象。",
+      "llm_method_cn": "语言模型调用预定义工具测量物体，在构建、审查和修正循环中更新各对象的形状与放置参数。",
+      "llm_result_cn": "框架输出可拆分为独立对象的参数化场景，几何延伸至不可见区域；所给摘要未报告量化指标。",
+      "llm_conclusion_cn": "将工具调用、审查修正与对象参数化结合，可把不完整观测转化为可逐对象编辑的场景表示。",
+      "llm_tags": [
+        "query:cad-agents"
+      ],
+      "matched_query_tag": "query:cad-agents",
+      "matched_query_text": "Find LLM or multimodal agents that generate and iteratively edit 3D objects, meshes, or scenes through modeling tools and execution or rendering feedback.",
+      "matched_requirement_id": "req-24",
+      "selection_source": "fresh_fetch"
+    },
+    {
+      "id": "2612.02631v1",
+      "source": "arxiv",
+      "title": "VISTA-CAD: Vision-Informed Structured Text-to-Parametric CAD with Deterministic Verification",
+      "abstract": "Large language models (LLMs) can generate parametric CAD programs from text and images, but the generated programs often contain geometric errors. These errors can be made worse by self-correction loops, in which a vision-language model (VLM) inspects a render of the generated part and revises the program. We therefore present VISTA-CAD, a system in which a VLM proposes edits to a CAD program but does not evaluate them. VISTA-CAD first generates an initial program by identifying the components of the reference part, describing the part in an intermediate representation with symbolic dimensions, and compiling it into an editable CAD program. The initial program is then refined in an iterative loop, in which a VLM proposes edits after comparing renders of the generated and reference parts from fixed camera views. The edits are evaluated by a deterministic judge, which computes a per-view score of the agreement in silhouette, edges, and appearance between the edited part and the reference. An edit is accepted only if the average score over the views improves and no view's score decreases by more than a user-defined tolerance. Programs from other generators can also be refined in this loop if their output can be rendered. We test VISTA-CAD on the NopSCADlib and ABC benchmarks in OpenSCAD and on the BenchCAD Vision2Code benchmark in CadQuery. On these benchmarks, VISTA-CAD reaches a higher voxel intersection over union (IoU) with the reference part than one-shot LLM generation, although on ABC the initial programs already reach this higher IoU. Refinement reaches the highest IoU with the average score as the acceptance criterion and the lowest with a VLM verdict, to which the per-view tolerance cannot be applied. On BenchCAD, where programs are generated from four views of a part, the IoU of VISTA-CAD from a single view is not significantly lower than from all four.",
+      "authors": [
+        "Mohammed Musthafa Rafi",
+        "Aditya Balu",
+        "Adarsh Krishnamurthy"
+      ],
+      "primary_category": "cs.CV",
+      "categories": [
+        "cs.CV",
+        "cs.AI",
+        "cs.GR"
+      ],
+      "published": "2026-12-01T19:11:58+00:00",
+      "link": "https://arxiv.org/pdf/2612.02631v1",
+      "tags": [
+        "keyword:cad-agents",
+        "keyword:cau",
+        "keyword:mgr",
+        "keyword:ms",
+        "query:cad-agents",
+        "query:cau",
+        "query:mgr",
+        "query:ms"
+      ],
+      "llm_score": 10.0,
+      "llm_evidence_en": "Compiles editable parametric CAD code and iteratively verifies model-proposed edits",
+      "llm_evidence_cn": "编译可编辑的参数化建模代码，并以确定性验证支持迭代修订",
+      "llm_evidence": "编译可编辑的参数化建模代码，并以确定性验证支持迭代修订",
+      "canonical_evidence": "编译可编辑的参数化建模代码，并以确定性验证支持迭代修订",
+      "llm_tldr_en": "VISTA-CAD compiles a symbolic description of a reference part into editable parametric CAD code, then separates vision-language edit proposals from deterministic geometric verification.",
+      "llm_tldr_cn": "语言模型从文本和图像生成参数化零件时容易引入几何错误，单靠视觉语言模型看图自查也可能使错误累积。该方法识别参考零件的组成，用带符号尺寸的中间表示描述零件，再编译为可编辑程序。生成后由视觉语言模型迭代提出修改，由独立的确定性流程负责验证，避免提案模型同时担任评估者。摘要片段未给出改进幅度，也未涉及装配级约束验证。",
+      "llm_tldr": "语言模型从文本和图像生成参数化零件时容易引入几何错误，单靠视觉语言模型看图自查也可能使错误累积。该方法识别参考零件的组成，用带符号尺寸的中间表示描述零件，再编译为可编辑程序。生成后由视觉语言模型迭代提出修改，由独立的确定性流程负责验证，避免提案模型同时担任评估者。摘要片段未给出改进幅度，也未涉及装配级约束验证。",
+      "llm_title_zh": "VISTA-CAD：融合视觉信息与确定性验证的结构化文本到参数化建模",
+      "llm_motivation_cn": "文本和图像驱动的参数化建模容易出现几何错误，依赖模型查看渲染图的自查还可能放大这些错误。",
+      "llm_method_cn": "识别参考零件的组成并构建带符号尺寸的中间表示，编译成可编辑程序，再分开执行编辑提案与验证。",
+      "llm_result_cn": "流程产出可编辑的参数化零件程序，并将模型提出的修改交由独立流程验证；摘要片段未给出改进幅度。",
+      "llm_conclusion_cn": "将模型提案与确定性验证分开，为使用几何反馈迭代修订参数化建模代码提供了直接方案。",
+      "llm_tags": [
+        "query:cad-agents"
+      ],
+      "matched_query_tag": "query:cad-agents",
+      "matched_query_text": "Find tool using language or multimodal agents that plan, generate, execute, and repair parametric CAD models or CAD code using geometry or execution feedback.",
+      "matched_requirement_id": "req-25",
+      "selection_source": "fresh_fetch"
+    },
+    {
+      "id": "2612.03120v1",
+      "source": "arxiv",
+      "title": "PrimAsm: A Benchmark and Learning Framework for Primitive Geometric Constraint Prediction in CAD Assembly",
+      "abstract": "In parametric CAD, assembly intent is specified through primitive geometric constraints, such as coincident and concentric relations between boundary-representation (B-Rep) entities. Existing learning-based assembly methods predict either global part poses or joint or mate labels, rather than primitive relations between specific B-Rep entities used by geometric constraint solvers. We introduce primitive geometric constraint prediction}, a structured task that takes two B-Rep parts in their local coordinate systems, without access to their assembled relative pose, and predicts a set of typed cross-part face-pair constraints with associated alignment attributes. We construct PrimAsm, a large-scale benchmark comprising 884K CAD part instances exported to STEP and 1.8M native, designer-authored inter-part constraints across seven primitive types. We further propose GeCoNet, which combines a topology-aware B-Rep encoder, a learned type-agnostic Top-$K$ face proposal, and a type-aware relational decoder to predict constraint types and associated alignment attributes for candidate cross-part face pairs. On the face-level evaluation track of PrimAsm, GeCoNet with AAGNet achieves 73.02% recall and 54.48% CoverAcc. At inference, GeCoNet is nearly unaffected by independent rotations of the input parts and degrades only modestly under additional random translations, without retraining or fine-tuning.",
+      "authors": [
+        "Zhen Xia",
+        "Shuai Zhao",
+        "Chenyang Du",
+        "Lin Luo",
+        "Zhaorui Xiang",
+        "Ziyue Zhu",
+        "Yuli Chen"
+      ],
+      "primary_category": "cs.CV",
+      "categories": [
+        "cs.CV",
+        "cs.AI"
+      ],
+      "published": "2026-12-02T04:21:25+00:00",
+      "link": "https://arxiv.org/pdf/2612.03120v1",
+      "tags": [
+        "keyword:cad-agents",
+        "keyword:cau",
+        "keyword:mgr",
+        "keyword:ms",
+        "query:cad-agents",
+        "query:cau",
+        "query:mgr",
+        "query:ms"
+      ],
+      "llm_score": 10.0,
+      "llm_evidence_en": "Predicts typed cross-part constraints and alignment attributes directly from pairs of B-rep faces",
+      "llm_evidence_cn": "直接从边界表示面配对预测跨零件约束类型与对齐属性",
+      "llm_evidence": "直接从边界表示面配对预测跨零件约束类型与对齐属性",
+      "canonical_evidence": "直接从边界表示面配对预测跨零件约束类型与对齐属性",
+      "llm_tldr_en": "PrimAsm benchmarks prediction of typed face-pair constraints and alignment attributes from two B-rep parts in their local frames, without requiring their assembled relative pose.",
+      "llm_tldr_cn": "现有装配学习方法多预测整体位姿、配合标签或运动副类型，难以直接向参数化几何求解器提供实体级约束。PrimAsm提出从各自局部坐标系下的两个边界表示零件出发，在未知装配相对位姿的情况下，识别跨零件面配对、重合或同心等约束及其对齐属性。论文为这一结构化任务构建了大规模基准，有助于评估几何配合能否被准确恢复。其目标是几何约束预测，而非基于运动轨迹推断传动关系。",
+      "llm_tldr": "现有装配学习方法多预测整体位姿、配合标签或运动副类型，难以直接向参数化几何求解器提供实体级约束。PrimAsm提出从各自局部坐标系下的两个边界表示零件出发，在未知装配相对位姿的情况下，识别跨零件面配对、重合或同心等约束及其对齐属性。论文为这一结构化任务构建了大规模基准，有助于评估几何配合能否被准确恢复。其目标是几何约束预测，而非基于运动轨迹推断传动关系。",
+      "llm_title_zh": "PrimAsm：CAD装配基本几何约束预测基准与学习框架",
+      "llm_motivation_cn": "整体位姿或配合标签不足以表达参数化求解器所需的具体几何实体及其重合、同心等约束。",
+      "llm_method_cn": "输入两个处于各自局部坐标系的边界表示零件，直接预测跨零件面配对、约束类型和对齐属性。",
+      "llm_result_cn": "论文建立了面级几何约束预测的大规模基准，所给摘要未完整披露数据规模或预测性能。",
+      "llm_conclusion_cn": "面级约束预测把边界表示装配理解与几何求解器所需输入衔接起来，比单独预测配合标签更细粒度。",
+      "llm_tags": [
+        "query:cau"
+      ],
+      "matched_query_tag": "query:cau",
+      "matched_query_text": "B-rep assembly understanding",
+      "matched_requirement_id": "req-4",
+      "selection_source": "fresh_fetch"
+    },
+    {
+      "id": "2612.03411v1",
+      "source": "arxiv",
+      "title": "USDCraft v2: Self-Improving Physics-Typed Programmatic Modeling of Everyday Objects for Simulation",
+      "abstract": "Simulation-ready everyday objects are essential for robot learning in simulation, where policies must handle objects that combine physically different parts. Existing generators cannot give every part of an object its own physical model. Even with the right physical models, an asset often fails to simulate stably, and prior methods repair it by simulating each object separately, so a fix found for one object does not help the next. To address these limitations, we introduce USDCraft v2, which formulates everyday-object generation as self-improving physics-typed programmatic modeling with a coding agent. We build a self-improving loop that keeps every fix for a simulation failure in the harness system, where it improves the generation of all later objects. The loop improves three modules of this system, namely stability rules that set the solver parameters of each part from its material and geometry, simulation-free validation that statically checks the physical validity of each edit, and in-simulation validation, which the loop runs on development assets under a library of everyday actions. To represent everyday objects, the agent writes an executable part program in which every part is typed as a rigid body, rod, shell or volume, and the parts are joined by couplings. We further build DailyAct, a benchmark that tests the stability and function of generated assets under everyday actions. Experiments show that USDCraft v2 generates more stable and functional objects than prior generators, and that policies trained in simulation on our generated deformable objects transfer successfully to a real robot. We also test the self-improving loop on deformable objects and liquids, and show that the improvements the agent makes by itself carry over to objects it has not seen.",
+      "authors": [
+        "Chuanrui Zhang",
+        "Duomin Wang",
+        "Zaijia Yang",
+        "Lu Shi",
+        "Daquan Zhou",
+        "Ruihua Zhang",
+        "Ziwei Wang"
+      ],
+      "primary_category": "cs.RO",
+      "categories": [
+        "cs.RO",
+        "cs.CV"
+      ],
+      "published": "2026-12-02T08:43:31+00:00",
+      "link": "https://arxiv.org/pdf/2612.03411v1",
+      "tags": [
+        "keyword:cad-agents",
+        "keyword:cau",
+        "keyword:mgr",
+        "keyword:ms",
+        "query:cad-agents",
+        "query:cau",
+        "query:ms"
+      ],
+      "llm_score": 10.0,
+      "llm_evidence_en": "Coding agent generates 3D assets and reuses fixes derived from simulation failures",
+      "llm_evidence_cn": "编码代理生成三维资产，并复用仿真失败触发的修复",
+      "llm_evidence": "编码代理生成三维资产，并复用仿真失败触发的修复",
+      "canonical_evidence": "编码代理生成三维资产，并复用仿真失败触发的修复",
+      "llm_tldr_en": "USDCraft v2 uses a coding agent to build everyday 3D objects with part-specific physics and stores simulation-driven fixes in a shared harness so later assets can benefit from earlier repairs.",
+      "llm_tldr_cn": "面向机器人学习的日常物体资产往往包含具有不同物理行为的部件，即便物理模型选对，生成资产也可能无法稳定仿真。USDCraft v2让编码代理以程序化方式建模，为不同部件指定物理类型，并将仿真失败触发的修复保留在共享生成框架中。所给摘要未报告稳定性提升的量化结果。与逐件修复相比，该循环的关键是让一次修复可服务于后续资产，而不只解决当前对象的问题。",
+      "llm_tldr": "面向机器人学习的日常物体资产往往包含具有不同物理行为的部件，即便物理模型选对，生成资产也可能无法稳定仿真。USDCraft v2让编码代理以程序化方式建模，为不同部件指定物理类型，并将仿真失败触发的修复保留在共享生成框架中。所给摘要未报告稳定性提升的量化结果。与逐件修复相比，该循环的关键是让一次修复可服务于后续资产，而不只解决当前对象的问题。",
+      "llm_title_zh": "USDCraft v2：用于仿真的自改进物理类型化日常物体程序建模",
+      "llm_motivation_cn": "日常物体的不同部件可能需要不同的物理模型，而逐件修复仿真不稳定问题很难让后续资产受益。",
+      "llm_method_cn": "用编码代理生成带有部件级物理类型的物体程序，并将仿真失败触发的修复保留在共享生成框架中。",
+      "llm_result_cn": "摘要描述了从仿真失败到修复积累的反馈循环，但未报告资产仿真成功率或稳定性的量化提升。",
+      "llm_conclusion_cn": "将修复沉淀到共享框架，使后续三维资产可以复用此前的仿真经验，而不必逐件从头排错。",
+      "llm_tags": [
+        "query:cad-agents"
+      ],
+      "matched_query_tag": "query:cad-agents",
+      "matched_query_text": "Find LLM or multimodal agents that generate and iteratively edit 3D objects, meshes, or scenes through modeling tools and execution or rendering feedback.",
+      "matched_requirement_id": "req-24",
+      "selection_source": "fresh_fetch"
+    },
+    {
+      "id": "2612.06105v1",
+      "source": "arxiv",
+      "title": "DuetCrafter: Agentic Hybrid 3D Modeling with Geometric Tools for High-Fidelity Mesh Generation",
+      "abstract": "Agentic coding has made 3D modeling increasingly interactive, yet existing modeling agents rely primarily on procedural scripts and struggle to represent intricate free-form geometry. We present \\method, a hybrid agentic 3D modeling framework that integrates native 3D generation as a first-class primitive alongside procedural modeling, linking high-level visual reasoning with geometry-aware manipulation through three components. First, a whole-to-part visual planner uses whole-object multi-view images as shared context to guide multi-view part completion. The resulting part images condition native 3D generation, promoting spatial and geometric consistency across independently generated 3D components. Second, agent-accessible geometric tools operate directly on generated meshes: contact-region alignment estimates rigid placement from rendered surface correspondences, while as-rigid-as-possible (ARAP) deformation resolves residual interpenetrations and surface mismatches. Third, an agentic orchestrator coordinates hybrid part selection, typed assembly relations, and rendered feedback, supported by dependency-aware execution and a four-step distilled native generator to curb per-part inference cost. Across a diverse benchmark, \\method outperforms both 3D-code agents and recent part-level generation models in geometric quality, aesthetics, and alignment with the input image.",
+      "authors": [
+        "Jiarui Liu",
+        "Weiyu Li",
+        "Xiao Chen",
+        "Zihao Zhang",
+        "Jiazheng Liu",
+        "Ping Tan"
+      ],
+      "primary_category": "cs.CV",
+      "categories": [
+        "cs.CV"
+      ],
+      "published": "2026-12-03T17:22:03+00:00",
+      "link": "https://arxiv.org/pdf/2612.06105v1",
+      "tags": [
+        "keyword:cad-agents",
+        "keyword:cau",
+        "keyword:mgr",
+        "keyword:ms",
+        "query:cad-agents",
+        "query:cau",
+        "query:mgr",
+        "query:ms"
+      ],
+      "llm_score": 10.0,
+      "llm_evidence_en": "Agentic mesh modeling combines procedural scripts, native 3D generation and geometric tools",
+      "llm_evidence_cn": "网格建模智能体结合程序化脚本、原生三维生成与几何工具",
+      "llm_evidence": "网格建模智能体结合程序化脚本、原生三维生成与几何工具",
+      "canonical_evidence": "网格建模智能体结合程序化脚本、原生三维生成与几何工具",
+      "llm_tldr_en": "DuetCrafter combines procedural modeling with native 3D generation and geometric tools, using whole-object multiview context to guide separate part generation toward a coherent mesh.",
+      "llm_tldr_cn": "主要依赖程序化脚本的三维建模智能体难以表现复杂自由曲面。本文将原生三维生成与程序化建模结合，通过整体到部件的视觉规划器，利用物体的多视角图像补全部件视图，再据此生成三维部件，并让智能体调用几何工具进行操作。共享的整体视图为独立生成的部件提供统一的空间参照，有助于协调部件之间的几何关系，使智能体既能利用脚本控制结构，也能生成复杂网格。",
+      "llm_tldr": "主要依赖程序化脚本的三维建模智能体难以表现复杂自由曲面。本文将原生三维生成与程序化建模结合，通过整体到部件的视觉规划器，利用物体的多视角图像补全部件视图，再据此生成三维部件，并让智能体调用几何工具进行操作。共享的整体视图为独立生成的部件提供统一的空间参照，有助于协调部件之间的几何关系，使智能体既能利用脚本控制结构，也能生成复杂网格。",
+      "llm_title_zh": "DuetCrafter：利用几何工具生成高保真网格的智能体混合三维建模",
+      "llm_motivation_cn": "现有建模智能体主要依赖程序化脚本，处理复杂自由曲面和精细部件时表达能力不足。",
+      "llm_method_cn": "从整体多视图推导部件视图，以补全结果为条件生成三维部件，并结合脚本和几何工具操作。",
+      "llm_result_cn": "方法以整体视图为独立生成的部件提供共享参照，所给摘要未报告量化的网格质量结果。",
+      "llm_conclusion_cn": "将原生三维生成纳入智能体的建模工具链，可补充程序化脚本对复杂自由形状的表达能力。",
+      "llm_tags": [
+        "query:cad-agents"
+      ],
+      "matched_query_tag": "query:cad-agents",
+      "matched_query_text": "agentic 3D modeling",
+      "matched_requirement_id": "req-19",
+      "selection_source": "fresh_fetch"
+    },
+    {
+      "id": "2612.07444v1",
+      "source": "arxiv",
+      "title": "Building New York City with Agents",
+      "abstract": "We present an agentic framework for reconstructing real-world cities as articulated 3D digital twins with semantic parts, operable joints, carved openings and interior floors, starting from building map locations. While prior works are restricted to static surface shells or generic procedural layouts, we equip coding agents with a structured domain harness to synthesize faithful, executable 3D building programs. The harness first retrieves and grounds multi-modal data from maps, street and aerial imagery, and web facts into a specification fixing each building's coarse structure. Conditioned on this specification, the agent iteratively programs the facades, architectural elements and shapes using a hierarchical building SDK, refining with geometric and visual verifier checks. Furthermore, because scaling frontier agents across thousands of buildings is prohibitively expensive, we introduce harness evolving, which distills and merges recurring 3D structures from a small set of strong runs into tested skill functions to transfer frontier capabilities to a low-cost agent. Experimental results across thousands of city buildings demonstrate that our approach outperforms bare coding agents while scaling near-frontier accuracy and diversity across an entire urban district at a fraction of the cost.",
+      "authors": [
+        "Zizhang Li",
+        "Carlos Esteves",
+        "Haochen Wang",
+        "Aleksander Holynski",
+        "Noah Snavely",
+        "Jiajun Wu",
+        "Ameesh Makadia"
+      ],
+      "primary_category": "cs.CV",
+      "categories": [
+        "cs.CV"
+      ],
+      "published": "2026-12-03T18:58:27+00:00",
+      "link": "https://arxiv.org/pdf/2612.07444v1",
+      "tags": [
+        "keyword:cad-agents",
+        "keyword:cau",
+        "keyword:mgr",
+        "keyword:ms",
+        "query:cad-agents",
+        "query:cau",
+        "query:ms"
+      ],
+      "llm_score": 10.0,
+      "llm_evidence_en": "Coding agents iteratively build articulated 3D assets using a modeling SDK and geometric and visual feedback.",
+      "llm_evidence_cn": "代码智能体调用建模工具，并依据几何与视觉反馈迭代生成可动三维资产。",
+      "llm_evidence": "代码智能体调用建模工具，并依据几何与视觉反馈迭代生成可动三维资产。",
+      "canonical_evidence": "代码智能体调用建模工具，并依据几何与视觉反馈迭代生成可动三维资产。",
+      "llm_tldr_en": "Coding agents turn maps, imagery, and web facts into executable 3D building models, using a hierarchical modeling toolkit and geometry and visual checks to refine articulated digital twins.",
+      "llm_tldr_cn": "现有城市三维重建多停留在静态外壳或通用程序布局，难以表现可操作的建筑部件。该框架从地图位置出发，把街景、航拍和网络资料整理为建筑规格，再由代码智能体调用分层建模工具，根据几何和视觉检查结果逐步修正立面、构件和形体。输出是可执行的三维建筑程序，能表达带语义的部件、可操作关节、开口和内部楼层。这让城市数字孪生不再局限于静态展示。",
+      "llm_tldr": "现有城市三维重建多停留在静态外壳或通用程序布局，难以表现可操作的建筑部件。该框架从地图位置出发，把街景、航拍和网络资料整理为建筑规格，再由代码智能体调用分层建模工具，根据几何和视觉检查结果逐步修正立面、构件和形体。输出是可执行的三维建筑程序，能表达带语义的部件、可操作关节、开口和内部楼层。这让城市数字孪生不再局限于静态展示。",
+      "llm_title_zh": "用智能体构建纽约市",
+      "llm_motivation_cn": "传统城市重建多输出静态表面或通用布局，难以兼顾真实建筑细节和部件的可操作性。",
+      "llm_method_cn": "将地图、街景、航拍和网络信息整理为建筑规格，再用分层工具编写模型并依据几何和视觉检查迭代修正。",
+      "llm_result_cn": "框架生成可执行的建筑程序，模型可包含带语义的部件、可操作关节、开口和内部楼层。",
+      "llm_conclusion_cn": "多模态资料与几何、视觉反馈相结合，使代码智能体能够构建可交互的城市数字孪生。",
+      "llm_tags": [
+        "query:cad-agents"
+      ],
+      "matched_query_tag": "query:cad-agents",
+      "matched_query_text": "Find LLM or multimodal agents that generate and iteratively edit 3D objects, meshes, or scenes through modeling tools and execution or rendering feedback.",
+      "matched_requirement_id": "req-24",
+      "selection_source": "fresh_fetch"
+    },
+    {
+      "id": "2611.39205v1",
+      "source": "arxiv",
+      "title": "From Synthetic Databases to Relational Representations: The Role of Curricula, DFS, and Depth in Graph-Based Relational Foundation Models",
+      "abstract": "Prior-data fitted networks (PFNs) transfer from synthetic pretraining to unseen datasets without fine-tuning. We ask whether this recipe carries over to graph-based relational foundation models, and what governs the transfer. We pretrain the message-passing encoder Griffin on synthetic relational databases, keep it frozen, and read it out with a frozen in-context TabICL head. On 16 real-world classification tasks synthetic pretraining helps, and an ordered curriculum from schema-guided to schema-agnostic data beats every single-stage mixture of the same corpora as well as real-data pretraining alone; appending the curriculum after real-data pretraining is best of all. Frozen synthetic pretraining nevertheless turns out to be only a classification phenomenon: on the full regression suite of eight tasks no frozen encoder beats raw target-row features, and curriculum order, while it still matters, barely moves regression. Hop-bounded Deep Feature Synthesis (DFS) aggregates improve both metrics monotonically with hop depth and are the only frozen change to overtake raw features on regression. Deeper 4-hop subgraphs lie dormant when frozen; fine-tuning the encoder into the head unlocks them and yields the best classification and regression scores in the study.",
+      "authors": [
+        "Mohammad Sadeq Abolhasani",
+        "Viswanath Ganapathy"
+      ],
+      "primary_category": "cs.LG",
+      "categories": [
+        "cs.LG"
+      ],
+      "published": "2026-11-29T01:18:29+00:00",
+      "link": "https://arxiv.org/pdf/2611.39205v1",
+      "tags": [
+        "keyword:cau",
+        "keyword:mgr",
+        "query:cau",
+        "query:mgr"
+      ],
+      "llm_score": 9.0,
+      "llm_evidence_en": "Graph-based relational foundation model with curriculum pretraining and transfer to unseen datasets",
+      "llm_evidence_cn": "研究图关系基础模型的课程预训练及其向未见数据集的迁移",
+      "llm_evidence": "研究图关系基础模型的课程预训练及其向未见数据集的迁移",
+      "canonical_evidence": "研究图关系基础模型的课程预训练及其向未见数据集的迁移",
+      "llm_tldr_en": "A graph-based relational encoder pretrained on synthetic databases improves transfer across 16 real-world classification tasks, with a schema-ordered curriculum performing best after real-data pretraining.",
+      "llm_tldr_cn": "合成预训练能否让图关系基础模型在不微调的情况下迁移到新数据集，仍缺少明确证据。本文用合成关系数据库预训练消息传递编码器，再将冻结的编码器与冻结的表格上下文学习预测头结合。在十六项真实分类任务上，从模式引导到不依赖模式的课程训练优于将同一批数据一次性混合训练，接在真实数据预训练之后表现最好。结果表明，合成数据的训练顺序会影响关系表示的跨数据集迁移。",
+      "llm_tldr": "合成预训练能否让图关系基础模型在不微调的情况下迁移到新数据集，仍缺少明确证据。本文用合成关系数据库预训练消息传递编码器，再将冻结的编码器与冻结的表格上下文学习预测头结合。在十六项真实分类任务上，从模式引导到不依赖模式的课程训练优于将同一批数据一次性混合训练，接在真实数据预训练之后表现最好。结果表明，合成数据的训练顺序会影响关系表示的跨数据集迁移。",
+      "llm_title_zh": "从合成数据库到关系表示：课程学习、深度优先搜索与深度在图关系基础模型中的作用",
+      "llm_motivation_cn": "研究先验数据预训练能否推广到图关系基础模型，并明确合成数据库如何影响未见任务上的迁移。",
+      "llm_method_cn": "用不同数据库模式和训练顺序预训练消息传递编码器，再冻结编码器和表格上下文学习预测头进行评测。",
+      "llm_result_cn": "十六项真实分类任务中，分阶段课程优于单阶段混合；先用真实数据预训练，再接合成课程效果最好。",
+      "llm_conclusion_cn": "有序合成预训练有助于关系图表示跨数据集迁移，但现有结果来自分类任务，不能直接说明补全能力。",
+      "llm_tags": [
+        "query:mgr"
+      ],
+      "matched_query_tag": "query:mgr",
+      "matched_query_text": "relational graph foundation model",
+      "matched_requirement_id": "req-7",
+      "selection_source": "fresh_fetch"
+    },
+    {
+      "id": "2611.40526v1",
+      "source": "arxiv",
+      "title": "PySWBench: A Native CAD Generation Benchmark with Agentic Evaluation",
+      "abstract": "Large language models (LLMs) and agents can now generate CAD models from text descriptions and engineering drawings, making the assessment of their modeling capabilities increasingly important. Geometric similarity captures overall shape differences but reveals little about whether specific design requirements are met or where modeling errors arise. We introduce PySWBench, a native CAD benchmark for common mechanical parts, covering text-to-CAD, drawing-to-CAD, and within-family modification. Our data pipeline recovers modeling programs from SolidWorks parts and verifies the rebuilt models, while PySW provides tools for modeling and inspection. An evaluation agent combines programs, execution logs, and native models to check design requirements, assess six process dimensions, and trace error sources and their downstream effects. We evaluate seven LLMs on 150 parts and 40 modification tasks, alongside two models paired with two agent harnesses. All models achieve lower requirement satisfaction on drawings than on text, with requirement interpretation and dimension setting as shared weaknesses. Process analysis links some dimensional and contour errors to misunderstood requirements and shows how planning errors affect subsequent feature construction. Feedback-based revisions improve satisfaction, but gains depend on the model-harness pairing and can come with new errors. Against human annotations, our evaluator achieves accuracies of 99.35% and 93.67% on two test sets, with the lowest miss and false-alarm rates among the evaluated methods.",
+      "authors": [
+        "Hui Deng",
+        "Sicheng He",
+        "Jintao Li",
+        "Chen Zhang",
+        "Peiji Li",
+        "Shui Yu",
+        "Yun Li"
+      ],
+      "primary_category": "cs.AI",
+      "categories": [
+        "cs.AI"
+      ],
+      "published": "2026-11-30T06:05:30+00:00",
+      "link": "https://arxiv.org/pdf/2611.40526v1",
+      "tags": [
+        "keyword:cad-agents",
+        "keyword:cau",
+        "keyword:mgr",
+        "keyword:ms",
+        "query:cad-agents",
+        "query:cau",
+        "query:mgr",
+        "query:ms"
+      ],
+      "llm_score": 9.0,
+      "llm_evidence_en": "Native CAD generation and editing benchmark with modeling tools and execution-aware agentic evaluation",
+      "llm_evidence_cn": "面向原生参数化建模与编辑的基准，提供建模工具及结合执行日志的智能体评测",
+      "llm_evidence": "面向原生参数化建模与编辑的基准，提供建模工具及结合执行日志的智能体评测",
+      "canonical_evidence": "面向原生参数化建模与编辑的基准，提供建模工具及结合执行日志的智能体评测",
+      "llm_tldr_en": "PySWBench tests native CAD generation from text and drawings and editing within part families, using an evaluation agent that checks design requirements against code, logs, and rebuilt models.",
+      "llm_tldr_cn": "仅凭几何相似度评估计算机辅助设计的生成结果，难以判断模型是否满足具体设计要求，也难以定位建模错误。PySWBench 从原生机械零件中恢复建模程序并验证重建，覆盖文本建模、工程图建模和同族零件修改。基准提供建模与检查工具，并让评估智能体结合程序、执行日志和原生模型逐项核查设计要求。其贡献是为生成与编辑智能体提供可执行的评测，而不是提出一个自动修复模型的生成智能体。",
+      "llm_tldr": "仅凭几何相似度评估计算机辅助设计的生成结果，难以判断模型是否满足具体设计要求，也难以定位建模错误。PySWBench 从原生机械零件中恢复建模程序并验证重建，覆盖文本建模、工程图建模和同族零件修改。基准提供建模与检查工具，并让评估智能体结合程序、执行日志和原生模型逐项核查设计要求。其贡献是为生成与编辑智能体提供可执行的评测，而不是提出一个自动修复模型的生成智能体。",
+      "llm_title_zh": "PySWBench：采用智能体评估的原生计算机辅助设计生成基准",
+      "llm_motivation_cn": "整体几何相似度无法充分判定机械零件是否符合各项设计要求，也不便定位错误来源。",
+      "llm_method_cn": "从原生零件提取并重建建模程序，再让评估智能体结合程序、执行日志和模型检查要求。",
+      "llm_result_cn": "基准覆盖文本到模型、工程图到模型和同族零件修改，并提供原生建模和检查工具。",
+      "llm_conclusion_cn": "结合原生模型与执行证据的评测有助于比较生成和编辑能力，而不只比较最终外形。",
+      "llm_tags": [
+        "query:cad-agents:composite"
+      ],
+      "matched_query_tag": "query:cad-agents:composite",
+      "matched_query_text": "Papers central to CAD 与 3D 生成 Agent。关注建模工具调用、步骤规划、执行或渲染反馈，以及可编辑的 CAD 模型和 3D 资产。, especially work that connects or combines: agentic 3D modeling; 3D asset generation agent; multi-agent CAD code generation; agentic CAD modeling; CAD generation agent; Find LLM or multimodal agents that generate and iteratively edit 3D objects, meshes, or scenes through modeling tools and execution or rendering feedback.; Find tool using language or multimodal agents that plan, generate, execute, and repair parametric CAD models or CAD code using geometry or execution feedback..",
+      "matched_requirement_id": "req-composite-cad-agents",
+      "selection_source": "fresh_fetch"
+    },
+    {
+      "id": "2611.40692v1",
+      "source": "arxiv",
+      "title": "SceneWright: Benchmarking Coding Agents on Multi-View Procedural 3D Modeling of Outdoor Scenes",
+      "abstract": "Can a coding agent reconstruct an outdoor scene in code from calibrated views? We study multi-view procedural 3D modeling, in which an agent writes Blender code to build class-labeled entities in the metric frame of posed cameras. Existing evaluations fall short in this setting: scoring 2D rendered views can hide flawed 3D geometry, while aligning predicted meshes to ground truth leaves pose and scale untested. We introduce SceneWright, a benchmark of 50 script-built outdoor scenes paired with exact Blender ground truth. Each scene is posed as both a sparse-view image task and a dense survey-video task, for 100 tasks in total. Submitted scenes are scored directly against ground truth across four dimensions: layout, semantic composition, and geometric and visual fidelity. We test 11 models, each under its vendor CLI and under OpenCode, for 22 configurations. Our results show that the underlying model largely dictates the performance tier, while the effect of the agent harness varies from model to model, and higher token spend does not translate to better reconstructions. Agents differ far more in metric structure than in surface appearance, and under the current interface they gain little from a dense survey video over sparse views, using under 1% of its frames. Finally, turning the inspection, iterative refinement, and photogrammetric practices of top-performing agents into harness skills lifts two weaker models without weight updates, pointing to the harness as a lever worth exploring.",
+      "authors": [
+        "Yuning Zhang",
+        "Haotian Chen",
+        "Yangmiao Zhang",
+        "Tiexin Li",
+        "Yuanbin Zhu",
+        "Xiaosong Gao",
+        "Binxuan Hu",
+        "Linxi Yu",
+        "Weikai Huang",
+        "Xinke Li"
+      ],
+      "primary_category": "cs.CV",
+      "categories": [
+        "cs.CV"
+      ],
+      "published": "2026-11-30T08:39:45+00:00",
+      "link": "https://arxiv.org/pdf/2611.40692v1",
+      "tags": [
+        "keyword:cad-agents",
+        "keyword:cau",
+        "keyword:mgr",
+        "keyword:ms",
+        "query:cad-agents",
+        "query:cau",
+        "query:ms"
+      ],
+      "llm_score": 9.0,
+      "llm_evidence_en": "Benchmarks coding agents that build editable Blender scenes from calibrated multi-view inputs",
+      "llm_evidence_cn": "评测编码智能体从标定多视图生成可编辑的 Blender 场景",
+      "llm_evidence": "评测编码智能体从标定多视图生成可编辑的 Blender 场景",
+      "canonical_evidence": "评测编码智能体从标定多视图生成可编辑的 Blender 场景",
+      "llm_tldr_en": "SceneWright benchmarks coding agents that reconstruct outdoor scenes in Blender from calibrated views, using exact 3D ground truth to test layout and geometry without post-hoc alignment.",
+      "llm_tldr_cn": "仅比较渲染图可能掩盖三维结构错误，事后对齐网格也会忽略位姿和尺度偏差。本文提出多视图程序化建模基准，要求编码智能体根据标定视图编写脚本，在相机坐标框架中构建带类别标签的室外场景。基准包含五十个具有精确场景真值的脚本化场景，分别提供稀疏视图与密集视频，共一百项任务。直接在三维中评分，有助于区分外观相似与几何布局正确。",
+      "llm_tldr": "仅比较渲染图可能掩盖三维结构错误，事后对齐网格也会忽略位姿和尺度偏差。本文提出多视图程序化建模基准，要求编码智能体根据标定视图编写脚本，在相机坐标框架中构建带类别标签的室外场景。基准包含五十个具有精确场景真值的脚本化场景，分别提供稀疏视图与密集视频，共一百项任务。直接在三维中评分，有助于区分外观相似与几何布局正确。",
+      "llm_title_zh": "SceneWright：面向室外场景多视图程序化三维建模的编码智能体基准",
+      "llm_motivation_cn": "只看二维渲染易漏掉几何错误，而事后对齐真值网格会掩盖智能体的位姿和尺度偏差。",
+      "llm_method_cn": "让编码智能体根据标定图像或视频编写三维建模脚本，并在相机的度量坐标系中与真值比较。",
+      "llm_result_cn": "基准提供五十个带精确真值的脚本化场景，每个场景有两种观测设置，共一百项任务。",
+      "llm_conclusion_cn": "直接在三维坐标系中评价程序化输出，有助于判断智能体是否生成了布局和尺度正确的场景。",
+      "llm_tags": [
+        "query:cad-agents"
+      ],
+      "matched_query_tag": "query:cad-agents",
+      "matched_query_text": "agentic 3D modeling",
+      "matched_requirement_id": "req-19",
+      "selection_source": "fresh_fetch"
+    },
+    {
+      "id": "2611.41251v1",
+      "source": "arxiv",
+      "title": "CoAgent3D: Relation-Guided Cooperative Repair for Agentic 3D Scene Reconstruction",
+      "abstract": "Reconstructing complete, editable 3D scenes from visual observations is a fundamental problem in spatial intelligence. Conventional reconstruction methods recover geometry and appearance from available views, leaving occluded structures underconstrained. Recent agentic approaches introduce generative priors and tool use, but achieving photorealistic fidelity while coordinating edits across interdependent objects remains challenging. We present \\textbf{CoAgent3D}, a relation-guided self-improvement framework that organizes parallel scene repair around dependencies between proposed edits. CoAgent3D builds an object-level relation graph from input images, assembles an initial scene, and identifies discrepancies through comparison with the observations. Every repair agent retains access to the complete scene and publishes its repair intent, including proposed changes, affected elements, and unresolved assumptions. The relation graph connects these intents to spatial requirements and supporting evidence. Agents whose repairs depend on shared decisions exchange evidence and develop joint repairs, while independent preparation proceeds in parallel. The resulting repairs are composed and undergo local and whole-scene review using mesh measurements, targeted cross-sections, and rendered comparisons. Review outcomes update scene relations and unresolved issues, driving successive rounds of diagnosis and repair. Across real-world scenes from multiple datasets, CoAgent3D produces photorealistic reconstructions with complete, editable object geometry, textures, and scene lighting.",
+      "authors": [
+        "Ziyang Huang",
+        "Kaiming Xu",
+        "Yizhao Han",
+        "Xuan yang",
+        "Xiaoxiao Long"
+      ],
+      "primary_category": "cs.CV",
+      "categories": [
+        "cs.CV",
+        "cs.AI"
+      ],
+      "published": "2026-11-30T14:14:30+00:00",
+      "link": "https://arxiv.org/pdf/2611.41251v1",
+      "tags": [
+        "keyword:cad-agents",
+        "keyword:cau",
+        "keyword:mgr",
+        "keyword:ms",
+        "query:cad-agents",
+        "query:cau",
+        "query:mgr",
+        "query:ms"
+      ],
+      "llm_score": 9.0,
+      "llm_evidence_en": "Agents organize iterative edits to an editable 3D scene using visual discrepancies and object relations",
+      "llm_evidence_cn": "根据观测差异与物体关系协同迭代修复可编辑三维场景",
+      "llm_evidence": "根据观测差异与物体关系协同迭代修复可编辑三维场景",
+      "canonical_evidence": "根据观测差异与物体关系协同迭代修复可编辑三维场景",
+      "llm_tldr_en": "CoAgent3D reconstructs editable 3D scenes from images and uses an object relation graph to coordinate parallel repairs when the initial scene disagrees with the observations.",
+      "llm_tldr_cn": "从图像重建可编辑三维场景时，遮挡区域缺少直接观测，分别修改各物体又可能破坏它们之间的关系。CoAgent3D从输入图像构建物体级关系图并组装初始场景，通过与观测比较识别重建偏差，再依据候选编辑之间的依赖组织并行修复。给出的摘要片段未报告修复效果的量化结果。其核心贡献是把观测反馈和跨物体约束结合到场景编辑流程中，而不是独立处理每个局部错误。",
+      "llm_tldr": "从图像重建可编辑三维场景时，遮挡区域缺少直接观测，分别修改各物体又可能破坏它们之间的关系。CoAgent3D从输入图像构建物体级关系图并组装初始场景，通过与观测比较识别重建偏差，再依据候选编辑之间的依赖组织并行修复。给出的摘要片段未报告修复效果的量化结果。其核心贡献是把观测反馈和跨物体约束结合到场景编辑流程中，而不是独立处理每个局部错误。",
+      "llm_title_zh": "CoAgent3D：面向代理式三维场景重建的关系引导协同修复",
+      "llm_motivation_cn": "遮挡使部分三维结构难以从图像确定，而相互依赖的物体也难以通过独立编辑得到一致结果。",
+      "llm_method_cn": "从图像构建物体关系图并组装初始场景，对照观测定位偏差，再按编辑依赖安排并行修复。",
+      "llm_result_cn": "所给摘要展示了从初始重建到协同修复的流程，但未报告场景保真度或修复效果的量化结果。",
+      "llm_conclusion_cn": "物体关系图为多个局部编辑提供共同约束，使观测反馈能够用于协调可编辑场景的修复。",
+      "llm_tags": [
+        "query:cad-agents"
+      ],
+      "matched_query_tag": "query:cad-agents",
+      "matched_query_text": "Find LLM or multimodal agents that generate and iteratively edit 3D objects, meshes, or scenes through modeling tools and execution or rendering feedback.",
+      "matched_requirement_id": "req-24",
+      "selection_source": "fresh_fetch"
+    },
+    {
+      "id": "2611.41314v2",
+      "source": "arxiv",
+      "title": "RIFT: How Faithfully Can Agents Reconstruct Interactive Worlds?",
+      "abstract": "Reconstructing physically interactive 3D environments from a single casual photograph offers a low-cost path to scalable robot learning, yet requires inferring occluded cavities and part kinematics from static outer surfaces. Unlike open-loop specialized 3D methods, multimodal coding agents can now author simulation code and refine scenes in closed loop. Yet how faithfully these agents reconstruct interactive worlds remains unclear, as existing benchmarks focus on static visuals, isolated objects, or motion-revealing videos without testing real-robot usability. We introduce RIFT, 100 single-image tasks across ten indoor categories from 88 real laser-scanned rooms, evaluating six frontier coding agents and four single-image 3D methods in isolated containers across MuJoCo, Isaac Sim, and SAPIEN on appearance, structure, interaction, reproducibility, and simulated Franka manipulation. The strongest coding agent scores 50.72 to 56.62 out of 100, about five times the strongest single-pass baseline, and controlled ablations attribute this edge to 3D perception and error correction rather than scaffolding. Yet visually convincing and statically stable scenes still often fail under robot contact due to single-view 3D localization errors, dynamic locking, and handle-contact defects. On a bimanual Franka platform, policies fine-tuned in reconstructed scenes raise zero-shot contact manipulation mean success from 0.0% to 16.7%, and to 30.0% after multi-dimensional calibration.",
+      "authors": [
+        "Junhao Wu",
+        "Haoyun Yang",
+        "Yixiao Huo",
+        "Alex Zhou",
+        "Yongchao Chen"
+      ],
+      "primary_category": "cs.RO",
+      "categories": [
+        "cs.RO",
+        "cs.AI",
+        "cs.CV"
+      ],
+      "published": "2026-11-30T14:45:25+00:00",
+      "link": "https://arxiv.org/pdf/2611.41314v2",
+      "tags": [
+        "keyword:cad-agents",
+        "keyword:cau",
+        "keyword:mgr",
+        "keyword:ms",
+        "query:cad-agents",
+        "query:cau",
+        "query:ms"
+      ],
+      "llm_score": 9.0,
+      "llm_evidence_en": "Benchmarks multimodal coding agents that build and iteratively refine interactive 3D scenes",
+      "llm_evidence_cn": "评测多模态编程智能体生成并闭环修订可交互三维场景",
+      "llm_evidence": "评测多模态编程智能体生成并闭环修订可交互三维场景",
+      "canonical_evidence": "评测多模态编程智能体生成并闭环修订可交互三维场景",
+      "llm_tldr_en": "RIFT benchmarks six coding agents and four single-image 3D methods on 100 tasks, testing whether they can turn a casual photograph into an interactive scene suitable for robot use.",
+      "llm_tldr_cn": "从一张室内照片重建可供机器人交互的三维场景，不仅要还原外观，还要推断遮挡空间和零件的运动方式。RIFT 评测能编写仿真代码并闭环修订场景的多模态智能体，同时纳入单图三维重建方法作为对照。基准从八十八个激光扫描房间构建一百项任务，覆盖十类室内场景，对比六种编程智能体与四种重建方法。它将评价重点从视觉相似度拓展到物理交互和机器人可用性。",
+      "llm_tldr": "从一张室内照片重建可供机器人交互的三维场景，不仅要还原外观，还要推断遮挡空间和零件的运动方式。RIFT 评测能编写仿真代码并闭环修订场景的多模态智能体，同时纳入单图三维重建方法作为对照。基准从八十八个激光扫描房间构建一百项任务，覆盖十类室内场景，对比六种编程智能体与四种重建方法。它将评价重点从视觉相似度拓展到物理交互和机器人可用性。",
+      "llm_title_zh": "RIFT：智能体能多真实地重建可交互世界？",
+      "llm_motivation_cn": "仅看三维外观无法判断重建场景是否保留隐藏结构和零件运动，也无法判断机器人能否使用。",
+      "llm_method_cn": "从真实扫描房间构建单图任务，在隔离环境中比较闭环编写仿真代码的智能体与单图三维重建方法。",
+      "llm_result_cn": "基准包含来自八十八个房间的一百项任务，覆盖十类室内场景，评测六种智能体和四种重建方法。",
+      "llm_conclusion_cn": "将场景生成与机器人交互可用性结合评测，可以检验外观相似指标无法衡量的重建属性。",
+      "llm_tags": [
+        "query:cad-agents"
+      ],
+      "matched_query_tag": "query:cad-agents",
+      "matched_query_text": "Find LLM or multimodal agents that generate and iteratively edit 3D objects, meshes, or scenes through modeling tools and execution or rendering feedback.",
+      "matched_requirement_id": "req-24",
+      "selection_source": "fresh_fetch"
+    },
+    {
+      "id": "2611.41502v1",
+      "source": "arxiv",
+      "title": "SimScale: Agentic Simulation Data Scaling for Sim-to-Real Policy Learning",
+      "abstract": "Simulation offers a scalable source of robot training data, but constructing diverse, physically plausible assets and generating demonstrations across their different geometries remain two major bottlenecks. We introduce SimScale, an agentic synthetic data generation framework for policy generalization across diverse object geometries. Given a short description of an object category, SimScale searches diverse internet images and distills their shared structures and geometric variations into a category-level procedural generator. The generator is iteratively revised until it passes independent reviews for category coverage and geometric validity, yielding diverse, physically plausible, and simulation-ready assets. Given one human demonstration in simulation, SimScale adapts it across the diverse geometric variations, scaling it into thousands of trajectories across geometries and poses. RGB visuomotor policies trained on this data transfer zero-shot to diverse real-world objects. Across more than 5,000 real-robot trials spanning three bimanual manipulation tasks and two policy architectures, SimScale outperforms policies trained on real-world demonstrations and on simulation data from existing asset libraries, real-to-sim methods, and agentic asset generation methods, by approximately 30% on average over the strongest baseline. Scaling SimScale data steadily improves real-world policy performance to more than 96% in all three tasks without any real-world data, from 10 to 160 assets and from 1,000 to 16,000 trajectories per task, totaling over 300 hours of data automatically generated from one human demonstration per task. Additional results are at simscale-agentic.github.io.",
+      "authors": [
+        "Tianyuan Dai",
+        "Kevin Lin",
+        "Yunfan Jiang",
+        "Minghuan Liu",
+        "Junhong Xu",
+        "Justin Tran",
+        "Benjamin Nguyen",
+        "Yingrui Huang",
+        "Linxi \"Jim\" Fan",
+        "Ajay Mandlekar",
+        "Yuke Zhu"
+      ],
+      "primary_category": "cs.RO",
+      "categories": [
+        "cs.RO"
+      ],
+      "published": "2026-11-30T16:07:31+00:00",
+      "link": "https://arxiv.org/pdf/2611.41502v1",
+      "tags": [
+        "keyword:cad-agents",
+        "keyword:cau",
+        "keyword:mgr",
+        "keyword:ms",
+        "query:cad-agents",
+        "query:cau",
+        "query:ms"
+      ],
+      "llm_score": 9.0,
+      "llm_evidence_en": "An agent builds and iteratively revises procedural 3D asset generators for simulation.",
+      "llm_evidence_cn": "智能体构建并迭代修正用于仿真的程序化三维资产生成器。",
+      "llm_evidence": "智能体构建并迭代修正用于仿真的程序化三维资产生成器。",
+      "canonical_evidence": "智能体构建并迭代修正用于仿真的程序化三维资产生成器。",
+      "llm_tldr_en": "SimScale turns short category descriptions and web images into procedural 3D asset generators, refining them through independent reviews of geometric validity and coverage of shape variation.",
+      "llm_tldr_cn": "机器人仿真需要大量形状各异且物理合理的资产，而逐件建模限制了训练数据规模。该框架从简短的类别描述出发检索网络图像，提炼物体的共性结构与几何变体，并将其写成类别级程序化生成器。生成器经过针对类别覆盖与几何有效性的独立审查，在通过前反复修订。框架由此可批量产出能用于仿真的多样化资产，支持机器人策略在不同物体几何之间泛化。",
+      "llm_tldr": "机器人仿真需要大量形状各异且物理合理的资产，而逐件建模限制了训练数据规模。该框架从简短的类别描述出发检索网络图像，提炼物体的共性结构与几何变体，并将其写成类别级程序化生成器。生成器经过针对类别覆盖与几何有效性的独立审查，在通过前反复修订。框架由此可批量产出能用于仿真的多样化资产，支持机器人策略在不同物体几何之间泛化。",
+      "llm_title_zh": "SimScale：面向仿真到现实策略学习的智能体式仿真数据扩展",
+      "llm_motivation_cn": "构建多样且物理合理的仿真资产代价较高，限制了机器人策略接触不同物体形状的机会。",
+      "llm_method_cn": "根据类别描述检索图像，将共有结构和形状变异写入程序化生成器，并按独立审查结果迭代修订。",
+      "llm_result_cn": "通过类别覆盖和几何有效性审查的生成器可产出形状多样、物理合理且可用于仿真的资产。",
+      "llm_conclusion_cn": "在类别层面构建可复用生成器，为大批量生成仿真资产和训练跨几何泛化策略提供了途径。",
+      "llm_tags": [
+        "query:cad-agents"
+      ],
+      "matched_query_tag": "query:cad-agents",
+      "matched_query_text": "3D asset generation agent",
+      "matched_requirement_id": "req-20",
+      "selection_source": "fresh_fetch"
+    },
+    {
+      "id": "2612.03233v1",
+      "source": "arxiv",
+      "title": "Articulating Static Splats: Skill-Evolving Agents for Parameterized 3DGS via Replay-based Policy Improvement",
+      "abstract": "Articulating a static 3D Gaussian Splatting (3DGS) asset enables controllable interaction with visual reconstructions, supporting interactive digital twins and virtual environments. LLM agents offer a promising route by combining semantic priors of object functionality with programmatic execution. However, plausible reasoning can yield structurally inconsistent edits, and repeated trial and error does not automatically become reusable construction expertise. Skills can turn successful repairs into reusable expertise, but their transferability across objects must be validated. Effective skill selection also requires considering the current structural state and expected recovery benefit. We introduce ARISE-GS (Articulation via Replay-based policy Improvement and Skill Evolution for Gaussian Splatting), skill-evolving agents that transform static Gaussian assets into Parameterized 3DGS of a Part-Joint-Motion Gaussian representation. Evaluator-Guided Gaussian Parameterization combines a Native-3D Structural Evaluator with Skill-Augmented LLM Agents, grounding flexible execution in explicit asset structure and actionable three-dimensional feedback. Replay-Validated Skill Evolution converts local repair experience into validated, reusable procedures, supporting capability accumulation across objects. Description-Conditioned DQN Curator learns context-dependent skill values through replay-based policy improvement, directing skill use according to expected recovery benefit and execution cost. Experiments demonstrate improved articulation recovery and reduced execution costs with parameterized 3DGS representation.",
+      "authors": [
+        "Ruoyu Wu",
+        "Beier Wang",
+        "Zhongju Wang",
+        "Junyan Wang",
+        "Yawen Chen",
+        "Anton van den Hengel",
+        "Huadong Mo",
+        "Zhenhong Sun"
+      ],
+      "primary_category": "cs.CV",
+      "categories": [
+        "cs.CV",
+        "cs.AI"
+      ],
+      "published": "2026-12-02T06:10:52+00:00",
+      "link": "https://arxiv.org/pdf/2612.03233v1",
+      "tags": [
+        "keyword:cad-agents",
+        "keyword:cau",
+        "keyword:mgr",
+        "keyword:ms",
+        "query:cad-agents",
+        "query:cau",
+        "query:ms"
+      ],
+      "llm_score": 9.0,
+      "llm_evidence_en": "LLM agents programmatically edit static 3D assets into controllably articulated ones",
+      "llm_evidence_cn": "语言模型代理通过程序化编辑为静态三维资产赋予可控运动",
+      "llm_evidence": "语言模型代理通过程序化编辑为静态三维资产赋予可控运动",
+      "canonical_evidence": "语言模型代理通过程序化编辑为静态三维资产赋予可控运动",
+      "llm_tldr_en": "ARISE-GS uses an LLM agent to make static 3D Gaussian splats articulable and uses replay-based policy improvement to turn successful programmatic repairs into reusable skills.",
+      "llm_tldr_cn": "静态三维高斯泼溅资产不能直接支持可控的部件运动，而语言模型生成的编辑即使语义合理，也可能造成结构不一致。ARISE-GS通过程序化执行为资产加入参数化活动能力，以基于回放的策略改进将成功修复积累为可复用技能，并考虑当前结构状态与预期修复收益。所给摘要片段没有报告跨对象迁移结果。该工作把可执行编辑与修复经验复用结合起来，面向交互式三维资产而非原生参数化机械装配。",
+      "llm_tldr": "静态三维高斯泼溅资产不能直接支持可控的部件运动，而语言模型生成的编辑即使语义合理，也可能造成结构不一致。ARISE-GS通过程序化执行为资产加入参数化活动能力，以基于回放的策略改进将成功修复积累为可复用技能，并考虑当前结构状态与预期修复收益。所给摘要片段没有报告跨对象迁移结果。该工作把可执行编辑与修复经验复用结合起来，面向交互式三维资产而非原生参数化机械装配。",
+      "llm_title_zh": "让静态高斯泼溅动起来：基于回放策略改进的参数化三维高斯泼溅技能进化代理",
+      "llm_motivation_cn": "静态三维重建缺少可控运动，而语言模型反复试错既可能破坏结构，也不会自动积累可复用经验。",
+      "llm_method_cn": "语言模型执行程序化编辑，通过回放改进策略，并以当前结构状态和预期修复收益指导技能选择。",
+      "llm_result_cn": "摘要片段给出了从静态资产生成参数化可动资产的框架，未报告修复质量或技能迁移的量化结果。",
+      "llm_conclusion_cn": "将成功修复沉淀为可复用技能，为交互式三维资产的自动编辑提供了不同于逐例试错的方案。",
+      "llm_tags": [
+        "query:cad-agents"
+      ],
+      "matched_query_tag": "query:cad-agents",
+      "matched_query_text": "Find LLM or multimodal agents that generate and iteratively edit 3D objects, meshes, or scenes through modeling tools and execution or rendering feedback.",
+      "matched_requirement_id": "req-24",
+      "selection_source": "fresh_fetch"
+    },
+    {
+      "id": "2612.04330v1",
+      "source": "arxiv",
+      "title": "Rehearse Before You Act: Closed-Loop Scene Reconstruction for Robotic Manipulation",
+      "abstract": "Robot manipulation requires reasoning about the geometry and articulation of a scene, yet the spatial assumptions behind candidate motions are often implicit. We present StageCraft, a training-free agentic framework that makes these assumptions inspectable by rehearsing motions before robot execution. StageCraft iteratively reconstructs a task-relevant articulated 3D scene from RGB views, estimated depth, object masks, camera calibration, and robot state, and uses it as a resettable sandbox. After a failed rehearsal, the agent inspects the failure and revises the action or scene before replanning. Before sending a trajectory to the robot, StageCraft reviews it against task-specific criteria, verifies that the source observation is current, and checks velocity limits. Observations from guarded execution inform the next scene update. Rehearsal and execution evidence guides the retention and refinement of reusable scene assets, articulated models, and skills for recurring tasks. Using depth estimated from RGB by Depth Anything 3, StageCraft succeeds on 21 of 46 benchmark instances (45.65%) across 34 task families and achieves an instance-averaged native terminal score of 54.02/100. Rehearsal accounts for 61.6% of all recorded control steps. Compared with Agent-as-Policy on shared successes, StageCraft uses 55.7% fewer arm-movement commands and 12.0% fewer native steps on memory tasks. Code is available at https://github.com/yy-yi/StageCraft",
+      "authors": [
+        "Yang Yi",
+        "Heqing Yang",
+        "Haojun Xu",
+        "Linjiang Huang",
+        "Si Liu"
+      ],
+      "primary_category": "cs.RO",
+      "categories": [
+        "cs.RO"
+      ],
+      "published": "2026-12-02T18:52:12+00:00",
+      "link": "https://arxiv.org/pdf/2612.04330v1",
+      "tags": [
+        "keyword:cad-agents",
+        "keyword:cau",
+        "keyword:mgr",
+        "keyword:ms",
+        "query:cad-agents",
+        "query:cau",
+        "query:mgr",
+        "query:ms"
+      ],
+      "llm_score": 9.0,
+      "llm_evidence_en": "Agent reconstructs and revises articulated 3D scenes using motion-rehearsal feedback",
+      "llm_evidence_cn": "智能体依据动作预演反馈迭代重建和修订可动三维场景",
+      "llm_evidence": "智能体依据动作预演反馈迭代重建和修订可动三维场景",
+      "canonical_evidence": "智能体依据动作预演反馈迭代重建和修订可动三维场景",
+      "llm_tldr_en": "StageCraft builds an articulated 3D scene from images and robot state, then uses failed motion rehearsals to decide whether to revise the scene or replan the action before physical execution.",
+      "llm_tldr_cn": "机器人操作规划往往隐含对物体几何和关节运动的假设，直到实际执行时才可能暴露错误。本文提出无需训练的场景重建智能体，融合图像、估计深度、物体掩码、相机标定及机器人状态，构建可重置的可动三维场景。预演失败后，系统检查失败原因并修订场景或动作，重新规划后再核对任务条件和观测时效性。这一流程让场景建模与动作规划能够在实际执行前相互校验。",
+      "llm_tldr": "机器人操作规划往往隐含对物体几何和关节运动的假设，直到实际执行时才可能暴露错误。本文提出无需训练的场景重建智能体，融合图像、估计深度、物体掩码、相机标定及机器人状态，构建可重置的可动三维场景。预演失败后，系统检查失败原因并修订场景或动作，重新规划后再核对任务条件和观测时效性。这一流程让场景建模与动作规划能够在实际执行前相互校验。",
+      "llm_title_zh": "先预演，再行动：面向机器人操作的闭环场景重建",
+      "llm_motivation_cn": "机器人操作计划中的几何与关节假设往往没有显式表达，因而难以在执行前检查。",
+      "llm_method_cn": "融合多种视觉线索和机器人状态构建可动场景，在可重置的环境中预演动作，并根据失败情况修订场景或计划。",
+      "llm_result_cn": "摘要展示了从预演失败到场景或动作修订的闭环流程，并描述了执行前的核对步骤，未给出量化结果。",
+      "llm_conclusion_cn": "把动作预演用作三维建模反馈，可以让影响操作可行性的空间假设在实体机器人行动前接受检查。",
+      "llm_tags": [
+        "query:cad-agents"
+      ],
+      "matched_query_tag": "query:cad-agents",
+      "matched_query_text": "agentic 3D modeling",
+      "matched_requirement_id": "req-19",
+      "selection_source": "fresh_fetch"
+    },
+    {
+      "id": "2612.04937v1",
+      "source": "arxiv",
+      "title": "ArticuLatent: Grounding Articulation in Generative Latent Space",
+      "abstract": "Creating articulated 3D assets requires precise part geometry modeling and joint estimation, which remain challenging under scarce articulation supervision. Recent advances in static 3D generation offer a promising solution, allowing us to decouple geometry modeling from articulation reasoning. In this work, we repurpose a pretrained 3D generator as a geometric feature backbone for articulation grounding. Its spatially structured latents and intermediate flow features preserve fine-grained surface detail while capturing object-wide context, providing geometric knowledge on which articulation supervision can build. We introduce ArticuLatent, a model that decodes these features through a kinematics-guided architecture. Given a single point click per moving part and a kinematic graph supplied by a VLM agent, three lightweight decoders perform part segmentation, label upsampling, and relation-conditioned joint estimation. Trained on just 18K articulation-supervised assets (approximately 12% of the training assets used by prior work), ArticuLatent achieves superior performance on synthetic benchmarks, transfers to noisy real-world scans, and supports single-image articulated asset creation when paired with an image-to-3D generator.",
+      "authors": [
+        "Jiayi Liu",
+        "Bowen Wen",
+        "Zixi Liu",
+        "Yan Chang",
+        "Soha Pouya",
+        "Stan Birchfield",
+        "Tianwei Shen",
+        "Hesam Rabeti"
+      ],
+      "primary_category": "cs.CV",
+      "categories": [
+        "cs.CV"
+      ],
+      "published": "2026-12-03T04:01:52+00:00",
+      "link": "https://arxiv.org/pdf/2612.04937v1",
+      "tags": [
+        "keyword:cad-agents",
+        "keyword:cau",
+        "keyword:mgr",
+        "keyword:ms",
+        "query:cad-agents",
+        "query:cau",
+        "query:mgr",
+        "query:ms"
+      ],
+      "llm_score": 9.0,
+      "llm_evidence_en": "Kinematics-guided joint estimation from pretrained 3D geometry features",
+      "llm_evidence_cn": "使用预训练三维几何特征与运动学解码器估计关节",
+      "llm_evidence": "使用预训练三维几何特征与运动学解码器估计关节",
+      "canonical_evidence": "使用预训练三维几何特征与运动学解码器估计关节",
+      "llm_tldr_en": "ArticuLatent repurposes a pretrained static 3D generator as a geometry backbone and decodes its spatial features with kinematic guidance to estimate joints with one click per moving part.",
+      "llm_tldr_cn": "可动三维资产既需要精细的部件几何，也需要准确的关节估计，但直接学习运动结构受到标注稀缺的限制。ArticuLatent 复用预训练静态三维生成器的空间潜变量和中间流特征，以同时保留局部表面细节与整体形状信息，再通过运动学引导的架构解码关节信息。该方法以每个运动部件一次点击作为提示，所给摘要未报告量化结果。它为借用静态三维生成先验进行运动结构推断提供了途径。",
+      "llm_tldr": "可动三维资产既需要精细的部件几何，也需要准确的关节估计，但直接学习运动结构受到标注稀缺的限制。ArticuLatent 复用预训练静态三维生成器的空间潜变量和中间流特征，以同时保留局部表面细节与整体形状信息，再通过运动学引导的架构解码关节信息。该方法以每个运动部件一次点击作为提示，所给摘要未报告量化结果。它为借用静态三维生成先验进行运动结构推断提供了途径。",
+      "llm_title_zh": "ArticuLatent：在生成潜空间中识别关节运动结构",
+      "llm_motivation_cn": "可动三维资产需要同时建模部件几何和关节，但运动结构标注稀缺，限制了端到端学习。",
+      "llm_method_cn": "复用静态三维生成器的空间潜变量和中间流特征，以每个运动部件一次点击为提示，用运动学引导的架构解码。",
+      "llm_result_cn": "所给摘要明确了每个运动部件一次点击的输入设置，但未提供关节估计误差或相对基线的改进。",
+      "llm_conclusion_cn": "静态几何生成先验可用于运动结构推断，但所给摘要未表明该方法直接处理边界表示装配体。",
+      "llm_tags": [
+        "query:cau"
+      ],
+      "matched_query_tag": "query:cau",
+      "matched_query_text": "kinematic structure inference",
+      "matched_requirement_id": "req-3",
+      "selection_source": "fresh_fetch"
+    },
+    {
+      "id": "2612.05143v1",
+      "source": "arxiv",
+      "title": "COMICA: A System for Collaborative Multimodal Iteration in Computer-Aided Design",
+      "abstract": "We study the problem of collaborative design creation on 2D computer-aided design (CAD). A human designer starts with a target design in mind. The designer then communicates to an AI agent over multiple iteration rounds on how to edit the design, using both freehand drawings and text, until it matches the target design. Analyzing 2,415 rounds of human-human collaborative design iteration from an existing corpus, mrCAD, reveals that humans often (88.2% of the time) only explicitly communicate how to change part of the design, while implicitly assuming that the changes will not break existing geometric relationships between parts. Building on this observation, we develop COMICA, a collaborative agent for 2D CAD capable of grounding multi-modal (drawing and text) edits while maintaining consistent geometric relationships across iterations. COMICA represents a design in two parts: a hierarchical tree consisting of low-level primitives (e.g., circles, arcs, lines) and high-level structures (e.g., repetitions, mirroring), and a constraint set over the nodes of the tree (e.g., alignment, concentricity). In each round, COMICA grounds the editing instruction by first using a VLM to generate a set of patches that alter the tree and the constraint set, then runs a differential constraint solver to align the geometries of the updated tree to match the constraints. In two user studies (n=80), COMICA reduced the time humans spent per successful design creation by about 20% against a baseline that uses a VLM to directly edit the design. In an offline evaluation, COMICA reduces rounds with structural, constraint, or unintended-edit failures from 31.7% to 19.3% with GPT-6 Astra and from 23.7% to 12.2% with Claude Opus 5.5.",
+      "authors": [
+        "Tao Wu",
+        "Yan Li",
+        "William P McCarthy",
+        "Guangyu Zhao",
+        "Runhao Li",
+        "Yewen Pu"
+      ],
+      "primary_category": "cs.AI",
+      "categories": [
+        "cs.AI",
+        "cs.CV",
+        "cs.HC"
+      ],
+      "published": "2026-12-03T07:23:19+00:00",
+      "link": "https://arxiv.org/pdf/2612.05143v1",
+      "tags": [
+        "keyword:cad-agents",
+        "keyword:cau",
+        "keyword:mgr",
+        "keyword:ms",
+        "query:cad-agents",
+        "query:cau",
+        "query:mgr",
+        "query:ms"
+      ],
+      "llm_score": 9.0,
+      "llm_evidence_en": "Multimodal agent for iterative, relationship-aware editing in 2D CAD",
+      "llm_evidence_cn": "多模态智能体迭代编辑二维 CAD，并关注已有几何关系",
+      "llm_evidence": "多模态智能体迭代编辑二维 CAD，并关注已有几何关系",
+      "canonical_evidence": "多模态智能体迭代编辑二维 CAD，并关注已有几何关系",
+      "llm_tldr_en": "COMICA uses sketches and text to guide iterative 2D CAD edits, motivated by corpus evidence that designers usually expect existing geometric relationships to persist without restating them.",
+      "llm_tldr_cn": "协作式二维计算机辅助设计中，设计者常只说明局部修改，默认其他零件之间的几何关系不被破坏。作者分析了两千四百一十五轮人际协作，发现百分之八十八点二的轮次符合这种沟通模式。基于这一观察，COMICA 让智能体结合手绘标注和文字理解编辑意图，支持多轮调整。该研究为依赖隐含几何约束的协作式建模提供依据，但研究范围是二维设计。",
+      "llm_tldr": "协作式二维计算机辅助设计中，设计者常只说明局部修改，默认其他零件之间的几何关系不被破坏。作者分析了两千四百一十五轮人际协作，发现百分之八十八点二的轮次符合这种沟通模式。基于这一观察，COMICA 让智能体结合手绘标注和文字理解编辑意图，支持多轮调整。该研究为依赖隐含几何约束的协作式建模提供依据，但研究范围是二维设计。",
+      "llm_title_zh": "COMICA：面向计算机辅助设计的多模态协作迭代系统",
+      "llm_motivation_cn": "设计者常只提出局部修改，并默认原有几何关系在编辑后继续成立。",
+      "llm_method_cn": "先分析人际协作记录，再构建结合手绘标注和文字指令的二维设计智能体。",
+      "llm_result_cn": "在分析的两千四百一十五轮协作中，百分之八十八点二只明确描述局部修改。",
+      "llm_conclusion_cn": "隐含几何关系是多轮协作编辑的重要依据；本文系统专注于二维设计。",
+      "llm_tags": [
+        "query:cad-agents"
+      ],
+      "matched_query_tag": "query:cad-agents",
+      "matched_query_text": "agentic CAD modeling",
+      "matched_requirement_id": "req-22",
+      "selection_source": "fresh_fetch"
+    },
+    {
+      "id": "2612.06015v1",
+      "source": "arxiv",
+      "title": "CADAgentBench: Benchmarking LLM Agents on End-to-End Mechanical Engineering Workflows",
+      "abstract": "Large language model (LLM) agents show strong promise for automating mechanical part development, from reading drawings and standards to computer-aided design and physics simulation. However, existing benchmarks remain fragmented, mostly testing single-turn shape generation without structural physics or relying on model-based judges. We introduce CADAgentBench, an agentic benchmark for end-to-end mechanical engineering workflows across closed-ended reconstruction and open-ended structural design optimization. Each task provides an interactive sandbox with 3D rendering and an in-loop solver, while an isolated rule-based verifier grades true-scale geometry and unseen load checks. We ground 200 public tasks in real industrial parts and published standards, perturbing dimensions to limit reliance on prior knowledge and verifying task solvability. We benchmark 11 frontier LLM agents, finding that the strongest achieves 75.0% overall and different model families lead two different tracks. Trajectory analysis further reveals that dense drawings remain hard despite 3D rendering, whereas design agents overfit in-loop checks and fail the final judge. These findings provide practical guidance for the broader research community.",
+      "authors": [
+        "Jiale Liu",
+        "Guanguan Ke",
+        "Shaokun Zhang",
+        "Xinchen Zhang",
+        "Huazheng Wang",
+        "Qingyun Wu"
+      ],
+      "primary_category": "cs.AI",
+      "categories": [
+        "cs.AI"
+      ],
+      "published": "2026-12-03T16:26:33+00:00",
+      "link": "https://arxiv.org/pdf/2612.06015v1",
+      "tags": [
+        "keyword:cad-agents",
+        "keyword:cau",
+        "keyword:mgr",
+        "keyword:ms",
+        "query:cad-agents",
+        "query:cau",
+        "query:mgr",
+        "query:ms"
+      ],
+      "llm_score": 9.0,
+      "llm_evidence_en": "Benchmarks tool-using CAD agents with interactive rendering, an in-loop solver, and geometry verification",
+      "llm_evidence_cn": "通过交互渲染、闭环求解器及几何验证评测工具型CAD智能体",
+      "llm_evidence": "通过交互渲染、闭环求解器及几何验证评测工具型CAD智能体",
+      "canonical_evidence": "通过交互渲染、闭环求解器及几何验证评测工具型CAD智能体",
+      "llm_tldr_en": "CADAgentBench tests LLM agents on 200 industrial-part tasks spanning CAD reconstruction and structural optimization, with interactive rendering, solver feedback, and independent geometry and load checks.",
+      "llm_tldr_cn": "现有机械设计智能体基准多测试单轮形状生成，往往缺少结构物理验证，或依赖模型充当评分者。CADAgentBench基于真实工业零件构建了200项公开任务，覆盖目标明确的重建和开放式结构优化。智能体在带三维渲染和求解器的交互沙箱中工作，独立规则验证器则检查真实尺度几何及未公开载荷下的表现。这一设置把建模反馈与最终验收分离，便于评测智能体完成端到端机械设计的能力。",
+      "llm_tldr": "现有机械设计智能体基准多测试单轮形状生成，往往缺少结构物理验证，或依赖模型充当评分者。CADAgentBench基于真实工业零件构建了200项公开任务，覆盖目标明确的重建和开放式结构优化。智能体在带三维渲染和求解器的交互沙箱中工作，独立规则验证器则检查真实尺度几何及未公开载荷下的表现。这一设置把建模反馈与最终验收分离，便于评测智能体完成端到端机械设计的能力。",
+      "llm_title_zh": "CADAgentBench：面向端到端机械工程工作流的大语言模型智能体基准",
+      "llm_motivation_cn": "现有评测多限于单轮形状生成，缺乏结构物理验证，或依赖模型评分而非明确的工程验收规则。",
+      "llm_method_cn": "在支持三维渲染和求解反馈的沙箱中运行智能体，再用独立规则验证器检查几何尺寸与未公开载荷。",
+      "llm_result_cn": "基准提供基于真实工业零件的200项公开任务，覆盖目标明确的重建与开放式结构设计优化。",
+      "llm_conclusion_cn": "将交互建模和独立物理验收纳入同一基准，有助于衡量智能体是否真正完成工程任务。",
+      "llm_tags": [
+        "query:cad-agents"
+      ],
+      "matched_query_tag": "query:cad-agents",
+      "matched_query_text": "Find tool using language or multimodal agents that plan, generate, execute, and repair parametric CAD models or CAD code using geometry or execution feedback.",
+      "matched_requirement_id": "req-25",
+      "selection_source": "fresh_fetch"
+    },
+    {
+      "id": "2612.06124v1",
+      "source": "arxiv",
+      "title": "PlanSimArt: Image-Grounded Structural Planning with a Multimodal Large Language Model for Simulation-Ready Articulated Asset Generation",
+      "abstract": "Simulation-ready articulated assets require more than visible surfaces: part decomposition, kinematic structure, and physical properties must all be inferred from a single partial view. We observe that an object's structure can be specified far more coarsely than its geometry, and propose PlanSimArt, which first plans an articulated object and then decodes its geometry under that plan. A multimodal large language model produces an explicit structural plan, comprising part semantics, 3D part layouts, image-space part grounding, joint parameters, and physical attributes. A query-based decoder aggregates contextual representations from the full multimodal conversation with dense image features, enabling parallel prediction of whole-object geometry codes. Since an accurate plan can become a shortcut that allows the geometry decoder to bypass visual evidence, we introduce structural-context corruption during training and supervise decoded shapes with input silhouettes, keeping geometry grounded in visual evidence. The planned layout and decoded shape then condition part synthesis and kinematic assembly, yielding assets directly exportable to URDF and MJCF. On 1,310 objects from PhysXNet and PhysX-Mobility, PlanSimArt achieves the best geometric fidelity and 3D part-layout accuracy among existing methods while remaining competitive in physical-attribute prediction, with roughly $5\\times$ less training compute and a $20\\times$ faster structured-prediction stage than the strongest prior approach. Its image-space grounding further enables a fully automatic pipeline with negligible loss in quality, and the generated assets support robotic manipulation in reconstructed scenes.",
+      "authors": [
+        "Xiaoye Wang",
+        "Yang Miao",
+        "Runyi Yang",
+        "Letian Shi",
+        "Deheng Zhang",
+        "Lei Sun",
+        "Luc Van Gool",
+        "Danda Pani Paudel"
+      ],
+      "primary_category": "cs.CV",
+      "categories": [
+        "cs.CV"
+      ],
+      "published": "2026-12-03T17:31:07+00:00",
+      "link": "https://arxiv.org/pdf/2612.06124v1",
+      "tags": [
+        "keyword:cad-agents",
+        "keyword:cau",
+        "keyword:mgr",
+        "keyword:ms",
+        "query:cad-agents",
+        "query:cau",
+        "query:mgr",
+        "query:ms"
+      ],
+      "llm_score": 9.0,
+      "llm_evidence_en": "Explicit inference of part layouts, joints, and physical properties from a single view",
+      "llm_evidence_cn": "从单视图显式推断零件布局、关节参数和物理属性",
+      "llm_evidence": "从单视图显式推断零件布局、关节参数和物理属性",
+      "canonical_evidence": "从单视图显式推断零件布局、关节参数和物理属性",
+      "llm_tldr_en": "PlanSimArt uses a multimodal language model to infer a part-and-joint plan from one image, then decodes 3D geometry conditioned on that plan to create simulation-ready articulated assets.",
+      "llm_tldr_cn": "可直接用于仿真的可动资产不仅需要可见表面，还需要恢复零件划分、运动学结构和物理属性。PlanSimArt 将单视图生成拆成结构规划与几何解码两步，先用多模态语言模型预测零件语义、空间布局、图像对应位置及关节参数，再融合规划上下文与图像特征生成几何。该方法把运动学关系显式列为中间输出，使几何生成能够遵循结构计划，而不是仅复现输入图像的可见表面。",
+      "llm_tldr": "可直接用于仿真的可动资产不仅需要可见表面，还需要恢复零件划分、运动学结构和物理属性。PlanSimArt 将单视图生成拆成结构规划与几何解码两步，先用多模态语言模型预测零件语义、空间布局、图像对应位置及关节参数，再融合规划上下文与图像特征生成几何。该方法把运动学关系显式列为中间输出，使几何生成能够遵循结构计划，而不是仅复现输入图像的可见表面。",
+      "llm_title_zh": "PlanSimArt：基于图像和多模态大语言模型的结构规划，用于生成可仿真的可动资产",
+      "llm_motivation_cn": "仅拟合单视图中的可见表面不足以生成带关节和物理属性的可仿真资产。",
+      "llm_method_cn": "先由多模态语言模型推断显式结构计划，再由查询式解码器结合图像特征生成几何。",
+      "llm_result_cn": "中间计划同时描述零件的空间布局、图像对应位置、关节参数和物理属性。",
+      "llm_conclusion_cn": "将结构推断与几何解码分开，使单图资产生成能够显式利用运动学关系。",
+      "llm_tags": [
+        "query:cau"
+      ],
+      "matched_query_tag": "query:cau",
+      "matched_query_text": "kinematic structure inference",
+      "matched_requirement_id": "req-3",
+      "selection_source": "fresh_fetch"
+    },
+    {
+      "id": "2612.06891v1",
+      "source": "arxiv",
+      "title": "StructArt: Dense-to-Structural Representation and Learning for Physical Articulation Inference",
+      "abstract": "Articulated object reconstruction recovers part geometry and the kinematic structure governing motion from multi-view observations. Although 3D Gaussian Splatting reconstructs high-fidelity geometry, its independently optimized, nonuniform primitives lack stable cross-state identities, whereas an entire rigid part follows a single motion governed by only a few parameters. We present StructArt, a dense-to-structural framework for physical articulation inference from two-state multi-view RGB-D observations. StructArt decouples dense Gaussian reconstruction from compact structural motion reasoning: principal-structure matching establishes cross-state pseudo-correspondences, while competing rigid and translation-only hypotheses determine whether rotational freedom is physically necessary. Type-specific cues then initialize explicit joint models: a line-like low-motion support near the part-base boundary initializes the revolute axis point and direction, whereas consensus cross-state displacement initializes the prismatic translation direction and magnitude. These parameters are further refined through bidirectional Gaussian and rendering consistency with geometry fixed. Across four benchmarks, StructArt substantially improves movable-part geometry and articulation estimation in large-scale and multi-part settings, and achieves 98.95% joint-type prediction accuracy on Articulate-100.",
+      "authors": [
+        "Haiyan Sun",
+        "Dan Wang",
+        "Xinrui Cui"
+      ],
+      "primary_category": "cs.CV",
+      "categories": [
+        "cs.CV"
+      ],
+      "published": "2026-12-04T05:27:43+00:00",
+      "link": "https://arxiv.org/pdf/2612.06891v1",
+      "tags": [
+        "keyword:cad-agents",
+        "keyword:cau",
+        "keyword:mgr",
+        "keyword:ms",
+        "query:cau",
+        "query:mgr",
+        "query:ms"
+      ],
+      "llm_score": 9.0,
+      "llm_evidence_en": "Infers articulated kinematic structure from rigid-part motion across two observed states",
+      "llm_evidence_cn": "从两个观测状态的刚体零件运动推断关节运动结构",
+      "llm_evidence": "从两个观测状态的刚体零件运动推断关节运动结构",
+      "canonical_evidence": "从两个观测状态的刚体零件运动推断关节运动结构",
+      "llm_tldr_en": "StructArt infers kinematic structure from two-state RGB-D views by separating dense Gaussian reconstruction from structural matching and testing rigid versus translation-only motion hypotheses.",
+      "llm_tldr_cn": "多视角重建能恢复精细的物体表面，但独立优化的高斯基元难以在运动前后保持稳定对应，限制了对零件运动的解释。StructArt 将稠密高斯重建与结构化运动推理解耦，利用主体结构匹配建立跨状态伪对应，并比较一般刚体运动与纯平移假设。该方法把两状态观测转化为可用于推断关节运动结构的证据，无需把单个高斯基元当作稳定的跨状态追踪点。摘要片段未给出定量结果。",
+      "llm_tldr": "多视角重建能恢复精细的物体表面，但独立优化的高斯基元难以在运动前后保持稳定对应，限制了对零件运动的解释。StructArt 将稠密高斯重建与结构化运动推理解耦，利用主体结构匹配建立跨状态伪对应，并比较一般刚体运动与纯平移假设。该方法把两状态观测转化为可用于推断关节运动结构的证据，无需把单个高斯基元当作稳定的跨状态追踪点。摘要片段未给出定量结果。",
+      "llm_title_zh": "StructArt：用于物理关节运动推断的稠密到结构化表示与学习",
+      "llm_motivation_cn": "独立优化的高斯基元难以跨状态稳定对应，而刚体零件的运动本可由少量参数描述。",
+      "llm_method_cn": "将稠密重建与运动推理解耦，通过主体结构匹配建立伪对应，并比较刚体运动与纯平移假设。",
+      "llm_result_cn": "框架将两个状态的多视角彩色与深度观测转化为可比较的运动假设，摘要片段未给出精度结果。",
+      "llm_conclusion_cn": "零件级结构匹配为从观测变化推断运动学结构提供了途径，不要求直接使用工程装配模型。",
+      "llm_tags": [
+        "query:cau"
+      ],
+      "matched_query_tag": "query:cau",
+      "matched_query_text": "kinematic structure inference",
+      "matched_requirement_id": "req-3",
+      "selection_source": "fresh_fetch"
+    },
+    {
+      "id": "2612.08684v1",
+      "source": "arxiv",
+      "title": "Co-Retargeting Body and Motion for Modular Robots from Cross-Morphology Demonstrations",
+      "abstract": "We present a new co-retargeting framework that uses cross-morphology expert demonstrations to jointly design the configuration and motion of a modular robot. Given a task scene, an agent infers the required contacts and their order from the demonstration. It uses these requirements to select a starting configuration from a library of hand-designed templates. The agent then edits a port graph to choose modules and specify their connections while planning a reference trajectory. Kinematic scoring guides revisions to both the graph and the trajectory. The framework compiles the graph into a simulation model. A shared controller tracks the reference trajectory to test whether the configuration can execute the motion. The agent uses feedback from this test to refine the design. For skills with compatible constraints, we study how to reuse and combine parts of single-task configurations so that one fixed body can support multiple skills. When geometric or physical requirements conflict across task stages, we study how to plan a sequence of configurations using the same modules and determine when to reconfigure.",
+      "authors": [
+        "Chongxi Meng",
+        "Da Zhao",
+        "Liang Shan",
+        "Yifei Zhao",
+        "Minghao Zeng",
+        "Qingkai Yang",
+        "Tin Lun Lam",
+        "Zhipeng Wang",
+        "Bin He"
+      ],
+      "primary_category": "cs.RO",
+      "categories": [
+        "cs.RO"
+      ],
+      "published": "2026-12-05T08:31:11+00:00",
+      "link": "https://arxiv.org/pdf/2612.08684v1",
+      "tags": [
+        "keyword:cad-agents",
+        "keyword:cau",
+        "keyword:mgr",
+        "keyword:ms",
+        "query:cad-agents",
+        "query:cau",
+        "query:mgr",
+        "query:ms"
+      ],
+      "llm_score": 9.0,
+      "llm_evidence_en": "Task-driven assembly of reusable robot modules through port-graph edits and motion feasibility tests",
+      "llm_evidence_cn": "以任务运动为约束编辑端口图、组合可复用模块并仿真验证",
+      "llm_evidence": "以任务运动为约束编辑端口图、组合可复用模块并仿真验证",
+      "canonical_evidence": "以任务运动为约束编辑端口图、组合可复用模块并仿真验证",
+      "llm_tldr_en": "The framework extracts contact requirements from cross-morphology demonstrations, co-designs a modular robot and its trajectory through port-graph edits, and tests feasibility via simulated tracking.",
+      "llm_tldr_cn": "当专家示范与目标机器人的形态不同时，只迁移运动轨迹难以保证机器人能完成任务。本文从示范中提取接触要求及其顺序，从模板库选取初始构型，再通过编辑端口图选择模块和连接，同时规划参考轨迹。系统利用运动学评分修订构型和轨迹，并将装配图编译为仿真模型，由共用控制器跟踪轨迹以检验可执行性。该方法把任务驱动的模块组合与运动验证纳入同一流程。",
+      "llm_tldr": "当专家示范与目标机器人的形态不同时，只迁移运动轨迹难以保证机器人能完成任务。本文从示范中提取接触要求及其顺序，从模板库选取初始构型，再通过编辑端口图选择模块和连接，同时规划参考轨迹。系统利用运动学评分修订构型和轨迹，并将装配图编译为仿真模型，由共用控制器跟踪轨迹以检验可执行性。该方法把任务驱动的模块组合与运动验证纳入同一流程。",
+      "llm_title_zh": "基于跨形态示范的模块化机器人机体与运动联合重定向",
+      "llm_motivation_cn": "专家示范所用机体可能与目标机器人不同，因此仅重定向轨迹不足以满足接触和运动需求。",
+      "llm_method_cn": "从示范提取接触顺序，按任务选择初始模板，再以运动学评分指导模块端口图与参考轨迹的联合修改。",
+      "llm_result_cn": "系统能将候选端口图编译为仿真模型，并用轨迹跟踪测试候选构型是否能执行所需动作。",
+      "llm_conclusion_cn": "用可编辑装配图表达可复用模块及其连接，可以把任务需求、机械构型选择与运动验证结合起来。",
+      "llm_tags": [
+        "query:ms"
+      ],
+      "matched_query_tag": "query:ms",
+      "matched_query_text": "Synthesize editable parametric CAD assemblies or mechanical linkages from functional or motion requirements using reusable modules.",
+      "matched_requirement_id": "req-17",
+      "selection_source": "fresh_fetch"
+    },
+    {
+      "id": "2612.08693v1",
+      "source": "arxiv",
+      "title": "Rigging Verified Rigid Units via Latent Motion-Grounded Kinematics for Single-Image Articulated Object Generation",
+      "abstract": "Generating articulated 3D objects from a single image requires recovering complete rigid parts, including occluded components, and accurately estimating their kinematic relationships. However, existing methods struggle to retain the geometric knowledge of pretrained generative models and translate functional knowledge into accurate articulation. Direct joint regression also overlooks how joint errors affect articulated motion. To address these limitations, we propose a two-phase framework that preserves pretrained geometric priors while grounding functional knowledge in precise articulation. First, a kinematics-aware verifier refines and selects among multiple candidate part decompositions from a frozen 3D generator to obtain geometrically complete, kinematically meaningful parts. Second, given the selected part decomposition, explicit--latent kinematic modeling incorporates a 3D MLLM's functional knowledge into precise joint estimation through kinematically contextualized hidden states and geometric cues. We further introduce latent motion grounding to supervise joint estimation through part transformations across articulated states, considering motion limits imposed by geometric interference and mechanical constraints. Experiments on PartNet-Mobility, Artiverse, and Lightwheel demonstrate superior part-level geometric accuracy in rest and articulated states. These improvements extend to categories unseen during articulation training.",
+      "authors": [
+        "Suin Lee",
+        "Jiho Choi",
+        "Seojeong Park",
+        "Inha Kang",
+        "Hyunjung Shim"
+      ],
+      "primary_category": "cs.CV",
+      "categories": [
+        "cs.CV",
+        "cs.RO"
+      ],
+      "published": "2026-12-05T08:39:53+00:00",
+      "link": "https://arxiv.org/pdf/2612.08693v1",
+      "tags": [
+        "keyword:cad-agents",
+        "keyword:cau",
+        "keyword:mgr",
+        "keyword:ms",
+        "query:cad-agents",
+        "query:cau",
+        "query:mgr",
+        "query:ms"
+      ],
+      "llm_score": 9.0,
+      "llm_evidence_en": "Motion-grounded inference of joints and rigid-part structure from one image",
+      "llm_evidence_cn": "从单幅图像推断刚体部件与关节关系，并考虑关节误差对运动的影响",
+      "llm_evidence": "从单幅图像推断刚体部件与关节关系，并考虑关节误差对运动的影响",
+      "canonical_evidence": "从单幅图像推断刚体部件与关节关系，并考虑关节误差对运动的影响",
+      "llm_tldr_en": "This single-image articulation framework verifies candidate rigid-part decompositions using kinematics, then grounds joint estimation in latent motion rather than relying on direct regression alone.",
+      "llm_tldr_cn": "从单幅图像生成可动三维物体，既要补全被遮挡的刚体零件，也要推断能产生合理运动的关节关系。该研究提出两阶段框架，保留预训练三维生成器的几何先验，并使用运动学验证器筛选和细化候选零件分解。随后以潜在运动表征约束关节绑定，使关节误差能从其对整体运动的影响来考量。这一设计直接服务于运动学结构推断，输入则是图像而非机械装配文件。",
+      "llm_tldr": "从单幅图像生成可动三维物体，既要补全被遮挡的刚体零件，也要推断能产生合理运动的关节关系。该研究提出两阶段框架，保留预训练三维生成器的几何先验，并使用运动学验证器筛选和细化候选零件分解。随后以潜在运动表征约束关节绑定，使关节误差能从其对整体运动的影响来考量。这一设计直接服务于运动学结构推断，输入则是图像而非机械装配文件。",
+      "llm_title_zh": "通过潜在运动引导的运动学为经验证的刚体单元绑定关节：单图可动物体生成",
+      "llm_motivation_cn": "单图输入会遮挡部分刚体，直接回归关节参数又难以反映误差对实际运动的影响。",
+      "llm_method_cn": "从预训练生成器获得候选零件分解，以运动学验证器筛选，并借助潜在运动绑定关节。",
+      "llm_result_cn": "框架将刚体分解与关节绑定分阶段处理，并将运动后果纳入关节估计。",
+      "llm_conclusion_cn": "该方法与运动学结构推断直接相关，但不以边界表示装配或实测轨迹为输入。",
+      "llm_tags": [
+        "query:cau"
+      ],
+      "matched_query_tag": "query:cau",
+      "matched_query_text": "kinematic structure inference",
+      "matched_requirement_id": "req-3",
+      "selection_source": "fresh_fetch"
+    },
+    {
+      "id": "2612.09051v1",
+      "source": "arxiv",
+      "title": "WoodCrafter: Functional Design of Wooden Assemblies through Joinery and Physical Reasoning",
+      "abstract": "Turning a design brief into a geometric shape that can be built and used means supplying what the brief leaves out: the loads, the joints, and whether they will withstand loading. We study this problem for wooden shelving. Frontier agents built upon multimodal large language models (MLLMs) generate plausible 3D shapes; however, even when given a finite element simulator, they write simplified self-tests and produce freestanding designs that fail under realistic loads. We introduce WoodCrafter, a semi-agentic design method built on a division of labor: an MLLM agent decides what to build and how it will be used, while prescribed, non-overridable joint and physics procedures, whose physical model and checks the agent invokes but cannot alter, determine whether the design holds. These procedures construct and check joints, perform an assembly-level finite element analysis with glued and dry interfaces, grain-dependent timber, and floor contact, and test every part and joint against its capacity. Guided by their diagnostics, the agent repairs failing components under frozen loads/limits. We introduce MakerBench with ten shelving tasks, each with 15 loading scenarios at three difficulties. Our designs pass 86.7% of the 150 scenarios, compared to 38.0% for a token-matched simulator-equipped agent using the same base model (GPT-Sol 6.1), and at most 51.3% with stronger ones (Claude Opus 5.5 or GPT-Astra 6).",
+      "authors": [
+        "Yilin Liu",
+        "Niladri Shekhar Dutt",
+        "Changjian Li",
+        "Niloy Mitra"
+      ],
+      "primary_category": "cs.GR",
+      "categories": [
+        "cs.GR"
+      ],
+      "published": "2026-12-05T17:22:23+00:00",
+      "link": "https://arxiv.org/pdf/2612.09051v1",
+      "tags": [
+        "keyword:cad-agents",
+        "keyword:cau",
+        "keyword:mgr",
+        "keyword:ms",
+        "query:cad-agents",
+        "query:cau",
+        "query:mgr",
+        "query:ms"
+      ],
+      "llm_score": 9.0,
+      "llm_evidence_en": "Multimodal agent designs 3D assemblies using fixed joinery and physics tools",
+      "llm_evidence_cn": "多模态智能体调用固定的接合与物理检验程序设计三维装配",
+      "llm_evidence": "多模态智能体调用固定的接合与物理检验程序设计三维装配",
+      "canonical_evidence": "多模态智能体调用固定的接合与物理检验程序设计三维装配",
+      "llm_tldr_en": "WoodCrafter turns design briefs into wooden shelving designs by letting a multimodal agent plan the assembly while requiring fixed joinery and physics checks that the agent cannot override.",
+      "llm_tldr_cn": "从设计简述生成可制造的木制置物架，不仅要生成几何，还要补足载荷工况、接合方式与承载验证。前沿多模态智能体即使能调用有限元工具，也会编写过度简化的自检，导致外形合理的方案在真实载荷下失效。为此，WoodCrafter 让智能体决定设计目标和使用方式，但要求它调用不可覆盖的接合与物理检验程序。这一分工将功能设计与工程验证结合起来，避免把验证标准交给生成方案的智能体自行决定。",
+      "llm_tldr": "从设计简述生成可制造的木制置物架，不仅要生成几何，还要补足载荷工况、接合方式与承载验证。前沿多模态智能体即使能调用有限元工具，也会编写过度简化的自检，导致外形合理的方案在真实载荷下失效。为此，WoodCrafter 让智能体决定设计目标和使用方式，但要求它调用不可覆盖的接合与物理检验程序。这一分工将功能设计与工程验证结合起来，避免把验证标准交给生成方案的智能体自行决定。",
+      "llm_title_zh": "WoodCrafter：基于木工接合与物理推理的木制装配体功能设计",
+      "llm_motivation_cn": "设计简述通常没有说明载荷和接合要求，仅凭外形合理无法判断木制置物架是否能够安全承载。",
+      "llm_method_cn": "由多模态智能体确定设计及用途，再调用预先规定且不可绕过的接合设计和物理检验程序。",
+      "llm_result_cn": "基线智能体即使可使用有限元工具，也会采用过度简化的自检，导致部分外形合理的设计在真实载荷下失效。",
+      "llm_conclusion_cn": "把工程检验交给不可由智能体改写的程序，为功能驱动的三维装配设计提供了明确的验证约束。",
+      "llm_tags": [
+        "query:cad-agents"
+      ],
+      "matched_query_tag": "query:cad-agents",
+      "matched_query_text": "agentic 3D modeling",
+      "matched_requirement_id": "req-19",
+      "selection_source": "fresh_fetch"
+    },
+    {
+      "id": "2612.09587v1",
+      "source": "arxiv",
+      "title": "QuadLoom: Agentic Edge-Flow Planning and Construction for Quad Mesh Retopology",
+      "abstract": "Retopology, which rebuilds a dense surface as a clean quad mesh whose edge loops follow its shape and deformation, is an essential but still largely manual step in 3D content creation. Traditional field-aligned remeshing methods align quads with curvature and sharp features, but they overlook how the surface will deform. Recent learning-based methods generate artist-like meshes directly, yet they are limited by the scarcity of quad data and resort to synthetic quad meshes, which lack high-level semantic information such as closed edge loops. To address these limitations, we introduce QuadLoom, to our knowledge the first agent for retopology, which exploits the artistic knowledge of large language models (LLMs) to build artist-style quad meshes without any training. Since LLMs are still insensitive to scale, an image model first sketches the intended edge flow over renders of the input, which is converted into an ordered plan of modeling operations. Following the plan, an LLM agent builds the mesh region by region with artist-style modeling tools, and each round is verified by an independent critic and deterministic checks on validity and shape fidelity. Furthermore, we construct RetopoBench to evaluate retopology against artist meshes. Experiments on generated meshes demonstrate that QuadLoom outperforms seven field-based and generative baselines in edge-flow quality.",
+      "authors": [
+        "Yuming Zhao",
+        "Junhui Hou"
+      ],
+      "primary_category": "cs.AI",
+      "categories": [
+        "cs.AI"
+      ],
+      "published": "2026-12-06T10:10:48+00:00",
+      "link": "https://arxiv.org/pdf/2612.09587v1",
+      "tags": [
+        "keyword:cad-agents",
+        "keyword:cau",
+        "keyword:mgr",
+        "keyword:ms",
+        "query:cad-agents",
+        "query:cau",
+        "query:mgr",
+        "query:ms"
+      ],
+      "llm_score": 9.0,
+      "llm_evidence_en": "LLM agent plans edge flow and constructs artist-style quad meshes from dense geometry",
+      "llm_evidence_cn": "大语言模型智能体规划边流，将稠密表面转换为艺术家风格的四边形网格",
+      "llm_evidence": "大语言模型智能体规划边流，将稠密表面转换为艺术家风格的四边形网格",
+      "canonical_evidence": "大语言模型智能体规划边流，将稠密表面转换为艺术家风格的四边形网格",
+      "llm_tldr_en": "QuadLoom uses an LLM agent to plan edge flow and turn dense surfaces into artist-style quad meshes, targeting the semantic loops that curvature-based remeshing can miss.",
+      "llm_tldr_cn": "四边形网格重拓扑往往依赖人工：传统方法虽能沿曲率和尖锐特征对齐网格，却较少考虑变形，而学习方法又缺乏带有语义边环的训练数据。QuadLoom利用大语言模型中的建模知识规划边流，将稠密表面重建为艺术家风格的四边形网格，着重处理闭合边环等高层结构。所给摘要未报告定量结果，也未说明是否使用渲染反馈。该工作直接展示了智能体如何参与三维网格的拓扑规划与构建。",
+      "llm_tldr": "四边形网格重拓扑往往依赖人工：传统方法虽能沿曲率和尖锐特征对齐网格，却较少考虑变形，而学习方法又缺乏带有语义边环的训练数据。QuadLoom利用大语言模型中的建模知识规划边流，将稠密表面重建为艺术家风格的四边形网格，着重处理闭合边环等高层结构。所给摘要未报告定量结果，也未说明是否使用渲染反馈。该工作直接展示了智能体如何参与三维网格的拓扑规划与构建。",
+      "llm_title_zh": "QuadLoom：面向四边形网格重拓扑的智能体边流规划与构建",
+      "llm_motivation_cn": "现有重网格化方法难以兼顾变形所需的语义边环，而高质量四边形拓扑数据又较稀缺。",
+      "llm_method_cn": "利用大语言模型智能体的建模知识规划网格边流，将稠密表面重新构造成艺术家风格的四边形网格。",
+      "llm_result_cn": "摘要描述了四边形网格及其语义边环这一输出目标，但未列出与传统或学习式方法对比的量化结果。",
+      "llm_conclusion_cn": "网格重拓扑是智能体参与三维建模的直接应用，但所给摘要不足以确认是否存在反馈驱动的迭代。",
+      "llm_tags": [
+        "query:cad-agents"
+      ],
+      "matched_query_tag": "query:cad-agents",
+      "matched_query_text": "agentic 3D modeling",
+      "matched_requirement_id": "req-19",
+      "selection_source": "fresh_fetch"
+    },
+    {
+      "id": "2612.10313v1",
+      "source": "arxiv",
+      "title": "PAGen: Policy-Aware Agentic 3D Scene Generation for Embodied Navigation",
+      "abstract": "Training embodied navigation policies requires diverse sim ulation environments, making agentic 3D scene genera tion a scalable source of training data. Existing methods primarily prioritize visual realism and physical plausibil ity, often overlooking scene navigability and training util ity, resulting in scenes-data whose difficulty may be poorly matched to the current policy model and costly to regener ate. We propose PAGen, a policy-in-the-loop agentic 3D scene generation framework that leverages policy execu tion feedback to assess generated scenes-data and provide guidance to edit data following the navigation policy ca pabilities. Specifically, we introduce Task-Difficulty-Aware Scene Planning, which estimates the initial scene difficulty based on the policy model and translates the task descrip tion and estimated difficulty into a structured scene rep resentation to guide scene generation. Then, Execution Grounded Diagnosis is designed for comparing policy roll outs under standard and oracle-assisted settings, combin ing task outcomes, behavioral traces, and spatial evidence to identify informative scenes and derive editing requests. Based on these requests, Constrained Scene Editing im plements constraint-compliant local modifications to gener ated scenes, enabling efficient iterative refinement without full-scene regeneration. Experiments on HM3D V1, HM3D V2, and HSSD demonstrate that PAGen improves down stream navigation policy performance over existing 3D scene generation methods while increasing data efficiency and reducing generation costs.Project page: https:// doublebeta25.github.io/PAGen/.",
+      "authors": [
+        "Jinpeng Xue",
+        "Yanqi Bao",
+        "Jing Huo",
+        "Zhengqing Chen",
+        "Kai Chen",
+        "Jieqi Shi",
+        "Yang Gao"
+      ],
+      "primary_category": "cs.CV",
+      "categories": [
+        "cs.CV"
+      ],
+      "published": "2026-12-07T04:27:57+00:00",
+      "link": "https://arxiv.org/pdf/2612.10313v1",
+      "tags": [
+        "keyword:cad-agents",
+        "keyword:cau",
+        "keyword:ms",
+        "query:cad-agents",
+        "query:cau",
+        "query:ms"
+      ],
+      "llm_score": 9.0,
+      "llm_evidence_en": "Agentic 3D scene planning and editing guided by navigation-policy execution feedback",
+      "llm_evidence_cn": "利用导航策略的执行反馈规划和修改三维场景",
+      "llm_evidence": "利用导航策略的执行反馈规划和修改三维场景",
+      "canonical_evidence": "利用导航策略的执行反馈规划和修改三维场景",
+      "llm_tldr_en": "PAGen estimates scene difficulty during planning and uses navigation-policy rollouts to guide edits, matching generated 3D training environments to the current policy’s capabilities.",
+      "llm_tldr_cn": "三维训练场景即使视觉逼真、物理合理，也可能因导航难度与当前策略能力不匹配而缺乏训练价值。PAGen在规划阶段估计任务初始难度，并让导航策略在生成环境中执行，再根据执行反馈评估场景并指导修改。所给摘要未报告训练收益或场景质量的量化结果。该框架展示了如何把下游任务的实际执行表现用作三维场景编辑信号，而不只依赖静态外观或物理合理性。",
+      "llm_tldr": "三维训练场景即使视觉逼真、物理合理，也可能因导航难度与当前策略能力不匹配而缺乏训练价值。PAGen在规划阶段估计任务初始难度，并让导航策略在生成环境中执行，再根据执行反馈评估场景并指导修改。所给摘要未报告训练收益或场景质量的量化结果。该框架展示了如何把下游任务的实际执行表现用作三维场景编辑信号，而不只依赖静态外观或物理合理性。",
+      "llm_title_zh": "PAGen：面向具身导航的策略感知智能体三维场景生成",
+      "llm_motivation_cn": "只追求视觉真实与物理合理，不能保证生成环境的导航难度适合当前策略，也可能导致反复重新生成。",
+      "llm_method_cn": "在规划时估计场景的初始任务难度，再根据导航策略在生成环境中的实际执行反馈指导场景编辑。",
+      "llm_result_cn": "摘要给出了策略执行参与场景评估与修改的闭环，但未报告导航训练收益或生成质量的定量结果。",
+      "llm_conclusion_cn": "用导航策略的执行表现指导场景编辑，可使三维环境生成围绕当前策略的训练需求展开。",
+      "llm_tags": [
+        "query:cad-agents"
+      ],
+      "matched_query_tag": "query:cad-agents",
+      "matched_query_text": "Find LLM or multimodal agents that generate and iteratively edit 3D objects, meshes, or scenes through modeling tools and execution or rendering feedback.",
+      "matched_requirement_id": "req-24",
+      "selection_source": "fresh_fetch"
+    }
+  ],
+  "quick_skim": [
+    {
+      "id": "2611.40749v1",
+      "source": "arxiv",
+      "title": "Code2RSI: Towards Recursive Self-Improvement for Real-to-Sim Code World Models",
+      "abstract": "Generative models have shown promise in constructing interactive world. However, these worlds can appear visually plausible and exhibit desired outcomes without faithfully modeling the underlying physical interactions that produce them. This gap between visual plausibility and satisfaction of task requirements remains a challenge for reliable Real-to-Sim. We present Code2RSI, an agentic framework that structures world construction around task-specific agent harnesses, each connecting world programs with domain-specific tools, observations and feedback. Code2RSI enables recursive self-improvement by distinguishing immediate repairs to individual worlds from persistent updates to reusable construction skills and harness routines. We evaluate the framework on dynamic scene reconstruction and robotic interaction. Code2RSI improves reconstruction quality and task performance in these settings. Additional experiments on text-conditioned scene generation and task-driven game construction demonstrate its applicability beyond Real-to-Sim. These findings highlight the potential of execution-driven recursive self-improvement for reliable world construction.",
+      "authors": [
+        "Jingyu Hu",
+        "Haoxuan Cao",
+        "Zeyu Zhang",
+        "Mingju Gao",
+        "Hao Tang"
+      ],
+      "primary_category": "cs.CV",
+      "categories": [
+        "cs.CV"
+      ],
+      "published": "2026-11-30T09:19:33+00:00",
+      "link": "https://arxiv.org/pdf/2611.40749v1",
+      "tags": [
+        "keyword:cad-agents",
+        "keyword:ms",
+        "query:cad-agents",
+        "query:ms"
+      ],
+      "llm_score": 8.0,
+      "llm_evidence_en": "Agents construct and repair interactive worlds using domain tools and feedback",
+      "llm_evidence_cn": "智能体借助领域工具与反馈构建和修复交互式场景",
+      "llm_evidence": "智能体借助领域工具与反馈构建和修复交互式场景",
+      "canonical_evidence": "智能体借助领域工具与反馈构建和修复交互式场景",
+      "llm_tldr_en": "Code2RSI connects world programs to task-specific tools, observations, and feedback, separating immediate repairs to individual simulations from lasting updates to reusable construction skills.",
+      "llm_tldr_cn": "交互式仿真世界即使外观逼真、表面上满足任务要求，也可能没有正确复现产生这些结果的物理交互。论文提出任务专用的智能体框架，将世界程序与领域工具、观测和反馈相连接，并将当前场景的即时修复与可复用技能和流程的长期更新分开。所给摘要未报告具体评测结果。其主要贡献是把基于反馈的迭代建模从单个场景的修补扩展到可跨任务复用的构建流程。",
+      "llm_tldr": "交互式仿真世界即使外观逼真、表面上满足任务要求，也可能没有正确复现产生这些结果的物理交互。论文提出任务专用的智能体框架，将世界程序与领域工具、观测和反馈相连接，并将当前场景的即时修复与可复用技能和流程的长期更新分开。所给摘要未报告具体评测结果。其主要贡献是把基于反馈的迭代建模从单个场景的修补扩展到可跨任务复用的构建流程。",
+      "llm_title_zh": "Code2RSI：迈向现实到仿真的代码世界模型递归自改进",
+      "llm_motivation_cn": "仿真场景可能在视觉上可信且看似完成任务，却没有忠实复现支撑任务结果的物理交互。",
+      "llm_method_cn": "按任务组织智能体框架，将世界程序接入领域工具、观测与反馈，分别处理场景修复与流程更新。",
+      "llm_result_cn": "所给摘要明确区分单个场景的即时修复与可复用构建技能的长期更新，但未给出具体评测结果。",
+      "llm_conclusion_cn": "该框架可为交互式场景生成提供迭代修复流程，并把单次建模中积累的经验保留为可复用技能。",
+      "llm_tags": [
+        "query:cad-agents"
+      ],
+      "matched_query_tag": "query:cad-agents",
+      "matched_query_text": "Find LLM or multimodal agents that generate and iteratively edit 3D objects, meshes, or scenes through modeling tools and execution or rendering feedback.",
+      "matched_requirement_id": "req-24",
+      "selection_source": "fresh_fetch",
+      "quick_tier": "8plus"
+    },
+    {
+      "id": "2611.41244v1",
+      "source": "arxiv",
+      "title": "MuTGN: A Multilinear Tensor-based Autoencoder for Anomaly Detection in Temporal Graphs",
+      "abstract": "Anomaly detection in temporal graphs is an important challenge with numerous applications. In recent years, a large number of methods for detecting edge, node, and graph-level anomalies have been developed. Yet, most methods target anomalies that manifest at individual timestamps, overlooking window-level anomalies: anomalies that may arise from an abnormal temporal ordering of graph snapshots. While some tensor-based methods have been proposed for detecting abnormal windows, existing solutions struggle with the sparsity of real-world temporal graphs and neglect the nodal attributes. To address these limitations, this work introduces MuTGN, a novel tensor-based autoencoder architecture for window anomaly detection in attributed temporal graphs. MuTGN leverages multilinear algebra to map entire windows of an attributed temporal graph into a compact latent core tensor from which both the evolving graph topology and time-varying node attributes can be reconstructed. Anomalies are then detected by training MuTGN on normal data and identifying windows with high reconstruction errors. In particular, MuTGN is (a) \\emph{temporally and structurally aware}: it can assess whether any segment of an attributed temporal graph is dynamically and/or topologically abnormal; (b) \\emph{aggregation-free}: it is designed to operate directly on highly sparse temporal graphs without requiring time aggregates to densify graph snapshots; (c) \\emph{efficient}: for a window containing $N$ nodes, $K$ timestamps, $M_A$ observed time-stamped edges, and $M_X$ observed time-node feature vectors, its inference time complexity is $\\mathcal{O}(K + N + M_A + M_X)$; and (d) \\emph{effective}: it significantly outperforms state-of-the-art alternatives in detecting a broad range of injected anomalies and successfully detects a real-world Internet outage.",
+      "authors": [
+        "Maryam Rahmani",
+        "Claire Guilloteau",
+        "Esteban Bautista"
+      ],
+      "primary_category": "cs.LG",
+      "categories": [
+        "cs.LG",
+        "cs.AI",
+        "cs.SI"
+      ],
+      "published": "2026-11-30T14:10:55+00:00",
+      "link": "https://arxiv.org/pdf/2611.41244v1",
+      "tags": [
+        "keyword:mgr",
+        "query:mgr"
+      ],
+      "llm_score": 7.0,
+      "llm_evidence_en": "Detects graph anomalies over windows of attributed snapshots rather than individual erroneous edges",
+      "llm_evidence_cn": "检测带属性图快照窗口的异常，而非直接定位单条错误边",
+      "llm_evidence": "检测带属性图快照窗口的异常，而非直接定位单条错误边",
+      "canonical_evidence": "检测带属性图快照窗口的异常，而非直接定位单条错误边",
+      "llm_tldr_en": "MuTGN proposes a multilinear tensor autoencoder to detect anomalous windows in sparse attributed temporal graphs, targeting abnormal snapshot ordering rather than isolated edge errors.",
+      "llm_tldr_cn": "时序图异常检测常针对单个时刻，因而可能漏掉只有比较多个快照的排列顺序时才显现的异常。MuTGN提出多线性张量自编码器，在带节点属性的稀疏时序图中检测窗口级异常。所给摘要未列出数据集或定量表现。对于能表示为连续图快照的装配过程，这项工作提供了跨时刻判断图状态是否异常的思路，但并不直接定位单条错误配合边，也未评估静态多关系装配图。",
+      "llm_tldr": "时序图异常检测常针对单个时刻，因而可能漏掉只有比较多个快照的排列顺序时才显现的异常。MuTGN提出多线性张量自编码器，在带节点属性的稀疏时序图中检测窗口级异常。所给摘要未列出数据集或定量表现。对于能表示为连续图快照的装配过程，这项工作提供了跨时刻判断图状态是否异常的思路，但并不直接定位单条错误配合边，也未评估静态多关系装配图。",
+      "llm_title_zh": "MuTGN：基于多线性张量自编码器的时序图异常检测",
+      "llm_motivation_cn": "逐时间点的检测容易漏掉仅在多个图快照的排列顺序中显现的异常，部分张量方法也忽略节点属性。",
+      "llm_method_cn": "以多线性张量自编码器建模带节点属性的时序图，把跨多个快照的窗口作为异常检测单元。",
+      "llm_result_cn": "论文给出了针对窗口级异常的检测架构，所给摘要未提供实验数据集、对照方法或量化成绩。",
+      "llm_conclusion_cn": "窗口级检测补充了逐时刻图异常分析，但不能直接定位静态装配图中错误的类型化关系边。",
+      "llm_tags": [
+        "query:mgr"
+      ],
+      "matched_query_tag": "query:mgr",
+      "matched_query_text": "graph error detection",
+      "matched_requirement_id": "req-10",
+      "selection_source": "fresh_fetch",
+      "quick_tier": "7"
+    },
+    {
+      "id": "2611.39972v1",
+      "source": "arxiv",
+      "title": "SuperDyn: Preserving Thin Structures in Superquadric Decompositions of Deforming Objects",
+      "abstract": "Simulation and robot navigation around deforming objects, such as animals and humans, require collision proxies that are compact, fast to build, and faithful to thin parts like limbs and tails, which often move fastest and sweep the most free space. Learned superquadric decompositions are a fast, compact alternative to approximate convex decomposition, but they tend to miss thin parts, a failure that volumetric IoU barely registers. We show that this failure matters: most collisions of invalid planned paths occur in thin regions, which cover only a fifth of the object surface. We present SuperDyn, a general approach that adapts feed-forward superquadric decomposition networks to deforming objects without adding network components. Interior-weighted occupancy supervision makes the network cover thin parts, and region-balanced input sampling keeps them covered under test-time refinement. Decomposing a single keyframe and moving each primitive rigidly through the sequence makes the decomposition temporally consistent. To measure thin-part coverage, we also introduce Thin-Structure Recall (TSR), which predicts planning success much better than IoU. On DeformingThings4D and Objaverse, SuperDyn roughly doubles TSR relative to SuperFlex. In motion planning around deforming obstacles, it reaches about 95% success, compared with 83.7% for the best primitive-based baseline and 87.1% for rig-driven capsules, and is comparable to convex decomposition at 8--56X less storage. Applied to SuperDec, the same approach raises its planning success from 70.6% to 93.8%. We will release our code and a planning-based mini-benchmark for evaluating collision proxies of deforming obstacles.",
+      "authors": [
+        "Nir Tevet",
+        "Yoni Kasten"
+      ],
+      "primary_category": "cs.CV",
+      "categories": [
+        "cs.CV"
+      ],
+      "published": "2026-11-29T18:50:20+00:00",
+      "link": "https://arxiv.org/pdf/2611.39972v1",
+      "tags": [
+        "keyword:cad-agents",
+        "keyword:cau",
+        "keyword:mgr",
+        "keyword:ms",
+        "query:cau",
+        "query:mgr",
+        "query:ms"
+      ],
+      "llm_score": 6.0,
+      "llm_evidence_en": "Thin-structure-preserving collision proxies transferable to motion interference checks",
+      "llm_evidence_cn": "保留细长结构的碰撞代理可为运动干涉检查提供参考",
+      "llm_evidence": "保留细长结构的碰撞代理可为运动干涉检查提供参考",
+      "canonical_evidence": "保留细长结构的碰撞代理可为运动干涉检查提供参考",
+      "llm_tldr_en": "SuperDyn adapts superquadric decomposition to deforming objects and shows why thin regions need faithful collision proxies: they account for most collisions on invalid planned paths.",
+      "llm_tldr_cn": "用超二次曲面近似可变形物体可降低碰撞检测成本，但常遗漏细肢等体积小、运动扫掠范围大的结构。SuperDyn 在不增加网络组件的前提下，将前馈超二次曲面分解适配到可变形物体。路径分析发现，仅占约五分之一表面积的细薄区域涉及多数无效路径中的碰撞。该结果说明体积重叠指标可能掩盖干涉检查所需的细节，对运动机构的碰撞代理设计也有参考价值。",
+      "llm_tldr": "用超二次曲面近似可变形物体可降低碰撞检测成本，但常遗漏细肢等体积小、运动扫掠范围大的结构。SuperDyn 在不增加网络组件的前提下，将前馈超二次曲面分解适配到可变形物体。路径分析发现，仅占约五分之一表面积的细薄区域涉及多数无效路径中的碰撞。该结果说明体积重叠指标可能掩盖干涉检查所需的细节，对运动机构的碰撞代理设计也有参考价值。",
+      "llm_title_zh": "SuperDyn：在可变形物体的超二次曲面分解中保留细长结构",
+      "llm_motivation_cn": "细长部位尽管占据体积较小，却可能扫过大片空间，遗漏后会造成碰撞漏检。",
+      "llm_method_cn": "不引入额外网络组件，将前馈超二次曲面分解网络适配到可变形物体。",
+      "llm_result_cn": "仅占物体表面积约五分之一的细薄区域涉及无效规划路径中的多数碰撞。",
+      "llm_conclusion_cn": "碰撞代理应保留与运动相关的细节，这一原则可迁移到机构干涉检查。",
+      "llm_tags": [
+        "query:ms"
+      ],
+      "matched_query_tag": "query:ms",
+      "matched_query_text": "Verify generated mechanisms through closed-loop kinematics, motion range and collision or interference checks.",
+      "matched_requirement_id": "req-18",
+      "selection_source": "fresh_fetch",
+      "quick_tier": "6"
+    },
+    {
+      "id": "2611.41540v1",
+      "source": "arxiv",
+      "title": "RealMobility-117K: A Realistic Articulated Object Dataset via Aligning Video Motion with 3D Generation",
+      "abstract": "Articulated objects are important for games, virtual reality, and robotic interaction, which require assets with both correct motion structures and realistic appearance. Existing methods struggle to achieve both at scale: manual modeling is costly, learning-based generation is limited by scarce training data, and agent-based procedural modeling lacks realistic textures and details. Our key insight is that video generators can show how parts move, while 3D generators can produce detailed geometry and textures. We thus propose RealMobility, a training-free framework that aligns video motion with 3D generation: a pixel-aligned 3D generator reconstructs keyframes of a generated motion video as sparse voxels, where changes across states reveal movable parts and joints, and then decodes detailed textured meshes. With RealMobility, we build RealMobility-117K, 117,130 articulated assets from 89 everyday categories, the largest human-verified articulated object dataset to date, with structural, semantic, and physical property annotations. Experiments show that RealMobility outperforms single-image articulated generation methods on ACD-135 across all metrics and receives 76.9% and 79.7% of the votes for input fidelity and texture quality in a user study. Particulate trained on about 10K of our assets reaches a rest-state gIoU of 0.452 on ACD-135, higher than 0.295 and 0.171 when trained on PartNet-Mobility and Articraft-10K.",
+      "authors": [
+        "Puxin Yan",
+        "Hui-Ze Tan",
+        "Yuanzheng Zhao",
+        "Liu Liu",
+        "Hongyi Chen",
+        "Badi Li",
+        "Ruicheng Zhang",
+        "Sicheng Yu",
+        "Zhizhong Su",
+        "Wei Sui",
+        "Yi Ma",
+        "Yuan Liu",
+        "Yizhou Yu",
+        "Shenghua Gao"
+      ],
+      "primary_category": "cs.CV",
+      "categories": [
+        "cs.CV"
+      ],
+      "published": "2026-11-30T16:22:52+00:00",
+      "link": "https://arxiv.org/pdf/2611.41540v1",
+      "tags": [
+        "keyword:cad-agents",
+        "keyword:cau",
+        "keyword:mgr",
+        "keyword:ms",
+        "query:cad-agents",
+        "query:cau",
+        "query:ms"
+      ],
+      "llm_score": 8.0,
+      "llm_evidence_en": "Aligns video-derived part motion with reconstructed 3D geometry",
+      "llm_evidence_cn": "对齐视频中的部件运动与重建的三维几何",
+      "llm_evidence": "对齐视频中的部件运动与重建的三维几何",
+      "canonical_evidence": "对齐视频中的部件运动与重建的三维几何",
+      "llm_tldr_en": "RealMobility aligns motion from generated videos with 3D geometry reconstructed as sparse voxels from keyframes, offering a training-free way to build a realistic articulated-object dataset.",
+      "llm_tldr_cn": "可动物体资产既要外观逼真，也要具备合理的部件运动；人工制作成本高，而现有训练数据和程序化建模难以兼顾规模与细节。RealMobility提出免训练流程，利用生成视频呈现部件运动，再将关键帧重建成与图像对齐的稀疏体素。论文据此构建可动物体数据集，展示了对齐运动与三维几何以生成资产的思路。它处理的是生成视频与重建几何，并非从工程装配模型和实测轨迹恢复传动关系。",
+      "llm_tldr": "可动物体资产既要外观逼真，也要具备合理的部件运动；人工制作成本高，而现有训练数据和程序化建模难以兼顾规模与细节。RealMobility提出免训练流程，利用生成视频呈现部件运动，再将关键帧重建成与图像对齐的稀疏体素。论文据此构建可动物体数据集，展示了对齐运动与三维几何以生成资产的思路。它处理的是生成视频与重建几何，并非从工程装配模型和实测轨迹恢复传动关系。",
+      "llm_title_zh": "RealMobility-117K：通过对齐视频运动与三维生成构建逼真的可动物体数据集",
+      "llm_motivation_cn": "可动物体资产需要同时具备逼真外观与合理的部件运动，但人工建模昂贵，现有训练数据也不足。",
+      "llm_method_cn": "以生成视频提供运动线索，用像素对齐的三维生成器将关键帧重建为稀疏体素，并对齐运动与几何。",
+      "llm_result_cn": "论文以免训练的运动与几何对齐流程构建可动物体数据集，所给摘要未报告关节或轴线识别精度。",
+      "llm_conclusion_cn": "生成视频可为可动物体资产构建提供运动线索，但该方法不直接恢复工程装配中的传动关系。",
+      "llm_tags": [
+        "query:cau"
+      ],
+      "matched_query_tag": "query:cau",
+      "matched_query_text": "Recover articulation and transmission relationships by combining CAD geometry with observed part motion.",
+      "matched_requirement_id": "req-6",
+      "selection_source": "fresh_fetch",
+      "quick_tier": "8plus"
+    },
+    {
+      "id": "2611.41593v1",
+      "source": "arxiv",
+      "title": "HapTwin: Learning Articulated Object Dynamics from a Single Visuo-Haptic Hand Interaction",
+      "abstract": "Digital twins must reproduce not only how articulated parts move, but also how they resist applied forces. Our goal is simple: reconstruct articulated twins that resist. Existing reconstruction and generation approaches typically assign dynamics from defaults or learned priors, while force-based identification often relies on robotic actuation and designed excitation. We present HapTwin, which reconstructs a force-grounded articulated twin from a single natural hand interaction recorded with RGB-D cameras and a fingertip force sensor. HapTwin combines measured forces, surface-constrained contact, and per-frame poses to learn an object-specific joint resistance law. Differentiable rollouts jointly match observed poses, images, and contact forces across frames, capturing resistance effects of friction, latches, and springs. Across nine interactions with four real objects, HapTwin reduces generalized contact-force RMSE by 2.9x on average over the strongest baseline. The resistance laws integrate seamlessly into standard robot simulators, and the twins generalize to a novel contact point, enabling force-aware planning beyond the demonstration. Project page: https://tt-232.github.io/HapTwin/",
+      "authors": [
+        "Tiantian Wei",
+        "Junsheng Ding",
+        "Luca Collorone",
+        "Weihang Li",
+        "Yordanka Velikova",
+        "Benjamin Busam"
+      ],
+      "primary_category": "cs.RO",
+      "categories": [
+        "cs.RO",
+        "cs.CV"
+      ],
+      "published": "2026-11-30T16:43:58+00:00",
+      "link": "https://arxiv.org/pdf/2611.41593v1",
+      "tags": [
+        "keyword:cad-agents",
+        "keyword:cau",
+        "keyword:mgr",
+        "keyword:ms",
+        "query:cau",
+        "query:mgr",
+        "query:ms"
+      ],
+      "llm_score": 7.0,
+      "llm_evidence_en": "Combines surface geometry, observed motion, and force to identify joint resistance",
+      "llm_evidence_cn": "结合表面几何、观测运动和力信号辨识关节阻力",
+      "llm_evidence": "结合表面几何、观测运动和力信号辨识关节阻力",
+      "canonical_evidence": "结合表面几何、观测运动和力信号辨识关节阻力",
+      "llm_tldr_en": "HapTwin reconstructs a force-grounded articulated twin from one natural hand interaction by fitting object-specific joint resistance to RGB-D, fingertip force, and pose observations.",
+      "llm_tldr_cn": "可动数字孪生不仅要复现零件如何运动，还要复现关节对外力的抵抗；但既有方法往往采用默认动力学参数，或依赖机器人施加专门设计的激励。HapTwin从一次自然手部交互中采集深度影像和指尖力，结合表面接触约束及逐帧位姿，通过可微仿真拟合物体特有的关节阻力规律。所给摘要未报告定量结果；其贡献是为可动孪生提供实测力约束，但不直接推断机械装配的配合或传动关系。",
+      "llm_tldr": "可动数字孪生不仅要复现零件如何运动，还要复现关节对外力的抵抗；但既有方法往往采用默认动力学参数，或依赖机器人施加专门设计的激励。HapTwin从一次自然手部交互中采集深度影像和指尖力，结合表面接触约束及逐帧位姿，通过可微仿真拟合物体特有的关节阻力规律。所给摘要未报告定量结果；其贡献是为可动孪生提供实测力约束，但不直接推断机械装配的配合或传动关系。",
+      "llm_title_zh": "HapTwin：从单次视触觉手部交互学习可动物体动力学",
+      "llm_motivation_cn": "现有可动孪生常依赖默认动力学参数，难以复现真实关节阻力，而力学辨识通常需要专门激励。",
+      "llm_method_cn": "融合深度影像、指尖力、逐帧位姿和表面接触约束，以可微仿真拟合关节阻力规律。",
+      "llm_result_cn": "方法以单次自然手部交互所得的实测力和运动观测约束孪生重建，所给摘要未报告拟合精度。",
+      "llm_conclusion_cn": "几何、运动与力的联合拟合有助于辨识关节动力学，但并不等同于推断装配拓扑或传动关系。",
+      "llm_tags": [
+        "query:cau"
+      ],
+      "matched_query_tag": "query:cau",
+      "matched_query_text": "Recover articulation and transmission relationships by combining CAD geometry with observed part motion.",
+      "matched_requirement_id": "req-6",
+      "selection_source": "fresh_fetch",
+      "quick_tier": "7"
+    },
+    {
+      "id": "2611.40186v1",
+      "source": "arxiv",
+      "title": "DUPLEX: A Dual-Plane Architecture for Monitored and Staged Repo-Level Code Repair",
+      "abstract": "Recent advances in large language model (LLM)-driven agents have significantly improved software repair automation. While state-of-the-art LLMs achieve strong results, mainstream LLMs are more affordable but often struggle with repo-level repair due to limited controllability and weak long-horizon progress management. We introduce \\textsc{DUPLEX}, an end-to-end repo-level repair agent with a two-plane architecture: a Monitor Plane for stagnation detection and context backoff, and a Worker Plane for staged repair under independent contexts with controlled communication. On SWE-bench Verified, \\textsc{DUPLEX} improves repair accuracy by 10.0\\% over baseline methods with open-source models. These results demonstrate that agent architecture can substantially improve repo-level repair performance across open-source models of different scales.",
+      "authors": [
+        "Yinuo Deng",
+        "Kaiyu Deng",
+        "Hanchen Wang",
+        "Longbin Lai",
+        "Shiqi Yang",
+        "Ying Zhang"
+      ],
+      "primary_category": "cs.SE",
+      "categories": [
+        "cs.SE"
+      ],
+      "published": "2026-11-30T00:07:35+00:00",
+      "link": "https://arxiv.org/pdf/2611.40186v1",
+      "tags": [
+        "keyword:cad-agents",
+        "keyword:cau",
+        "keyword:mgr",
+        "keyword:ms",
+        "query:cad-agents",
+        "query:mgr",
+        "query:ms"
+      ],
+      "llm_score": 6.0,
+      "llm_evidence_en": "Staged code repair and stagnation monitoring transferable to CAD code agents",
+      "llm_evidence_cn": "分阶段修复与停滞监测可迁移至CAD代码代理",
+      "llm_evidence": "分阶段修复与停滞监测可迁移至CAD代码代理",
+      "canonical_evidence": "分阶段修复与停滞监测可迁移至CAD代码代理",
+      "llm_tldr_en": "DUPLEX separates stagnation monitoring from staged repository repair and reports a 10.0% accuracy improvement over baselines on SWE-bench Verified with open-source models; it does not test CAD.",
+      "llm_tldr_cn": "中等能力的语言模型在处理仓库级代码修复时，容易因流程难以控制而在多步任务中停滞。DUPLEX将停滞检测与上下文回退交给监控层，将分阶段修复交给工作层，并限制不同上下文之间的信息交换。在SWE-bench Verified上，使用开源模型的修复准确率较基线提高10.0%。这一架构可供CAD代码代理设计参考，但论文未验证几何反馈或参数化模型修复。",
+      "llm_tldr": "中等能力的语言模型在处理仓库级代码修复时，容易因流程难以控制而在多步任务中停滞。DUPLEX将停滞检测与上下文回退交给监控层，将分阶段修复交给工作层，并限制不同上下文之间的信息交换。在SWE-bench Verified上，使用开源模型的修复准确率较基线提高10.0%。这一架构可供CAD代码代理设计参考，但论文未验证几何反馈或参数化模型修复。",
+      "llm_title_zh": "DUPLEX：用于监控与分阶段仓库级代码修复的双平面架构",
+      "llm_motivation_cn": "中等能力的语言模型虽成本较低，但在处理长流程的仓库级修复时容易停滞，也较难控制修复进度。",
+      "llm_method_cn": "将停滞监测和上下文回退交给监控层，由工作层在相互隔离的上下文中分阶段实施修复。",
+      "llm_result_cn": "使用开源模型时，该方法在SWE-bench Verified上的修复准确率较基线提高10.0%。",
+      "llm_conclusion_cn": "监控与修复分离可为CAD代码代理提供架构参考，但基准结果不能直接说明其具备几何修复能力。",
+      "llm_tags": [
+        "query:cad-agents"
+      ],
+      "matched_query_tag": "query:cad-agents",
+      "matched_query_text": "Find tool using language or multimodal agents that plan, generate, execute, and repair parametric CAD models or CAD code using geometry or execution feedback.",
+      "matched_requirement_id": "req-25",
+      "selection_source": "fresh_fetch",
+      "quick_tier": "6"
+    },
+    {
+      "id": "2611.41871v1",
+      "source": "arxiv",
+      "title": "Perception Before Simulation: Sketch-Based Generation of Multibody Simulation Code With Vision Language Models",
+      "abstract": "Large language models (LLMs) can generate multibody simulation models from textual descriptions, but for complex mechanical systems these descriptions become lengthy and error-prone, whereas a sketch conveys the same mechanical system compactly. This study investigates whether Vision Language Models (VLMs) can generate physically correct multibody simulation code directly from sketches of mechanical models. In an automated closed-loop benchmark, 23 parameterized mechanical models are rendered as annotated sketches, and every generated simulation model is verified against ground truth by executability, graph isomorphism, and parameter and trajectory agreement. Across 12 open-weight VLMs, a two-stage pipeline that first extracts a code-agnostic intermediate representation of the sketched mechanical model doubles the success rate of simulation code generation compared to direct code generation by the VLM (48.0% vs. 23.9%). With code generation held fixed by a single coder LLM, so that only perception varies, replacing the textual description with a sketch lowers success from 94.8% to 48.0%, and to 78.2% when the textual description accompanies the sketch. An ablation attributes the gain to pre-selecting the element types shown in the sketch. Error classification and robustness tests to scaling and rotation locate the remaining failures in reading the drawing rather than in code generation. The pipeline transfers to hand-drawn sketches. Turning an engineer's sketch directly into a verified dynamic simulation opens a route to automating model creation in computational mechanics.",
+      "authors": [
+        "Tobias Möltner",
+        "Peter Manzl",
+        "Sebastian Weyrer",
+        "Michael Pieber"
+      ],
+      "primary_category": "cs.AI",
+      "categories": [
+        "cs.AI"
+      ],
+      "published": "2026-11-30T18:48:37+00:00",
+      "link": "https://arxiv.org/pdf/2611.41871v1",
+      "tags": [
+        "keyword:cad-agents",
+        "keyword:cau",
+        "keyword:mgr",
+        "keyword:ms",
+        "query:cad-agents",
+        "query:cau",
+        "query:mgr",
+        "query:ms"
+      ],
+      "llm_score": 8.0,
+      "llm_evidence_en": "Checks mechanical model topology by graph isomorphism alongside simulation trajectories",
+      "llm_evidence_cn": "用图同构核验机械模型拓扑，并同时检查仿真轨迹",
+      "llm_evidence": "用图同构核验机械模型拓扑，并同时检查仿真轨迹",
+      "canonical_evidence": "用图同构核验机械模型拓扑，并同时检查仿真轨迹",
+      "llm_tldr_en": "This benchmark tests whether vision-language models can turn mechanical sketches into multibody simulation code, checking executability, graph topology, parameters, and trajectories against ground truth.",
+      "llm_tldr_cn": "复杂机械系统的文字说明冗长且容易出错，带标注的草图则能更紧凑地表达部件及其连接。该研究将二十三个参数化机械模型渲染成草图，评测十二个开放权重视觉语言模型生成多体仿真代码的能力。基准以真值核验代码可执行性、机械拓扑的图同构、参数及运动轨迹的一致性。其贡献是区分结构正确、参数正确与运行正确，为评测机械模型生成提供可复用的验证流程。",
+      "llm_tldr": "复杂机械系统的文字说明冗长且容易出错，带标注的草图则能更紧凑地表达部件及其连接。该研究将二十三个参数化机械模型渲染成草图，评测十二个开放权重视觉语言模型生成多体仿真代码的能力。基准以真值核验代码可执行性、机械拓扑的图同构、参数及运动轨迹的一致性。其贡献是区分结构正确、参数正确与运行正确，为评测机械模型生成提供可复用的验证流程。",
+      "llm_title_zh": "先感知，后仿真：使用视觉语言模型从草图生成多体仿真代码",
+      "llm_motivation_cn": "复杂机械系统难用短文本准确描述，带标注草图能更紧凑地表达部件及其连接。",
+      "llm_method_cn": "将参数化机械模型渲染成草图，生成仿真代码后用拓扑、参数和轨迹真值核验。",
+      "llm_result_cn": "基准覆盖二十三个机械模型和十二个开放权重模型，分别检查执行、结构与运动一致性。",
+      "llm_conclusion_cn": "图同构与轨迹核验可互补地评价机械建模，但该研究不直接进行缺边补全。",
+      "llm_tags": [
+        "query:mgr"
+      ],
+      "matched_query_tag": "query:mgr",
+      "matched_query_text": "mechanical assembly graph",
+      "matched_requirement_id": "req-9",
+      "selection_source": "fresh_fetch",
+      "quick_tier": "8plus"
+    },
+    {
+      "id": "2612.00147v1",
+      "source": "arxiv",
+      "title": "TENON: Structured Co-Latents for Compositional 3D Generation",
+      "abstract": "Modern 3D generative models synthesize high-fidelity shapes but typically produce monolithic meshes without explicit part structure. We present TENON, which generates 3D assets with separate parts from a single image or a partial point cloud. Our method uses a structured co-latent representation that jointly encodes geometry and part membership. The decoder reconstructs geometry and predicts a continuous part embedding at each active voxel. An intra-object contrastive objective supervises the embeddings independently of how the parts are numbered. Conditional flow models learn to generate this co-latent from the input observation. Clustering the embeddings partitions the generated surface into parts, allowing the decomposition granularity to be chosen afterward without regenerating the geometry. On our two main benchmarks, our method achieves higher segmentation accuracy than the class-agnostic segmenters and generates more faithful shapes and parts from a single image than the evaluated 3D part generators.",
+      "authors": [
+        "Weihan Luo",
+        "Xiaoqian Liang",
+        "Sibo Wu",
+        "Huachen Gao",
+        "Anpei Chen"
+      ],
+      "primary_category": "cs.CV",
+      "categories": [
+        "cs.CV"
+      ],
+      "published": "2026-11-30T19:00:33+00:00",
+      "link": "https://arxiv.org/pdf/2612.00147v1",
+      "tags": [
+        "keyword:cad-agents",
+        "keyword:cau",
+        "keyword:mgr",
+        "keyword:ms",
+        "query:cad-agents",
+        "query:cau",
+        "query:mgr",
+        "query:ms"
+      ],
+      "llm_score": 7.0,
+      "llm_evidence_en": "Explicit rigid-part candidates as an upstream representation for kinematic inference",
+      "llm_evidence_cn": "生成可分离的零件几何，为后续运动学结构推断提供候选部件",
+      "llm_evidence": "生成可分离的零件几何，为后续运动学结构推断提供候选部件",
+      "canonical_evidence": "生成可分离的零件几何，为后续运动学结构推断提供候选部件",
+      "llm_tldr_en": "TENON generates part-separated 3D assets from an image or partial point cloud by jointly modeling geometry and part membership, then clustering embeddings to choose the decomposition granularity.",
+      "llm_tldr_cn": "常见三维生成模型能合成逼真的外形，却往往输出没有显式零件结构的整体网格。TENON 从单幅图像或局部点云出发，在同一潜在表示中联合学习几何与零件归属，并以物体内部的对比目标训练部件嵌入。生成后对嵌入聚类即可分离零件，且可事后调整划分粒度。这种输出可供后续运动学推断使用，但方法本身不识别运动副、关节轴线或自由度。",
+      "llm_tldr": "常见三维生成模型能合成逼真的外形，却往往输出没有显式零件结构的整体网格。TENON 从单幅图像或局部点云出发，在同一潜在表示中联合学习几何与零件归属，并以物体内部的对比目标训练部件嵌入。生成后对嵌入聚类即可分离零件，且可事后调整划分粒度。这种输出可供后续运动学推断使用，但方法本身不识别运动副、关节轴线或自由度。",
+      "llm_title_zh": "TENON：面向组合式三维生成的结构化联合潜在表示",
+      "llm_motivation_cn": "整体网格缺少显式零件身份，不便于分部编辑或开展后续结构分析。",
+      "llm_method_cn": "条件流模型生成联合潜在表示，解码器重建几何并预测逐体素零件嵌入。",
+      "llm_result_cn": "对连续零件嵌入聚类可将生成表面划分为零件，划分粒度可事后选择。",
+      "llm_conclusion_cn": "可分离零件为后续运动学推断提供几何输入，但输出不包含关节关系。",
+      "llm_tags": [
+        "query:cau"
+      ],
+      "matched_query_tag": "query:cau",
+      "matched_query_text": "kinematic structure inference",
+      "matched_requirement_id": "req-3",
+      "selection_source": "fresh_fetch",
+      "quick_tier": "7"
+    },
+    {
+      "id": "2611.41809v1",
+      "source": "arxiv",
+      "title": "FormalGen: Agentic formalization and verification of physical mechanisms for compositional design",
+      "abstract": "Artificial intelligence (AI) is undergoing a transition from open-ended to formal mathematical reasoning. Can a similar transition be achieved in the physical sciences, where discovery also requires constructing, composing and testing representations of physical reality? Here we introduce FormalGen, a multi-agent framework that brings this paradigm to physics-driven design, applied to multiscale materials. Agents formalize published mechanisms as category-theoretic models, propose mutations with genetic operators, and use Lean to check behavioral claims before finite-element testing. In one mutation, agents couple sunflower phototropism to bamboo graded-wall mechanics through bending-induced fiber reorientation. The model predicts a 2.46-fold increase in flexural rigidity, and simulations yield 2.45-fold between prescribed orientations. Ranking by interface and domain compatibility finds 100 verified connections with 97% fewer candidates than connectivity-based ranking. From 8 to 32 mechanisms, proofs of individual laws increase fourfold while two-mechanism chains certified by proof reuse increase 27-fold, a basis for cumulative discovery.",
+      "authors": [
+        "Lee Marom",
+        "Markus J. Buehler"
+      ],
+      "primary_category": "cs.AI",
+      "categories": [
+        "cs.AI",
+        "cond-mat.mtrl-sci",
+        "cs.LO"
+      ],
+      "published": "2026-11-30T18:24:26+00:00",
+      "link": "https://arxiv.org/pdf/2611.41809v1",
+      "tags": [
+        "keyword:cad-agents",
+        "keyword:cau",
+        "keyword:mgr",
+        "keyword:ms",
+        "query:cau",
+        "query:mgr",
+        "query:ms"
+      ],
+      "llm_score": 6.0,
+      "llm_evidence_en": "Composes and verifies physical designs with reusable formal models, but targets materials rather than linkages",
+      "llm_evidence_cn": "用可复用形式模型组合并验证物理设计，但对象是材料而非机械连杆",
+      "llm_evidence": "用可复用形式模型组合并验证物理设计，但对象是材料而非机械连杆",
+      "canonical_evidence": "用可复用形式模型组合并验证物理设计，但对象是材料而非机械连杆",
+      "llm_tldr_en": "FormalGen uses agents to encode material mechanisms as composable formal models, mutate them, and check behavioral claims in Lean before finite-element testing.",
+      "llm_tldr_cn": "物理设计不仅要提出候选方案，还要把已有机理表示成可组合的模型，并检验组合后是否满足预期行为。FormalGen 让多个智能体将文献机理形式化为范畴论模型，以遗传算子提出变异，再在有限元测试前检查行为命题。摘要示例通过弯曲诱导的纤维重排，将向日葵向光性与竹材梯度壁力学相结合。该流程可为可验证的组合设计提供参考，但未展示可编辑的连杆装配或闭链运动校验。",
+      "llm_tldr": "物理设计不仅要提出候选方案，还要把已有机理表示成可组合的模型，并检验组合后是否满足预期行为。FormalGen 让多个智能体将文献机理形式化为范畴论模型，以遗传算子提出变异，再在有限元测试前检查行为命题。摘要示例通过弯曲诱导的纤维重排，将向日葵向光性与竹材梯度壁力学相结合。该流程可为可验证的组合设计提供参考，但未展示可编辑的连杆装配或闭链运动校验。",
+      "llm_title_zh": "FormalGen：面向组合设计的物理机理智能体形式化与验证",
+      "llm_motivation_cn": "物理设计缺少将已有机理转化为可组合表示、并在仿真前检查预期行为的统一流程。",
+      "llm_method_cn": "多个智能体用范畴论编码文献机理，以遗传算子生成变异，并在有限元测试前形式化检查行为命题。",
+      "llm_result_cn": "摘要给出一项组合变异示例：借助弯曲诱导的纤维重排，将向日葵向光性与竹材梯度壁力学结合。",
+      "llm_conclusion_cn": "形式化组合与验证流程对机构设计有借鉴价值，但文中应用于多尺度材料，而非运动连杆装配。",
+      "llm_tags": [
+        "query:ms:composite"
+      ],
+      "matched_query_tag": "query:ms:composite",
+      "matched_query_text": "Papers central to 功能驱动的机构综合与可验证 CAD 生成：从功能或运动要求生成可编辑装配，并验证闭链、行程和干涉。, especially work that connects or combines: mechanism synthesis; kinematic synthesis; parametric CAD assembly generation; closed-chain kinematics; Synthesize editable parametric CAD assemblies or mechanical linkages from functional or motion requirements using reusable modules.; Verify generated mechanisms through closed-loop kinematics, motion range and collision or interference checks..",
+      "matched_requirement_id": "req-composite-ms",
+      "selection_source": "fresh_fetch",
+      "quick_tier": "6"
+    },
+    {
+      "id": "2612.03734v1",
+      "source": "arxiv",
+      "title": "Splagent: 3DGS-Guided Agentic Discovery and Reconstruction of Compositional Indoor Scenes",
+      "abstract": "Object-level reconstruction allows individual objects in an indoor scene to be edited and manipulated independently. Yet existing methods often miss objects that are visible in the input images, particularly small objects that appear in only a few views. We present Splagent, an agentic framework that uses a shared 3D Gaussian Splatting (3DGS) scene to reconstruct indoor environments as collections of compositional assets. Its vision-language agents search calibrated images for objects, using full-resolution close-ups to help identify small instances. They use the scene geometry to associate detections across views and reconcile them with a scene-level layout inventory. The resulting inventory links each object to its supporting observations and a measured 3D bounding box, guiding procedural construction and mesh generation. When a generated asset fails verification against the source observations, the framework can revisit the same Gaussian scene to adjust its placement, remeasure its box, or render alternative views for regeneration. On ScanNet++ and our captured indoor scenes, Splagent outperforms the evaluated multi-view baselines in both overall and small-object recovery. The full pipeline also produces more accurate reconstruction geometry. In transfer experiments, replacing native proposals with the measured inventory improves foreground reconstruction for some backends.",
+      "authors": [
+        "Xuqian Ren",
+        "Hao Li",
+        "Yalun Dai",
+        "Fangzhou Hong",
+        "Zhaoxi Chen",
+        "Kim-Hui Yap",
+        "Juho Kannala",
+        "Minye Wu",
+        "Ziwei Liu"
+      ],
+      "primary_category": "cs.CV",
+      "categories": [
+        "cs.CV"
+      ],
+      "published": "2026-12-02T12:29:08+00:00",
+      "link": "https://arxiv.org/pdf/2612.03734v1",
+      "tags": [
+        "keyword:cad-agents",
+        "keyword:cau",
+        "keyword:mgr",
+        "keyword:ms",
+        "query:cad-agents",
+        "query:cau",
+        "query:mgr",
+        "query:ms"
+      ],
+      "llm_score": 8.0,
+      "llm_evidence_en": "Vision-language agents use shared 3D geometry to reconstruct editable object-level scene assets",
+      "llm_evidence_cn": "视觉语言代理借助共享三维几何重建可独立编辑的对象资产",
+      "llm_evidence": "视觉语言代理借助共享三维几何重建可独立编辑的对象资产",
+      "canonical_evidence": "视觉语言代理借助共享三维几何重建可独立编辑的对象资产",
+      "llm_tldr_en": "Splagent uses vision-language agents and a shared 3D Gaussian splatting scene to find objects across calibrated views and reconstruct an indoor scene as separately editable assets.",
+      "llm_tldr_cn": "室内场景重建容易遗漏只在少数视角中出现的小物体，也不利于逐对象编辑。该框架以共享的三维高斯泼溅场景为几何参照，让视觉语言代理检索已标定图像，并用原分辨率局部视图查找细小实例。系统通过三维几何关联跨视角检测并与场景清单核对，将对象组织为可独立编辑的资产。摘要片段未给出召回率；其建模目标是从观测重建场景，而非按指令从头生成或迭代编辑。",
+      "llm_tldr": "室内场景重建容易遗漏只在少数视角中出现的小物体，也不利于逐对象编辑。该框架以共享的三维高斯泼溅场景为几何参照，让视觉语言代理检索已标定图像，并用原分辨率局部视图查找细小实例。系统通过三维几何关联跨视角检测并与场景清单核对，将对象组织为可独立编辑的资产。摘要片段未给出召回率；其建模目标是从观测重建场景，而非按指令从头生成或迭代编辑。",
+      "llm_title_zh": "Splagent：三维高斯泼溅引导的组合式室内场景智能体发现与重建",
+      "llm_motivation_cn": "现有对象级室内重建容易遗漏只在少数视角中出现的小物体，导致后续可独立编辑的对象不完整。",
+      "llm_method_cn": "视觉语言代理查看已标定图像及高分辨率局部视图，借助共享三维场景几何匹配和核对对象。",
+      "llm_result_cn": "系统形成与多视角观测关联的对象清单，并将室内场景重建为可独立编辑的对象级资产。",
+      "llm_conclusion_cn": "这是几何引导的三维重建代理，可为资产建模提供参考，但不涉及指令驱动的从头生成。",
+      "llm_tags": [
+        "query:cad-agents"
+      ],
+      "matched_query_tag": "query:cad-agents",
+      "matched_query_text": "agentic 3D modeling",
+      "matched_requirement_id": "req-19",
+      "selection_source": "fresh_fetch",
+      "quick_tier": "8plus"
+    },
+    {
+      "id": "2612.02439v1",
+      "source": "arxiv",
+      "title": "Agent2Figure: Evidence-Grounded Scientific Figure Generation via Geometry Compilation to Editable Vectors",
+      "abstract": "Automatically generating scientific method figures requires both content faithfulness and geometric correctness. Existing approaches fall into two families: one directly produces non-editable raster images, while the other generates vector code but asks the model to predict absolute coordinates, which is where layout errors originate and where they are hardest to repair automatically. We propose Agent2Figure, which reformulates method-figure generation as a compilation process that separates semantic decisions from geometric solving. A language model first produces FigureSpec, a typed, evidence-grounded intermediate representation that describes visual elements, semantic relations, grouping constraints, and their source text in the paper, but contains no coordinates. A deterministic geometry compiler then solves all element positions, connection anchors, and orthogonal paths, so that alignment, non-overlap, and port-to-port connection hold by construction for every object it constrains and every relation FigureSpec declares. A geometry checker and a vision-language reviewer diagnose residual issues, after which the system patches FigureSpec and recompiles rather than editing the final image. On PaperBananaBench (292 samples), Agent2Figure reaches an overall score of 63.9 against 57.4 for PaperBanana under the same judge, on a scale where the author's own figure is 50 by construction, and lowers the alignment, non-orthogonality, and connector-crossing error rates to 3.4%, 7.2%, and 1.7%.",
+      "authors": [
+        "Guian Fang",
+        "Mengsha Liu",
+        "Mike Zheng Shou"
+      ],
+      "primary_category": "cs.CV",
+      "categories": [
+        "cs.CV"
+      ],
+      "published": "2026-12-01T18:59:02+00:00",
+      "link": "https://arxiv.org/pdf/2612.02439v1",
+      "tags": [
+        "keyword:cad-agents",
+        "keyword:cau",
+        "keyword:mgr",
+        "keyword:ms",
+        "query:cad-agents",
+        "query:cau",
+        "query:mgr",
+        "query:ms"
+      ],
+      "llm_score": 7.0,
+      "llm_evidence_en": "Language-generated typed constraints compiled by a geometry solver into editable 2D outputs",
+      "llm_evidence_cn": "将语言模型生成的带类型约束交给几何求解器，生成可编辑二维输出",
+      "llm_evidence": "将语言模型生成的带类型约束交给几何求解器，生成可编辑二维输出",
+      "canonical_evidence": "将语言模型生成的带类型约束交给几何求解器，生成可编辑二维输出",
+      "llm_tldr_en": "Agent2Figure addresses brittle coordinate prediction by having an LLM specify typed elements, relations, and constraints for a geometry compiler to turn into editable scientific figures.",
+      "llm_tldr_cn": "自动生成科研方法图时，栅格输出难以编辑，而直接让语言模型预测矢量图的绝对坐标容易产生难以自动修复的排版错误。Agent2Figure把语义决策与几何求解分离：语言模型生成带类型和证据依据的中间表示，描述图元、语义关系和分组约束，再将其编译为可编辑的矢量图。摘要片段未报告正确率或布局质量的对照结果。尽管目标是二维图形，其约束表示与几何编译方式可迁移到参数化建模流程。",
+      "llm_tldr": "自动生成科研方法图时，栅格输出难以编辑，而直接让语言模型预测矢量图的绝对坐标容易产生难以自动修复的排版错误。Agent2Figure把语义决策与几何求解分离：语言模型生成带类型和证据依据的中间表示，描述图元、语义关系和分组约束，再将其编译为可编辑的矢量图。摘要片段未报告正确率或布局质量的对照结果。尽管目标是二维图形，其约束表示与几何编译方式可迁移到参数化建模流程。",
+      "llm_title_zh": "Agent2Figure：通过几何编译生成有证据依据的可编辑科研矢量图",
+      "llm_motivation_cn": "科研图既要忠实表达内容又要满足几何约束，而直接预测绝对坐标容易产生难以自动修复的布局错误。",
+      "llm_method_cn": "让语言模型输出带类型的中间表示，描述图元、关系及分组约束，再把几何计算交给编译流程。",
+      "llm_result_cn": "框架将结构化的语义规格转换为可编辑矢量图；所给摘要未报告内容忠实度或布局质量的量化指标。",
+      "llm_conclusion_cn": "将语义规划和几何求解分开可启发参数化建模，但该论文并未验证三维CAD生成或修复。",
+      "llm_tags": [
+        "query:cad-agents"
+      ],
+      "matched_query_tag": "query:cad-agents",
+      "matched_query_text": "Find tool using language or multimodal agents that plan, generate, execute, and repair parametric CAD models or CAD code using geometry or execution feedback.",
+      "matched_requirement_id": "req-25",
+      "selection_source": "fresh_fetch",
+      "quick_tier": "7"
+    },
+    {
+      "id": "2612.00846v1",
+      "source": "arxiv",
+      "title": "ORCAs: Orchestrated Coding Agents for Scalable Demonstration Generation via Planning Program Synthesis",
+      "abstract": "Generalist robot policies require large, diverse datasets, but collecting real-world demonstrations that cover many tasks and environments is costly. Simulation complements real-world collection through parallel execution and automatic resets. Producing successful demonstrations in simulation still requires task experts, which existing pipelines obtain from source demonstrations or manually written task programs. We present ORCAS (Orchestrated Coding Agents), a framework that constructs reusable task and motion planning (TAMP) experts from language instructions and privileged simulator state without source demonstrations. Coding agents inspect scene geometry, consult documentation, and use planning and execution tools to develop and repair each expert's task model, predicate tests, motion samplers, and trajectory checker. Archived code supports program authoring for new tasks, while validated programs generate demonstrations without further coding-model calls. ORCAS achieves 92.7% mean program success on LIBERO-PRO and higher success than CaP-Agent0 and RATs on four deformable manipulation and assembly tasks. Archive reuse improves final task coverage under both position and task perturbations with a fixed token budget. In a simulation reconstructed from a real-world workspace, ORCAS generates 1,000 demonstrations per task end to end in 110 min on average. Policies trained on the generated demonstrations achieve a mean success rate of 85% across two real-world manipulation tasks.",
+      "authors": [
+        "Makoto Sato",
+        "Nobuaki Fukuchi",
+        "Kei Kase"
+      ],
+      "primary_category": "cs.RO",
+      "categories": [
+        "cs.RO"
+      ],
+      "published": "2026-12-01T03:31:39+00:00",
+      "link": "https://arxiv.org/pdf/2612.00846v1",
+      "tags": [
+        "keyword:cad-agents",
+        "keyword:cau",
+        "keyword:mgr",
+        "keyword:ms",
+        "query:cad-agents",
+        "query:ms"
+      ],
+      "llm_score": 6.0,
+      "llm_evidence_en": "Geometry inspection and planning-tool execution support agentic code synthesis, though the output is not CAD",
+      "llm_evidence_cn": "智能体结合几何检查和规划执行来生成程序，但产物不是计算机辅助设计模型",
+      "llm_evidence": "智能体结合几何检查和规划执行来生成程序，但产物不是计算机辅助设计模型",
+      "canonical_evidence": "智能体结合几何检查和规划执行来生成程序，但产物不是计算机辅助设计模型",
+      "llm_tldr_en": "ORCAs creates reusable task-and-motion planning programs from language and simulator state by having coding agents inspect geometry, consult documentation, and run planning tools.",
+      "llm_tldr_cn": "仿真可批量生成机器人示范，但传统流程依赖人工编写任务程序，或依赖已有示范。ORCAs 让编程智能体读取语言指令与仿真器状态，检查场景几何、查阅文档并调用规划与执行工具，合成可复用的任务与运动规划程序。该流程无需源示范即可构建规划专家，摘要片段未给出示范生成的成功率。其几何检查和工具调用方式可供建模智能体借鉴，但输出是机器人规划代码，而不是参数化几何。",
+      "llm_tldr": "仿真可批量生成机器人示范，但传统流程依赖人工编写任务程序，或依赖已有示范。ORCAs 让编程智能体读取语言指令与仿真器状态，检查场景几何、查阅文档并调用规划与执行工具，合成可复用的任务与运动规划程序。该流程无需源示范即可构建规划专家，摘要片段未给出示范生成的成功率。其几何检查和工具调用方式可供建模智能体借鉴，但输出是机器人规划代码，而不是参数化几何。",
+      "llm_title_zh": "ORCAs：通过规划程序合成实现规模化示范生成的协同编程智能体",
+      "llm_motivation_cn": "大规模机器人示范难以收集，而仿真示范通常仍依赖专家手写任务程序或已有示范。",
+      "llm_method_cn": "编程智能体读取语言指令和仿真状态，检查几何、查阅文档，并调用规划与执行工具。",
+      "llm_result_cn": "框架无需源示范即可构建可复用的任务与运动规划程序，摘要片段未报告生成成功率。",
+      "llm_conclusion_cn": "几何检查与工具执行的组合可供建模智能体借鉴，但该系统不生成或修复参数化模型。",
+      "llm_tags": [
+        "query:cad-agents"
+      ],
+      "matched_query_tag": "query:cad-agents",
+      "matched_query_text": "Find tool using language or multimodal agents that plan, generate, execute, and repair parametric CAD models or CAD code using geometry or execution feedback.",
+      "matched_requirement_id": "req-25",
+      "selection_source": "fresh_fetch",
+      "quick_tier": "6"
+    },
+    {
+      "id": "2612.04156v1",
+      "source": "arxiv",
+      "title": "SimSure: Towards Behavior Guarantees for Interactive 3D Assets",
+      "abstract": "Large 3D datasets have transformed 3D vision and graphics, making it possible to train models that produce assets with high visual fidelity. However, visually convincing assets can fail under simulated interaction: a cabinet may tip over when its door is pulled, or its door may swing open by itself. We present SimSure, a method that tests how 3D assets behave in simulation and automatically refines those that fail. At its core is a behavior specification that defines the properties and interactions an asset must support, such as a stable rest pose and joints that stay shut at rest but open under a plausible force. Each failed test triggers a targeted refinement of the asset's joints, colliders, rest pose, or mass. Across eight public 3D datasets totaling 145K assets, only 36% pass simulation verification. Sim-Sure raises this to 80%, with large gains even on datasets released as simulation-ready, and yields SimSure-100K, a dataset of 100K verified assets, each with joints, masses, materials, colliders, and an interaction profile. We show its value in two applications. An image-to-3D model trained on SimSure-100K generates articulated assets with joints, colliders, and per-part masses and materials. It roughly doubles the joint accuracy of the best prior method, and many more of its assets pass our tests with the colliders it predicts. Moreover, for robot task generation, selecting assets by their interaction profiles greatly improves the success rate of trained policies.",
+      "authors": [
+        "Snehal Jauhri",
+        "Katharina Schmid",
+        "Matthias Nießner",
+        "Angela Dai"
+      ],
+      "primary_category": "cs.CV",
+      "categories": [
+        "cs.CV",
+        "cs.GR",
+        "cs.LG",
+        "cs.RO"
+      ],
+      "published": "2026-12-02T16:51:41+00:00",
+      "link": "https://arxiv.org/pdf/2612.04156v1",
+      "tags": [
+        "keyword:cad-agents",
+        "keyword:cau",
+        "keyword:mgr",
+        "keyword:ms",
+        "query:cad-agents",
+        "query:cau",
+        "query:mgr",
+        "query:ms"
+      ],
+      "llm_score": 8.0,
+      "llm_evidence_en": "Simulation-based behavior checks trigger targeted repairs to joints, colliders, rest poses, and mass.",
+      "llm_evidence_cn": "用仿真检验交互行为，失败后针对性修正关节、碰撞体、静止姿态与质量。",
+      "llm_evidence": "用仿真检验交互行为，失败后针对性修正关节、碰撞体、静止姿态与质量。",
+      "canonical_evidence": "用仿真检验交互行为，失败后针对性修正关节、碰撞体、静止姿态与质量。",
+      "llm_tldr_en": "SimSure tests whether interactive 3D assets meet specified behaviors in simulation and uses failed checks to refine their joints, colliders, rest poses, or mass rather than relying on visual fidelity.",
+      "llm_tldr_cn": "外观逼真的三维资产不一定能在仿真中正常交互，例如拉开柜门可能使柜体倾倒，门也可能在无人施力时自行打开。该方法把静置稳定和合理施力下可开启等要求写成可执行的行为检查，按测试失败类型修正关节、碰撞体、静止姿态或质量。研究覆盖八个公共三维数据集、共约十四万五千个资产。它将交互行为纳入了可自动检查和修复的流程，但所给摘要未报告闭链验证或定量修复效果。",
+      "llm_tldr": "外观逼真的三维资产不一定能在仿真中正常交互，例如拉开柜门可能使柜体倾倒，门也可能在无人施力时自行打开。该方法把静置稳定和合理施力下可开启等要求写成可执行的行为检查，按测试失败类型修正关节、碰撞体、静止姿态或质量。研究覆盖八个公共三维数据集、共约十四万五千个资产。它将交互行为纳入了可自动检查和修复的流程，但所给摘要未报告闭链验证或定量修复效果。",
+      "llm_title_zh": "SimSure：迈向交互式三维资产的行为保障",
+      "llm_motivation_cn": "仅凭视觉质量无法判断资产在受力后会不会倾倒、关节会不会自行打开，因而需要物理行为检查。",
+      "llm_method_cn": "将预期交互行为写成仿真测试，并根据失败类型定向修整关节、碰撞体、静止姿态或质量。",
+      "llm_result_cn": "研究覆盖八个公共三维数据集、共约十四万五千个资产，所给摘要没有披露具体修复成功率。",
+      "llm_conclusion_cn": "按行为规范执行仿真并定向修复，适用于验证可动资产，但不等同于完整的闭链或行程校验。",
+      "llm_tags": [
+        "query:ms"
+      ],
+      "matched_query_tag": "query:ms",
+      "matched_query_text": "Verify generated mechanisms through closed-loop kinematics, motion range and collision or interference checks.",
+      "matched_requirement_id": "req-18",
+      "selection_source": "fresh_fetch",
+      "quick_tier": "8plus"
+    },
+    {
+      "id": "2612.03086v1",
+      "source": "arxiv",
+      "title": "Batched Robot Collision Checking on a CGLA",
+      "abstract": "This study presents the first implementation and evaluation of batched robot collision checking on a CPU-Grounded Linear Array (CGLA). We implement this processing on an FPGA prototype of IMAX3, a CGLA-based accelerator. The prototype achieves lower latency than FCL, a CPU-based collision-checking library, and a $1.08\\times$ speedup over a custom CPU SIMD implementation using NEON on the Cortex-A72. We also compare a 28 nm ASIC projection of IMAX3 with a custom GPU SIMT implementation using CUDA on the Jetson AGX Orin; the CUDA implementation achieves lower latency and estimated energy consumption. Controlled comparisons of optimizations on the FPGA prototype quantitatively demonstrate the contributions of local-memory data reuse, overlap of transfers and computation, and arithmetic parallelism to accelerating collision checking on a CGLA.",
+      "authors": [
+        "Yoshifumi Munakata",
+        "Yasuhiko Nakashima"
+      ],
+      "primary_category": "cs.AR",
+      "categories": [
+        "cs.AR"
+      ],
+      "published": "2026-12-02T03:47:00+00:00",
+      "link": "https://arxiv.org/pdf/2612.03086v1",
+      "tags": [
+        "keyword:cau",
+        "keyword:mgr",
+        "keyword:ms",
+        "query:ms"
+      ],
+      "llm_score": 7.0,
+      "llm_evidence_en": "Batched collision checking for evaluating interference across mechanism configurations",
+      "llm_evidence_cn": "批量碰撞检测可用于验证机构在多个构型下的干涉",
+      "llm_evidence": "批量碰撞检测可用于验证机构在多个构型下的干涉",
+      "canonical_evidence": "批量碰撞检测可用于验证机构在多个构型下的干涉",
+      "llm_tldr_en": "The IMAX3 FPGA prototype runs batched robot collision checks at lower latency than FCL and 1.08× the speed of an ARM SIMD baseline, providing a component for interference validation.",
+      "llm_tldr_cn": "机构运动验证往往需要在许多构型上重复执行碰撞检测，逐次检查会增加计算开销。该研究在中央处理器支撑的线性阵列架构上实现批量机器人碰撞检测，并评估本地存储复用与传输、计算重叠等优化。现场可编程门阵列原型的延迟低于FCL，速度为定制中央处理器向量实现的1.08倍，但仍慢于所比较的图形处理器实现。该方法可加速干涉验证，但不求解闭链运动或行程。",
+      "llm_tldr": "机构运动验证往往需要在许多构型上重复执行碰撞检测，逐次检查会增加计算开销。该研究在中央处理器支撑的线性阵列架构上实现批量机器人碰撞检测，并评估本地存储复用与传输、计算重叠等优化。现场可编程门阵列原型的延迟低于FCL，速度为定制中央处理器向量实现的1.08倍，但仍慢于所比较的图形处理器实现。该方法可加速干涉验证，但不求解闭链运动或行程。",
+      "llm_title_zh": "基于中央处理器支撑线性阵列的批量机器人碰撞检测",
+      "llm_motivation_cn": "机器人在多种构型下反复进行碰撞检测具有较高开销，适合通过批处理和专用架构降低延迟。",
+      "llm_method_cn": "在IMAX3原型上实现批量碰撞检测，并通过受控比较分析本地数据复用与传输和计算重叠的贡献。",
+      "llm_result_cn": "原型延迟低于FCL，速度为定制中央处理器向量实现的1.08倍；所比较的图形处理器实现延迟更低。",
+      "llm_conclusion_cn": "该实现可为生成机构提供批量干涉检查组件，但仍需结合运动学求解才能验证闭环和行程。",
+      "llm_tags": [
+        "query:ms"
+      ],
+      "matched_query_tag": "query:ms",
+      "matched_query_text": "Verify generated mechanisms through closed-loop kinematics, motion range and collision or interference checks.",
+      "matched_requirement_id": "req-18",
+      "selection_source": "fresh_fetch",
+      "quick_tier": "7"
+    }
+  ]
+}

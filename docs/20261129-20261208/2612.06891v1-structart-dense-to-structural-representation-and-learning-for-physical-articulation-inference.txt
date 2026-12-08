@@ -1,0 +1,2026 @@
+StructArt: Dense-to-Structural Representation and Learning for
+Physical Articulation Inference
+Haiyan Sun1∗
+Dan Wang2∗
+Xinrui Cui1
+1University of North Texas
+2University of Arizona
+Figure 1. StructArt infers explicit articulation from reconstructed Gaussian geometry. From part-aware Gaussian reconstructions of
+two observed states, translation-only and rigid hypotheses compete to determine whether rotational freedom is necessary; the selected mo-
+tion is then instantiated as an explicit prismatic or revolute joint. Qualitative comparisons (top right) and quantitative results on Articulate-
+100 (bottom) demonstrate substantially improved joint-axis and geometric accuracy over Gaussian-based baselines.
+Abstract
+Articulated object reconstruction recovers part geometry
+and the kinematic structure governing motion from multi-
+view observations.
+Although 3D Gaussian Splatting re-
+constructs high fidelity geometry, its independently opti-
+mized, nonuniform primitives lack stable cross-state iden-
+tities, whereas an entire rigid part follows a single motion
+governed by only a few parameters. We present StructArt,
+a dense-to-structural framework for physical articulation
+inference from two-state multi-view RGB-D observations.
+StructArt decouples dense Gaussian reconstruction from
+compact structural motion reasoning: principal-structure
+matching establishes cross-state pseudo-correspondences,
+while competing rigid and translation-only hypotheses de-
+termine whether rotational freedom is physically necessary.
+Type-specific cues then initialize explicit joint models: a
+*Equal contribution.
+line-like low-motion support near the part-base boundary
+initializes the revolute axis point and direction, whereas
+consensus cross-state displacement initializes the prismatic
+translation direction and magnitude. These parameters are
+further refined through bidirectional Gaussian and render-
+ing consistency with geometry fixed. Across four bench-
+marks, StructArt substantially improves movable-part ge-
+ometry and articulation estimation in large-scale and multi-
+part settings, and achieves 98.95% joint-type prediction ac-
+curacy on Articulate-100.
+1. Introduction
+Articulated objects are ubiquitous in human environments
+and are central to robotic manipulation [3, 15, 16, 28, 30],
+simulation [22, 29], and digital-twin applications [7, 25].
+Reconstructing an articulated object requires recovering not
+only its part-level geometry but also the kinematic structure
+that governs how its parts move. Given multi-view observa-
+1
+arXiv:2612.06891v1  [cs.CV]  4 Dec 2026
+
+
+tions of an object in different states, the task is therefore to
+infer a decomposition into rigid parts and estimate, for each
+movable part, its joint type and kinematic parameters. 3D
+Gaussian Splatting (3DGS) [9] is an attractive foundation
+because its explicit primitives and efficient differentiable
+rasterization enable high-quality multi-view reconstruction.
+However, articulated reconstruction must additionally asso-
+ciate parts across states and recover physically valid joint
+models.
+Recent Gaussian-based methods jointly optimize object
+geometry, Gaussian-level part assignments, and kinematic
+variables through differentiable rendering [10, 14, 20, 26,
+31]. When motion is encoded as a free rigid transforma-
+tion, its physical decomposition requires a joint-type prior.
+ArtGS [14] estimates this prior through a warm-up strategy
+and rotation-magnitude thresholding, yet prediction errors
+remain. Coupling part assignments with kinematics allows
+geometry, segmentation, and motion errors to compensate,
+making optimization prone to poor local optima [12]. The
+root cause is a mismatch between dense Gaussian geometry
+and low-dimensional articulated motion. Independently re-
+constructed states contain unordered, nonuniform Gaussian
+primitives that vary in count, density, and visibility; their
+identities, assignments, and motion estimates are therefore
+sensitive to densification, partial observations, and segmen-
+tation noise. In contrast, all samples of a rigid part share a
+motion governed by a few variables. Treating dense prim-
+itives as independent articulation evidence thus introduces
+redundant freedom and can turn reconstruction noise into
+spurious rotation, translation, or axis drift.
+Our key observation is that discriminative motion in-
+formation concentrates in a few characteristic geometric
+structures.
+A rigid part’s intrinsic principal structure re-
+mains stable across pose changes, enabling compact struc-
+tural keypoints to be matched without Gaussian identity.
+Their displacements are likewise constrained: prismatic ar-
+ticulation produces a nearly uniform field along one direc-
+tion, whereas revolute articulation produces spatially vary-
+ing displacements and a line-like low-motion structure near
+the part-base boundary. So the key challenge is to recover
+the compact structure shared by all Gaussians of the same
+rigid part, on which motion can be estimated reliably.
+Based on this observation, we propose StructArt, which
+abstracts dense Gaussian geometry into a compact struc-
+tural representation for articulation reasoning. As illustrated
+in Fig. 2, we independently reconstruct and freeze part-
+aware Gaussians at both states, then abstract each part into
+a principal-frame structural representation for cross-state
+matching. Competing unconstrained rigid and translation-
+only hypotheses determine whether rotational freedom is
+required, thereby identifying the joint type. Conditioned
+on this type, StructArt constructs an explicit joint model
+with type-specific initialization: a line-like low-motion sup-
+port near the part-base boundary initializes the revolute axis
+point and direction, after which geometric alignment esti-
+mates the rotation angle, whereas a consensus displacement
+initializes the prismatic direction and magnitude. Finally,
+with the dense geometry fixed, we refine only the joint pa-
+rameters through bidirectional cross-state Gaussian geome-
+try and feature consistency together with multi-view RGB-
+D rendering consistency. This separation prevents recon-
+struction variables from compensating for kinematic errors.
+Our contributions are as follows:
+• We introduce a dense-to-structural formulation that re-
+tains part-aware Gaussians for detailed reconstruction
+while transferring articulation reasoning to compact
+structures, thereby limiting redundant degrees of freedom
+and geometry-motion compensation.
+• We
+construct
+cross-state
+pseudo-correspondences
+through principal-structure canonicalization and intro-
+duce competing unconstrained rigid and translation-only
+hypotheses to determine whether rotational freedom is
+necessary, enabling robust joint-type prediction.
+• We construct explicit, type-specific joint models initial-
+ized from characteristic motion patterns. With geometry
+fixed, we optimize only the joint parameters through bidi-
+rectional Gaussian and rendering consistency.
+• Extensive experiments across four benchmarks show con-
+sistent gains in geometry reconstruction and kinematic es-
+timation, while controlled ablations validate the effective-
+ness of each component.
+2. Related Work
+2.1. Articulated Object Geometry Reconstruction
+Implicit neural approaches represent 3D geometry as con-
+tinuous SDF, occupancy, or radiance fields [18, 21, 23–
+25].
+Learned methods such as A-SDF [17], Ditto [7],
+CARTO [6], and CLA-NeRF [23] encode object shape and
+articulation through data-driven priors.
+Instance-specific
+methods instead optimize neural fields directly from obser-
+vations: PARIS [13] and Articulate-Your-NeRF [2] couple
+implicit geometry reconstruction with articulation estima-
+tion, while DTA [25] first reconstructs the observed states
+independently and subsequently associates them through
+cross-state correspondences.
+The explicit representation and efficient rendering of
+3D Gaussian Splatting [9] have motivated recent advances
+in 4D reconstruction [8, 11, 27].
+Building on these ad-
+vances, ArtGS [14] and ArticulatedGS [4] recover canon-
+ical Gaussian geometry with part-level dynamics, whereas
+GaussianArt [20] jointly learns soft part affiliations and mo-
+tion bases. Part2GS [31] introduces part-aware embeddings
+and physical constraints, REArtGS++ [26] employs planar
+Gaussians with geometric regularization, and ArtMesh [32]
+replaces unstructured primitives with connected part-aware
+2
+
+
+meshes. These methods largely reason about articulation
+within the dense reconstruction representation. In contrast,
+StructArt preserves state-wise geometry with dense Gaus-
+sians but transfers motion inference to a compact structural
+representation.
+2.2. Articulation Modeling and Estimation
+A prevalent line of instance-specific methods represents ar-
+ticulation implicitly in transformation space, optimizing a
+rigid transformation or an equivalent dual-quaternion rep-
+resentation to describe motion across observed states [14,
+20, 25, 31]. In these formulations, physical joint attributes
+are not optimized as independent variables, but are instead
+inferred or decomposed from the recovered motion when
+required. PARIS [13] jointly learns neural fields and ar-
+ticulation, whereas ArtGS [14], GaussianArt [20], Articu-
+latedGS [4], Part2GS [31], REArtGS++ [26], and ScrewS-
+plat [10] jointly or progressively optimize Gaussian geom-
+etry, part decomposition, and motion variables. Such cou-
+pling can admit compensating solutions in which errors in
+geometry or segmentation are absorbed by inaccurate mo-
+tion estimates, and vice versa. ArtMesh alleviates this am-
+biguity by fixing the reconstructed meshes during bidirec-
+tional motion refinement [32]. We instead model articula-
+tion directly in physical joint space, using explicit revolute
+or prismatic parameters initialized from compact structural
+features. We then refine only these kinematic variables with
+bidirectional Gaussian-level and rendering consistency. By
+separating reconstruction from articulation estimation, our
+formulation limits geometry-motion compensation and sup-
+ports more accurate recovery of both object geometry and
+kinematics.
+3. Method
+3.1. Framework Overview
+Given multi-view RGB-D observations of an articulated ob-
+ject in two states, our goal is to recover its part-level geom-
+etry together with an explicit kinematic model. For each
+movable part, we infer the type of its associated joint as ei-
+ther revolute or prismatic and estimate the corresponding
+kinematic parameters: the axis direction, axis point, and ro-
+tation angle for a revolute joint, or the translation direction
+and displacement for a prismatic joint.
+Unlike existing Gaussian-based approaches, where ar-
+ticulation estimation is performed directly on or jointly
+optimized with dense Gaussian primitives [14, 20, 26], a
+strategy that can be susceptible to poor local optima when
+reconstruction and articulation are jointly optimized [12],
+StructArt adopts distinct representations for geometry re-
+construction and articulation. As shown in Fig. 2, dense
+part-aware Gaussians preserve the detailed appearance and
+geometry of each state, while a principal-frame structural
+representation captures the intrinsic part organization and
+provides compact structural evidence for cross-state motion
+estimation. Based on this structural representation, we first
+obtain a coarse articulation estimate for each movable part,
+including its associated joint type and kinematic parame-
+ters. These estimates are then used to initialize an explicit
+joint model, which is further refined through a bidirectional
+consistency objective.
+3.2. Part-Aware Gaussian Geometry
+We independently reconstruct each observed state as a
+dense 3D Gaussian model using multi-view RGB-D obser-
+vations. The Gaussian geometry and appearance are opti-
+mized by
+Lrender = λL1LI + λSSIMLD-SSIM + λD∥bD −D∥1, (1)
+where LI = ∥bI −I∥1 and LD-SSIM = 1 −SSIM(bI, I) mea-
+sure photometric and structural image agreement [9], while
+the final term constrains rendered depth. Here, (bI, bD) and
+(I, D) denote the rendered and observed RGB-D pairs, re-
+spectively. This supervision establishes the dense state-wise
+geometry used for subsequent part-aware modeling.
+Following GaussianArt [20], we fine-tune SAM2 [19]
+for articulated part segmentation to generate multi-view
+part masks M. We associate each Gaussian with a part-
+assignment vector wi ∈[0, 1]K, where wi,k denotes its
+probability of belonging to part k and P
+k wi,k = 1. Ras-
+terizing these weights produces a per-pixel part distribu-
+tion c
+M, which is supervised by the generated part masks
+through cross-entropy:
+Lmask = −1
+|Ω|
+X
+q∈Ω
+K
+X
+k=1
+Mk(q) log c
+Mk(q),
+(2)
+where Ωdenotes the set of valid image pixels q. Rendering
+and mask supervision are combined as L = Lrender+Lmask
+to jointly refine the Gaussian representation and its part as-
+signments. The resulting state-wise part-aware Gaussian
+models are then frozen for subsequent cross-state structural
+analysis.
+3.3. Dense-to-Structural Representation for Artic-
+ulation Inference
+Given the reconstructed dense part-aware Gaussian repre-
+sentations of the two observed states (Sec. 3.2), we infer
+the cross-state articulation from compact part-level struc-
+tural representations rather than directly reasoning over
+individual Gaussian primitives.
+Since direct cross-state
+matching is unreliable under large articulation and uncon-
+strained rigid fitting may introduce spurious rotation, we
+match the principal-frame structural representations of each
+part across states to establish pseudo-correspondences in a
+3
+
+
+(e) Bidirectional Consistency Optimization
+ℒ𝑟𝑒𝑛𝑑𝑒𝑟
+0→1
+ℒ𝑟𝑒𝑛𝑑𝑒𝑟
+1→0
+ℒg𝑎𝑢𝑠
+0→1 = ℒ𝑔𝑒𝑜
+0→1 + ℒ𝑓𝑒𝑎𝑡
+0→1
+ℒ𝑔𝑎𝑢𝑠
+1→0 = ℒ𝑔𝑒𝑜
+1→0 + ℒ𝑓𝑒𝑎𝑡
+1→0
+Gaussian feature interpolation
+ℒ𝑓𝑒𝑎𝑡
+0→1
+ℒ𝑓𝑒𝑎𝑡
+1→0
+State 0
+State 1
+(c) Joint Type Prediction via Competing Hypotheses
+State 0
+Translation Fit
+Rigid Fit
+State 0
+State 1
+Translation Fit
+Rigid Fit
+VS
+VS
+Is rotation 
+necessary?
+No
+Yes
+(d) Explicit Articulation 
+Modeling
+𝑅𝑒𝑣𝑜𝑙𝑢𝑡𝑒: 𝑇(𝑥)
+= 𝑅(𝑑, 𝜃)(𝑥−𝑝) + 𝑝
+𝜃
+(𝑝, 𝑑)
+𝑃𝑟𝑖𝑠𝑚𝑎𝑡𝑖𝑐:
+𝑇𝑥= 𝑥+ 𝑠𝑢
+(𝑢, 𝑠)
+ℒ= ℒ𝑟𝑒𝑛𝑑𝑒𝑟+ ℒ𝑚𝑎𝑠𝑘
+Two-state Multi-view 
+Observations
+(RGB-D + Part Mask)
+(b) Structure-Aware Cross-
+State Correspondence
+(a) Part-aware Gaussian Geometry
+(b-1) Principal-
+axis extraction 
+(b-2) Canonical 
+space alignment 
+(b-3) Pseudo
+matching
+Figure 2. Overview of StructArt. Given multi-view RGB-D observations and part masks at two states, (a) StructArt independently
+reconstructs dense part-aware Gaussian geometry and freezes it as reliable state-wise observations. From these fixed representations, (b)
+principal-frame matching establishes cross-state pseudo-correspondences. These correspondences provide the motion evidence used in (c)
+to compare translation-only and unconstrained rigid hypotheses, thereby determining whether rotational freedom is required. The selected
+joint type and its characteristic structural evidence are then converted in (d) into an initialized explicit prismatic (u, s) or revolute (p, d, θ)
+model. Starting from this structure-guided initialization, (e) optimizes only the physical joint parameters through bidirectional Gaussian
+geometry and feature consistency together with multi-view RGB-D rendering consistency.
+shared canonical space (Sec. 3.3.1). We then use two com-
+peting hypotheses to infer the joint type for subsequent ex-
+plicit kinematic modeling (Sec. 3.3.2).
+3.3.1. Structure-Aware Cross-State Correspondence
+Directly matching individual Gaussians across the two in-
+dependently reconstructed states is unreliable.
+Even for
+the same rigid part, the two states may contain different
+numbers of Gaussians with different locations and sampling
+densities, so an individual Gaussian in one state does not
+necessarily have a well-defined counterpart in the other.
+To resolve this mismatch, we characterize each part by
+the principal structure of its part-level Gaussian geometry.
+As illustrated in Fig. 2(b), the resulting low-dimensional
+representation summarizes thousands of dense primitives
+through three principal axes and their spatial extents, pro-
+viding a shared canonical space in which reliable cross-state
+correspondences can be established.
+We apply the following construction independently to
+the two observed states. Let Pk = {µk,i}Nk
+i=1 denote the
+Gaussian centers of part k, with centroid ok =
+1
+Nk
+P
+i µk,i,
+and define eµk,i = µk,i −ok. We obtain its principal frame
+from
+Ck =
+1
+Nk −1
+X
+i
+eµk,ieµT
+k,i = UkΛkUT
+k,
+(3)
+where the columns of Uk define the three principal axes
+and Λk contains their corresponding geometric variances.
+We compute the principal frames independently for the two
+states.
+Since each eigenvector is determined only up to
+sign, and the axis ordering becomes unreliable when two
+variances are close, we resolve these ambiguities by ex-
+haustively evaluating all 48 signed permutations of the tar-
+get axes. Each Gaussian center is then expressed in the
+aligned principal frame and normalized by the spatial extent
+along each axis, yielding a shared canonical representation
+that preserves the part-internal spatial organization across
+states.
+Nearest-neighbor matching is performed in this
+canonical space, and the resulting matches are mapped back
+to the original 3D Gaussian centers to form the pseudo-
+correspondence set Ck.
+3.3.2. Joint Type Prediction via Competing Hypotheses
+Given
+the
+pseudo-correspondence
+set
+Ck
+=
+{(x0
+k,i, x1
+k,i)}Nc
+k
+i=1
+containing
+N c
+k
+matched
+pairs,
+we
+can estimate the cross-state motion of part k using an
+unconstrained rigid alignment.
+However, since the two
+Gaussian representations are reconstructed independently,
+the inferred pseudo-correspondences are inevitably affected
+by reconstruction and matching errors. An unconstrained
+rigid fit may therefore absorb such errors through spurious
+rotational components [1, 33],
+making the estimated
+4
+
+
+rotation itself unreliable evidence for a revolute joint.
+We thus cast joint-type inference as a test of whether the
+observed state change actually requires a rotational degree
+of freedom: if a translation-only model already provides a
+sufficient explanation of the motion, introducing rotation
+is unnecessary. As illustrated in Fig. 2(c), we therefore fit
+two competing motion hypotheses: an unconstrained rigid
+hypothesis ( bRk,btk) and a translation-only hypothesis etk
+with R = I3, where I3 is the 3 × 3 identity matrix.
+Each hypothesis induces a candidate transformation of
+part k. We evaluate how well it explains the observed state
+change by the residual geometric discrepancy
+T h
+k (x) =
+( bRkx + btk,
+h = Rigid,
+x + etk,
+h = Trans,
+CDh
+k = CDρ
+ T h
+k (P0
+k), P1
+k
+
+,
+Gk = CDTrans
+k
+−CDRigid
+k
+,
+(4)
+where T h
+k applies hypothesis h ∈{Rigid, Trans} to all
+source-state Gaussian centers, CDh
+k is the resulting robust
+trimmed Chamfer distance to the target geometry, and ρ is
+the retention ratio. The gap Gk measures the reduction in
+geometric error obtained by allowing rotation. We classify
+the part as revolute only if the rigid model reduces this resid-
+ual beyond a fixed relative margin; otherwise, it is classified
+as prismatic. The inferred type bτk determines the explicit
+parameterization and initialization used in the next stage.
+3.4. Explicit Articulation Modeling
+The decomposed part motion identifies the joint type, but
+fitting its continuous physical parameters remains a cou-
+pled, non-convex problem [5]. In particular, the axis lo-
+cation, direction, and angle of a revolute joint are strongly
+coupled: an inaccurate axis can be partially compensated
+by the rotation angle and its induced translation, produc-
+ing plausible endpoint alignment but an incorrect articu-
+lation model. Such compensation makes random initial-
+ization susceptible to poor local optima during subsequent
+optimization. We therefore re-parameterize the motion ex-
+plicitly within the selected physical joint type, and subse-
+quently initialize its continuous parameters from the recov-
+ered cross-state structure:
+Tk(x) =
+(
+R(dk, θk)(x −pk) + pk,
+bτk = Rev,
+x + skuk,
+bτk = Pri,
+(5)
+where (pk, dk, θk) denote a point on the revolute axis, its
+unit direction, and the rotation angle, respectively, while
+(uk, sk) denote the prismatic direction and displacement.
+Writing either joint transform in rigid form Tk(x) = Rkx+
+tk, a revolute joint has Rk = R(dk, θk) and satisfies the
+zero-pitch constraint
+tk =
+ I3 −R(dk, θk)
+
+pk.
+(6)
+For a prismatic joint, Rk = I3 and the translation is con-
+strained to
+tk = skuk.
+(7)
+The static base uses the identity transformation, and the se-
+lected physical model removes degrees of freedom that are
+inconsistent with the recovered articulation.
+Although the unconstrained rigid hypothesis provides an
+effective coarse estimate of the part-level rotation and trans-
+lation, geometric symmetry can make cross-state structural
+alignment ambiguous and lead to unstable kinematic de-
+composition. To mitigate this ambiguity and improve ro-
+bustness, we initialize the explicit joint parameters using
+joint-type-specific structural cues from the cross-state ge-
+ometry, as illustrated in Fig. 3.
+Revolute joint initialization.
+For a revolute joint, the
+hinge lies near the interface between the movable part
+and the static base and remains nearly stationary across
+states. We identify this part-base boundary directly from the
+source-state part-aware Gaussian geometry and compare it
+with the base-aligned target part to extract a low-motion
+support Hk. Since this support is approximately line-like
+along the hinge, we initialize the revolute axis by
+p(0)
+k
+= center(Hk),
+d(0)
+k
+= eigmax(Cov(Hk)) .
+(8)
+The center and dominant covariance direction of Hk deter-
+mine a point on the axis and its orientation, respectively.
+With this axis fixed, we initialize the rotation angle from
+the state-wise part geometry:
+θ(0)
+k
+= arg
+min
+θ∈[−π,π] CD
+
+Rk,θ(P0
+k), eP1
+k
+
+,
+(9)
+where Rk,θ rotates the source part by θ about the initial-
+ized axis (p(0)
+k , d(0)
+k ), and eP1
+k denotes the target-part ge-
+ometry after base alignment. We first search the full an-
+gular range and then refine the best candidate locally. The
+selected angle minimizes the symmetric Chamfer distance
+between the rotated source part and the target part, yielding
+(p(0)
+k , d(0)
+k , θ(0)
+k ) without requiring pointwise cross-state
+correspondence.
+Prismatic joint initialization.
+For a prismatic joint, the
+cross-state displacements induced over a rigid part concen-
+trate around a common translation. We estimate this part-
+level consensus displacement from Ck and use its direc-
+tion and magnitude to initialize u(0)
+k
+and s(0)
+k , respectively.
+This collective estimate suppresses correspondence noise
+and provides a robust initialization of the shared translation
+direction and magnitude.
+5
+
+
+Prismatic joint (consensus displacement initialization)
+Revolute joint (low motion initialization)
+Cross-state 
+displacements
+Part-base 
+boundary 
+Low-motion 
+hinge axis
+Rotation-angle 
+initialization
+Aggregate 
+displacement vectors
+Direction-magnitude 
+initialization
+Figure 3. Structure-guided initialization of explicit joint pa-
+rameters.
+For a prismatic joint (top), the cross-state pseudo-
+correspondences provide a consensus displacement whose direc-
+tion and magnitude initialize (uk, sk). For a revolute joint (bot-
+tom), the low-motion structure near the part-base boundary initial-
+izes the axis point and direction (pk, dk), after which geometric
+alignment determines the initial rotation angle θk.
+3.5. Bidirectional Consistency Optimization
+To avoid the poor local optima caused by jointly perform-
+ing reconstruction and articulation estimation [12], we keep
+the reconstructed geometry, appearance, and part decom-
+position fixed during optimization and optimize only the
+physical joint parameters shared by all Gaussians of the
+corresponding rigid part. Following the bidirectional con-
+sistency design of ArtMesh [32], we adapt its mesh-based
+supervision to Gaussian geometry through complementary
+Gaussian-level and rendering-level constraints.
+For either mapping direction, each source Gaussian cen-
+ter µi is transported by the explicit joint transform T. Since
+the two states are reconstructed independently, we compare
+the transported Gaussian with a locally interpolated same-
+part target (¯µi, ¯ai), where ai = [ci; αi] contains color and
+opacity. The Gaussian consistency separates geometry and
+feature agreement:
+LGaus = λgeoLgeo + λfeatLfeat,
+Lgeo = 1
+N
+X
+i
+∥T(µi) −¯µi∥2
+2,
+Lfeat = 1
+N
+X
+i
+∥ai −¯ai∥2
+2,
+(10)
+where N is the number of sampled source Gaussians. The
+geometry term aligns the transported part with the target-
+state structure, while the feature term uses appearance con-
+sistency to disambiguate local geometric matches.
+Rendering consistency complements this local 3D con-
+straint with global multi-view evidence. We reuse the RGB-
+D rendering objective Lrender defined in Eq. (1), now eval-
+uating the transported source Gaussians against the target-
+state observations and averaging over target views. This
+constrains the same articulation through color, image struc-
+ture, and depth. The final optimization objective is
+Ljoint = λGausL0↔1
+Gaus + λrenderL0↔1
+render,
+(11)
+where 0 ↔1 denotes bidirectional consistency between the
+two observed states: state 0 Gaussians are transported by
+Tk and evaluated against state 1, while state 1 Gaussians
+are transported by the analytic inverse T −1
+k
+and evaluated
+against state 0. The Gaussian models and corresponding
+RGB-D observations provide the target supervision in each
+direction. These bidirectional constraints refine the part-
+level joint models to consistently explain the observed ar-
+ticulation across both states. Further implementation details
+are provided in the appendix.
+4. Experiments
+4.1. Experimental Setup
+Datasets.
+We evaluate on four benchmarks spanning sim-
+ple two-part objects and complex multi-part articulation.
+Articulate-100 [32] contains 100 synthetic objects from 16
+categories with multi-part. ArtGS-Multi [14] contains five
+synthetic objects with three to six movable parts, DTA-
+Multi [25] contains two synthetic multi-part objects, and
+PARIS [13] contains ten synthetic and two real-world two-
+part objects.
+Evaluation metrics.
+We follow the geometry and articu-
+lation metrics used by prior work [14]. Axis Ang is the sign-
+invariant angular error between the predicted and ground-
+truth joint directions. For revolute joints, Axis Pos is the
+shortest distance between the two axis lines, normalized by
+object scale. Part Motion measures rotation-angle error in
+degrees for revolute joints and translation error in meters
+for prismatic joints. Geometry is evaluated by symmetric
+Chamfer distance on the static part (CD-s), movable parts
+(CD-m), and whole object (CD-w).
+Lower is better for
+all error metrics; the joint-type ablation additionally reports
+classification accuracy.
+4.2. Comparison with State of the Art
+We compare StructArt with ArtGS [14], GaussianArt [20],
+and REArtGS++ [26]. All methods are evaluated under the
+same geometry and articulation metrics, and failures receive
+a penalty. ArtGS and StructArt uses its predicted joint types
+throughout the comparison.
+Results on Articulate-100.
+Quantitative results. Table 1
+reports the comparison results on Articulate-100 together
+with a breakdown by part count. Compared with existing
+approaches that jointly optimize Gaussian geometry, part
+6
+
+
+Table 1.
+Quantitative results on the Articulate-100 benchmark
+grouped by part count. Parentheses give the number of objects.
+Best, second. ArtGS and our method use their own predicted joint
+types. GaussianArt and REArtGS++ use ground-truth joint types
+in training and evaluation, respectively. For these two methods, a
+joint counts as revolute only if its predicted rotation exceeds 10◦.
+A wrong joint type or a missing mesh receives a penalty.
+2 Parts (34) 3 Parts (20) 4–5 Parts (31) 6+ Parts (15) All (100)
+Axis Ang ↓
+ArtGS
+2.71
+17.23
+25.39
+48.73
+19.55
+GaussianArt
+5.87
+1.78
+11.73
+7.72
+7.15
+REArtGS++
+5.69
+18.34
+33.09
+48.22
+23.09
+Ours
+0.10
+4.83
+6.01
+4.40
+3.52
+Axis Pos ↓
+ArtGS
+0.50
+2.88
+4.04
+10.00
+3.27
+GaussianArt
+0.64
+0.21
+1.72
+0.39
+0.84
+REArtGS++
+1.04
+3.24
+4.67
+7.31
+3.38
+Ours
+0.01
+0.02
+1.26
+0.03
+0.39
+Part Motion ↓ArtGS
+5.33
+28.88
+41.37
+84.02
+33.02
+GaussianArt
+22.66
+6.52
+17.72
+10.55
+16.08
+REArtGS++
+11.63
+31.11
+54.05
+74.48
+38.10
+Ours
+0.11
+13.59
+11.70
+7.61
+7.52
+CD-s ↓
+ArtGS
+2.86
+68.78
+35.79
+104.47
+41.49
+GaussianArt
+1.22
+1.36
+1.44
+1.48
+1.36
+REArtGS++
+3.34
+48.96
+62.42
+82.70
+42.68
+Ours
+0.98
+1.21
+1.18
+1.30
+1.14
+CD-m ↓
+ArtGS
+30.86
+88.39
+124.01
+178.21
+93.34
+GaussianArt
+6.64
+6.36
+4.22
+10.07
+6.35
+REArtGS++
+35.21
+74.31
+136.92
+146.54
+91.26
+Ours
+0.67
+6.54
+3.40
+6.84
+3.62
+CD-w ↓
+ArtGS
+1.06
+1.70
+33.74
+69.07
+21.52
+GaussianArt
+1.84
+2.33
+1.74
+3.17
+2.11
+REArtGS++
+3.97
+4.01
+52.93
+38.71
+24.37
+Ours
+0.98
+1.41
+1.40
+2.52
+1.42
+segmentation, and articulation estimation, our method con-
+sistently achieves better performance in both geometric re-
+construction and articulation estimation. The baseline re-
+sults reveal complementary limitations of such coupled op-
+timization. ArtGS often mispredicts joint types and fails
+to accurately reconstruct the geometry of both static and
+movable parts. GaussianArt reconstructs geometry compar-
+atively well, yet its larger joint-axis and Part Motion errors
+indicate difficulty in recovering the underlying physical mo-
+tion. Its better Axis Ang and Part Motion on 3-part objects
+come from a ground-truth prior: it uses ground-truth joint
+types in training and fixes the rotation of every prismatic
+part to zero. REArtGS++ incurs large kinematic and geo-
+metric errors on complex multi-part instances. In contrast,
+StructArt decouples reconstruction from motion estimation
+by first reconstructing and fixing high-quality part-aware
+Gaussians and then explicitly parameterizing and initializ-
+ing the physical joint model from their cross-state struc-
+ture. This separation limits the opportunity for geometric,
+segmentation, and kinematic errors to compensate for one
+another, leading to more accurate geometric reconstruction
+and lower joint estimation errors.
+Qualitative results. We further provide qualitative com-
+parisons in Fig. 4 to better visualize the reconstruction and
+articulation results.
+Across multi-part objects containing
+both revolute and prismatic joints, StructArt recovers coher-
+ent static and movable geometry together with reliable joint
+Figure 4. Qualitative comparison on Articulate-100. StructArt
+closely matches GT in both part geometry and joint axes, whereas
+the baselines show fragmented or distorted parts and misplaced
+axes on several objects.
+motion. By comparison, the coupled baselines frequently
+produce fragmented or distorted parts, cross-part interfer-
+ence, or inconsistent joint axes. These examples visually
+corroborate the advantage of separating dense reconstruc-
+tion from structure-guided kinematic estimation.
+Results on DTA-Multi, ArtGS-Multi and PARIS.
+Ta-
+ble 2 summarizes the results on three additional bench-
+marks. StructArt achieves strong overall performance on
+DTA-Multi and ArtGS-Multi, consistently reducing kine-
+matic errors while preserving accurate static-part, movable-
+part, and whole-object geometry for both revolute and pris-
+matic joints. It also remains competitive on both the syn-
+thetic and real-world PARIS datasets, demonstrating the
+generalization of our decoupled geometry and motion es-
+timation across benchmarks. Please refer to the supplemen-
+tary material for more results.
+4.3. Ablation Studies
+We conduct all ablations on Articulate-100, the largest and
+most diverse of the four benchmarks. The studies exam-
+ine structural joint-type prediction and explicit articulation
+modeling. Within each study, the reconstructed part Gaus-
+sians are fixed, and only the stated factor is changed. Please
+refer to the supplementary material for additional ablation
+studies.
+Structural reasoning for joint-type prediction.
+To eval-
+uate the effectiveness of our structural reasoning for joint-
+type prediction, we construct three controlled variants. In
+w/o principal-structure matching, we remove principal-
+7
+
+
+Table 2. Quantitative comparison on DTA-Multi, ArtGS-Multi,
+and PARIS dataset. Results are reported separately for revolute
+(Rev) and prismatic (Pri) joints. Best, second.
+Axis Ang ↓
+Axis Pos ↓
+Part Motion ↓
+DTA-Multi (2)
+Rev (2)
+Pri (1)
+Rev (2)
+Pri (1)
+Rev (2)
+Pri (1)
+ArtGS
+0.02
+0.06
+0.01
+–
+0.02
+0.00
+GaussianArt
+0.20
+0.02
+0.01
+–
+0.19
+0.00
+REArtGS++
+0.43
+0.09
+0.63
+–
+6.81
+0.00
+Ours
+0.03
+0.04
+0.01
+–
+0.11
+0.00
+ArtGS-Multi (5)
+Rev (4)
+Pri (3)
+Rev (4)
+Pri (3)
+Rev (4)
+Pri (3)
+ArtGS
+0.04
+0.13
+0.01
+–
+0.13
+0.00
+GaussianArt
+12.55
+0.21
+0.20
+–
+16.90
+0.00
+REArtGS++
+8.57
+5.37
+0.73
+–
+14.80
+0.04
+Ours
+0.08
+0.13
+0.01
+–
+0.21
+0.00
+PARIS-Syn (10)
+Rev (8)
+Pri (2)
+Rev (8)
+Pri (2)
+Rev (8)
+Pri (2)
+PARIS
+9.64
+0.16
+1.83
+–
+75.65
+0.00
+ArtGS
+0.04
+0.08
+0.00
+–
+0.04
+0.00
+GaussianArt
+0.31
+0.03
+0.01
+–
+0.24
+0.00
+REArtGS++
+0.02
+0.65
+0.01
+–
+0.02
+0.00
+Ours
+0.06
+0.08
+0.00
+–
+0.10
+0.04
+PARIS-Real (2)
+Rev (1)
+Pri (1)
+Rev (1)
+Pri (1)
+Rev (1)
+Pri (1)
+PARIS
+2.76
+17.70
+0.50
+–
+4.43
+0.17
+ArtGS
+2.05
+3.65
+0.46
+–
+1.93
+0.04
+GaussianArt
+1.47
+3.20
+0.53
+–
+1.33
+0.15
+REArtGS++
+1.87
+16.56
+0.42
+–
+2.30
+0.25
+Ours
+2.06
+4.78
+0.37
+–
+1.97
+0.06
+Table 3. Ablation of joint-type prediction on Articulate-100. Best,
+second.
+Setting
+Joint Type Acc. (%) ↑
+w/o principal-structure matching
+94.43
+w/o robust rigid fitting
+94.77
+w/o rigid-translation competition
+63.76
+ArtGS Warm-up strategy [14]
+87.46
+Ours
+98.95
+axis canonicalization and directly match the two state-wise
+part Gaussians by nearest neighbors in the world coordinate
+system. w/o robust rigid fitting replaces correspondence-
+based rigid fitting with a coarse transformation computed
+directly from the selected principal frames and part cen-
+ters.
+In w/o rigid-translation competition, we remove
+the translation-only hypothesis and predict revolute motion
+when the rotation estimated by the rigid fit exceeds 10◦. We
+also compare with the ArtGS warm-up strategy [14], which
+optimizes a free transformation (R, t) from an identity ini-
+tialization and then determines the joint type by threshold-
+ing the optimized rotation.
+As shown in Table 3, the full model provides the most
+reliable joint-type prediction. Canonical matching and ro-
+bust fitting improve the quality of cross-state motion evi-
+dence, while the pronounced degradation without hypothe-
+sis competition confirms that directly testing whether rota-
+Table 4. Ablation of kinematic representation and parameter ini-
+tialization on Articulate-100. Best, second.
+Setting Representation Initialization
+Axis Ang ↓Axis Pos ↓Part Motion ↓
+1
+Implicit
+Identity
+13.195
+0.899
+20.198
+2
+Implicit
+Structure-guided
+7.471
+0.453
+9.953
+3
+Explicit
+Default
+5.031
+0.781
+16.509
+Ours
+Explicit
+Structure-guided
+3.523
+0.385
+7.524
+tion is necessary is critical for distinguishing revolute from
+prismatic motion. This structural comparison is also more
+robust than inferring the type from an unconstrained trans-
+formation learned during warm-up.
+Kinematic representation and parameter initialization.
+To evaluate the roles of explicit kinematic representation
+and structure-guided initialization, we compare a free rigid
+transformation with our explicit, type-specific joint parame-
+terization under generic and structure-guided initializations.
+The four settings pair the implicit model with identity or
+structure-guided initialization and the explicit model with
+default or structure-guided initialization; joint types, re-
+constructed Gaussians, and optimization objectives remain
+fixed.
+As shown in Table 4, structure-guided initialization sub-
+stantially improves the implicit representation over iden-
+tity initialization, while explicit kinematics also reduces all
+errors relative to the implicit identity baseline. Structure-
+guided initialization provides a more reliable starting point,
+whereas explicit kinematic constraints suppress implausi-
+ble rotation-translation compensation during optimization.
+Combining both yields joint axes that are consistently clos-
+est to the ground truth, further demonstrating their comple-
+mentary roles in articulation optimization.
+5. Conclusion
+We introduced StructArt, a dense-to-structural approach to
+physical articulation inference from two-state multi-view
+RGB-D observations. Rather than estimating motion di-
+rectly within a dense reconstruction, StructArt retains part-
+aware Gaussians as detailed state-wise geometry and ab-
+stracts them into compact principal structures for cross-
+state matching and joint-type prediction.
+The recovered
+motion evidence initializes an explicit revolute or pris-
+matic model, whose physical parameters are optimized
+through bidirectional Gaussian and rendering consistency
+with geometry fixed. Experiments across Articulate-100,
+DTA-Multi, ArtGS-Multi, and PARIS demonstrate substan-
+tial gains in movable-part geometry and joint estimation
+in large-scale and multi-part settings, competitive perfor-
+mance on synthetic PARIS, and 98.95% joint-type accuracy
+on Articulate-100; controlled ablations further validate the
+contributions of structural matching, explicit parameteriza-
+tion, and bidirectional consistency.
+8
+
+
+References
+[1] S´ergio Agostinho, Aljoˇsa Oˇsep, Alessio Del Bue, and Laura
+Leal-Taix´e. (just) a spoonful of refinements helps the reg-
+istration error go down. In 2021 IEEE/CVF International
+Conference on Computer Vision (ICCV), pages 6088–6097.
+IEEE, 2021. 4
+[2] Jianning Deng, Kartic Subr, and Hakan Bilen.
+Articulate
+your nerf: Unsupervised articulated object modeling via con-
+ditional view synthesis.
+Advances in Neural Information
+Processing Systems, 37:119717–119741, 2024. 2
+[3] Haoran Geng, Helin Xu, Chengyang Zhao, Chao Xu, Li Yi,
+Siyuan Huang, and He Wang.
+Gapartnet: Cross-category
+domain-generalizable object perception and manipulation
+via generalizable and actionable parts. In 2023 IEEE/CVF
+Conference on Computer Vision and Pattern Recognition
+(CVPR), pages 7081–7091. IEEE, 2023. 1
+[4] Junfu Guo, Yu Xin, Gaoyi Liu, Kai Xu, Ligang Liu, and
+Ruizhen Hu.
+Articulatedgs: Self-supervised digital twin
+modeling of articulated objects using 3d gaussian splatting.
+In 2025 IEEE/CVF Conference on Computer Vision and Pat-
+tern Recognition (CVPR), pages 27144–27153. IEEE, 2025.
+2, 3
+[5] Lijun Guo, Haoyu Zhao, Xingyue Zhao, Rong Fu, Linghao
+Zhuang, Siteng Huang, Zhongyu Li, and Hua Zou. Articu-
+lat3d: Reconstructing articulated digital twins from monoc-
+ular videos with geometric and motion constraints. arXiv
+preprint arXiv:2603.11606, 2026. 5
+[6] Nick Heppert, Muhammad Zubair Irshad, Sergey Zakharov,
+Katherine Liu, Rares Andrei Ambrus, Jeannette Bohg, Ab-
+hinav Valada, and Thomas Kollar.
+Carto: Category and
+joint agnostic reconstruction of articulated objects. In 2023
+IEEE/CVF Conference on Computer Vision and Pattern
+Recognition (CVPR), pages 21201–21210. IEEE, 2023. 2
+[7] Zhenyu Jiang, Cheng-Chun Hsu, and Yuke Zhu.
+Ditto:
+Building digital twins of articulated objects from interaction.
+In 2022 IEEE/CVF Conference on Computer Vision and Pat-
+tern Recognition (CVPR), pages 5606–5616. IEEE, 2022. 1,
+2
+[8] Kai Katsumata, Duc Minh Vo, and Hideki Nakayama. A
+compact dynamic 3d gaussian representation for real-time
+dynamic view synthesis. In European Conference on Com-
+puter Vision, pages 394–412. Springer, 2024. 2
+[9] Bernhard Kerbl, Georgios Kopanas, Thomas Leimk¨uhler,
+George Drettakis, et al. 3d gaussian splatting for real-time
+radiance field rendering. ACM Trans. Graph., 42(4):139–1,
+2023. 2, 3
+[10] Seungyeon Kim, Junsu Ha, Young Hun Kim, Yonghyeon
+Lee, and Frank C Park.
+Screwsplat:
+An end-to-end
+method for articulated object recognition.
+arXiv preprint
+arXiv:2508.02146, 2025. 2, 3
+[11] Jiahui Lei, Yufu Wang, Georgios Pavlakos, Lingjie Liu, and
+Kostas Daniilidis. Gart: Gaussian articulated template mod-
+els.
+In 2024 IEEE/CVF conference on computer vision
+and pattern recognition (CVPR), pages 19876–19887. IEEE,
+2024. 2
+[12] Shengjie Lin, Jiading Fang, Muhammad Zubair Irshad, Vi-
+tor Campagnolo Guizilini, Rares Andrei Ambrus, Greg
+Shakhnarovich, and Matthew R Walter.
+Splart: Articula-
+tion estimation and part-level reconstruction with 3d gaus-
+sian splatting. In 2025 IEEE/CVF International Conference
+on Computer Vision (ICCV), pages 8841–8851. IEEE, 2025.
+2, 3, 6
+[13] Jiayi Liu, Ali Mahdavi-Amiri, and Manolis Savva. Paris:
+Part-level reconstruction and motion analysis for articulated
+objects. In Proceedings of the IEEE/CVF International Con-
+ference on Computer Vision, pages 352–363, 2023. 2, 3, 6
+[14] Yu Liu, Baoxiong Jia, Ruijie Lu, Junfeng Ni, Song-Chun
+Zhu, and Siyuan Huang. Building interactable replicas of
+complex articulated objects via gaussian splatting. In ICLR,
+2025. 2, 3, 6, 8
+[15] Liqian Ma, Jiaojiao Meng, Shuntao Liu, Weihang Chen, Jing
+Xu, and Rui Chen. Sim2real 2: Actively building explicit
+physics model for precise articulated object manipulation.
+In 2023 IEEE International Conference on Robotics and Au-
+tomation (ICRA), pages 11698–11704. IEEE, 2023. 1
+[16] Kaichun Mo, Leonidas J Guibas, Mustafa Mukadam, Abhi-
+nav Gupta, and Shubham Tulsiani. Where2act: From pixels
+to actions for articulated 3d objects. In Proceedings of the
+IEEE/CVF International Conference on Computer Vision,
+pages 6813–6823, 2021. 1
+[17] Jiteng Mu, Weichao Qiu, Adam Kortylewski, Alan Yuille,
+Nuno Vasconcelos, and Xiaolong Wang. A-sdf: Learning
+disentangled signed distance functions for articulated shape
+representation. In 2021 IEEE/CVF International Conference
+on Computer Vision (ICCV), pages 12981–12991. IEEE,
+2021. 2
+[18] Atsuhiro Noguchi, Xiao Sun, Stephen Lin, and Tatsuya
+Harada. Neural articulated radiance field. In 2021 IEEE/CVF
+International Conference on Computer Vision (ICCV), pages
+5742–5752. IEEE, 2021. 2
+[19] Nikhila Ravi, Valentin Gabeur, Yuan-Ting Hu, Ronghang
+Hu, Chaitanya Ryali, Tengyu Ma, Haitham Khedr, Roman
+R¨adle, Chloe Rolland, Laura Gustafson, et al. Sam 2: Seg-
+ment anything in images and videos. In International Con-
+ference on Learning Representations, pages 28085–28128,
+2025. 3
+[20] Licheng Shen, Saining Zhang, Honghan Li, Peilin Yang, Zi-
+hao Huang, Zongzheng Zhang, and Hao Zhao. Gaussianart:
+Unified modeling of geometry and motion for articulated ob-
+jects. In 2026 International Conference on 3D Vision (3DV),
+pages 384–395. IEEE, 2026. 2, 3, 6
+[21] Archana Swaminathan, Anubhav Gupta, Kamal Gupta,
+Shishira R Maiya, Vatsal Agarwal, and Abhinav Shrivastava.
+Leia: Latent view-invariant embeddings for implicit 3d artic-
+ulation. In European Conference on Computer Vision, pages
+210–227. Springer, 2024. 2
+[22] Stone Tao, Fanbo Xiang, Arth Shukla, Yuzhe Qin, Xander
+Hinrichsen, Xiaodi Yuan, Chen Bao, Xinsong Lin, Yulin
+Liu, Tse-kai Chan, et al.
+Maniskill3: Gpu parallelized
+robotics simulation and rendering for generalizable embod-
+ied ai. arXiv preprint arXiv:2410.00425, 2024. 1
+[23] Wei-Cheng Tseng, Hung-Ju Liao, Lin Yen-Chen, and Min
+Sun.
+Cla-nerf: Category-level articulated neural radiance
+field. In 2022 International Conference on Robotics and Au-
+tomation (ICRA), pages 8454–8460. IEEE, 2022. 2
+9
+
+
+[24] Peng Wang, Lingjie Liu, Yuan Liu, Christian Theobalt, Taku
+Komura, and Wenping Wang. Neus: Learning neural implicit
+surfaces by volume rendering for multi-view reconstruction.
+arXiv preprint arXiv:2106.10689, 2021.
+[25] Yijia Weng, Bowen Wen, Jonathan Tremblay, Valts Blukis,
+Dieter Fox, Leonidas Guibas, and Stan Birchfield. Neural
+implicit representation for building digital twins of unknown
+articulated objects. In Proceedings of the IEEE/CVF Con-
+ference on Computer Vision and Pattern Recognition, pages
+3141–3150, 2024. 1, 2, 3, 6
+[26] Di Wu, Liu Liu, Anran Huang, Yuyan Liu, Qiaojun Yu,
+Shaofan Liu, Liangtu Song, and Cewu Lu. Reartgs++: Gen-
+eralizable articulation reconstruction with temporal geome-
+try constraint via planar gaussian splatting. In Proceedings
+of the IEEE/CVF Conference on Computer Vision and Pat-
+tern Recognition, pages 1177–1186, 2026. 2, 3, 6
+[27] Guanjun Wu, Taoran Yi, Jiemin Fang, Lingxi Xie, Xiaopeng
+Zhang, Wei Wei, Wenyu Liu, Qi Tian, and Xinggang Wang.
+4d gaussian splatting for real-time dynamic scene rendering.
+In 2024 IEEE/CVF Conference on Computer Vision and Pat-
+tern Recognition (CVPR), pages 20310–20320. IEEE, 2024.
+2
+[28] Ruihai Wu, Yan Zhao, Kaichun Mo, Zizheng Guo, Yian
+Wang, Tianhao Wu, Qingnan Fan, Xuelin Chen, Leonidas
+Guibas, and Hao Dong. Vat-mart: Learning visual action
+trajectory proposals for manipulating 3d articulated objects.
+arXiv preprint arXiv:2106.14440, 2021. 1
+[29] Fanbo Xiang, Yuzhe Qin, Kaichun Mo, Yikuan Xia, Hao
+Zhu, Fangchen Liu, Minghua Liu, Hanxiao Jiang, Yifu Yuan,
+He Wang, et al.
+Sapien: A simulated part-based interac-
+tive environment. In 2020 IEEE/CVF Conference on Com-
+puter Vision and Pattern Recognition (CVPR), pages 11094–
+11104. IEEE, 2020. 1
+[30] Zhenjia Xu, Zhanpeng He, and Shuran Song.
+Universal
+manipulation policy network for articulated objects. IEEE
+robotics and automation letters, 7(2):2447–2454, 2022. 1
+[31] Tianjiao Yu, Vedant Shah, Muntasir Wahed, Ying Shen,
+Kiet A Nguyen, and Ismini Lourentzou. Part2GS: Part-aware
+modeling of articulated objects using 3d gaussian splatting.
+In Proceedings of the IEEE/CVF Conference on Computer
+Vision and Pattern Recognition, pages 18913–18923, 2026.
+2, 3
+[32] Sylvia Yuan, Dan Wang, Ravi Ramamoorthi, and Xinrui Cui.
+Artmesh: Part-aware articulated mesh fields with motion-
+consistent dynamics.
+arXiv preprint arXiv:2605.16582,
+2026. 2, 3, 6
+[33] Guiyu Zhao, Sheng Ao, Ye Zhang, Kai Xu, and Yulan Guo.
+Progressive correspondence regenerator for robust 3d regis-
+tration. In 2025 IEEE/CVF Conference on Computer Vision
+and Pattern Recognition (CVPR), pages 1210–1219. IEEE,
+2025. 4
+10
+
+
+StructArt: Dense-to-Structural Representation and Learning for
+Physical Articulation Inference
+Supplementary Material
+In this supplementary material, we provide additional
+details and analyses of our method. We first present the im-
+plementation details and evaluation protocol in Section A.
+Section B provides additional ablations of the bidirectional
+consistency objective and revolute-joint initialization.
+In
+Section C, we report additional quantitative and qualitative
+results and demonstrate the reconstructed articulated assets
+in physics simulation. Finally, Section D discusses repre-
+sentative failure cases and limitations.
+A. Implementation Details
+Part-aware Gaussian geometry.
+We independently re-
+construct the two observed states from their multi-view
+RGB-D observations. For each state, we first optimize only
+the Gaussian geometry and appearance for 15,000 iterations
+using the RGB-D rendering objective. We then use multi-
+view part-mask supervision to optimize the part weights for
+an additional 10,000 iterations, yielding the final part-aware
+representation. Once this stage is complete, the Gaussian
+geometry, appearance, and part assignments are frozen and
+used as fixed observations for all subsequent articulation in-
+ference.
+Principal-frame alignment.
+For state 0, we express the
+Gaussian centers of part k in canonical coordinates
+¯z0
+k,i = diag(e0
+k)−1 U0⊤
+k
+ µ0
+k,i −o0
+k
+
+,
+(S1)
+where e0
+k contains the spatial extents along the principal
+axes. The canonical coordinates ¯z1
+k,j of state 1 are defined
+analogously. Since the principal axes are defined only up to
+sign and, for similar variances, up to order, we model the
+relation between the two frames as an unknown signed per-
+mutation Q ∈Q, |Q| = 48. Each candidate Q induces
+nearest-neighbor correspondences jQ(i) between ¯z0
+k,i and
+Q⊤¯z1
+k,j, to which we fit a robust Kabsch fitting (RQ, tQ).
+We select the candidate whose correspondences are best ex-
+plained by a single rigid motion:
+rk,i(Q) =
+RQµ0
+k,i + tQ −µ1
+k,jQ(i)
+
+2,
+Q⋆
+k = arg min
+Q∈Q avgρ
+ {rk,i(Q)}i
+
+,
+(S2)
+where rk,i(Q) is the rigid residual of the i-th correspon-
+dence and avgρ(·) averages the smallest ρ fraction of its
+arguments, with ρ the retention ratio.
+The selected cor-
+respondences form the pseudo-correspondence set Ck =
+{(x0
+k,i, x1
+k,i)}, with x0
+k,i = µ0
+k,i and x1
+k,i = µ1
+k,jQ⋆
+k (i).
+The transform (RQ⋆
+k, tQ⋆
+k) serves as the subsequent uncon-
+strained rigid hypothesis ( bRk,btk).
+Joint-parameter initialization.
+Given the cross-state
+pseudo-correspondences, we construct an unconstrained
+rigid hypothesis and a translation-only hypothesis. The for-
+mer estimates the part-level rotation and translation using
+robust Kabsch fitting, while the latter estimates a shared
+displacement from the correspondence displacements. Ro-
+bust Kabsch mitigates sparse correspondence errors through
+residual-based outlier rejection, but cannot identify glob-
+ally consistent yet incorrect correspondence patterns. For a
+symmetric part, repeated or nearly equal covariance eigen-
+values make the principal axes ambiguous, so the two states
+may be aligned through different symmetry-equivalent prin-
+cipal frames.
+The resulting pseudo-correspondences can
+remain mutually consistent and survive robust fitting even
+though they connect the wrong symmetric regions. Kabsch
+then returns an erroneous (R, t), whose axis-angle decom-
+position may produce a catastrophic revolute initialization.
+For the configuration reported in the main paper, each
+predicted revolute joint is initialized from the part-base
+boundary structure described in Sec. 3.4.
+To further in-
+vestigate the instability associated with relying on a sin-
+gle initialization cue, we additionally explore a structure-
+conditioned strategy that selects between the robust Kab-
+sch and part-base boundary candidates using the observ-
+ability of the boundary support. Specifically, we normal-
+ize the boundary extent by the movable-part scale and com-
+pute its line-likeness as (λ1 −λ2)/λ1 from the two largest
+covariance eigenvalues. If the support is sufficiently ex-
+tended and predominantly one-dimensional, we initialize
+(p, d, θ) from the boundary-fitted axis and its geometric
+angle search. Otherwise, the local axis is considered ill-
+conditioned and we retain the parameters decomposed from
+the robust Kabsch hypothesis. Selecting the initialization
+cue according to the observed structural pattern reduces the
+risk of catastrophic estimates caused by either individual
+initializer. Such extreme initializations can trap subsequent
+refinement in poor local optima from which it is difficult
+to recover. Section B.2 evaluates this structure-conditioned
+initialization strategy against the two fixed alternatives.
+Explicit joint-parameter optimization.
+Starting from
+the selected initialization, we optimize only the explicit pa-
+rameters of each movable part: (p, d, θ) for a revolute joint
+or (u, s) for a prismatic joint. We run Adam for 30,000
+1
+
+
+Table S1. Ablation of consistency objectives and transition di-
+rections on Articulate-100 using predicted joint types, object-level
+macro averaging, and the failure penalty. Best, second; rankings
+are determined before rounding.
+Loss
+Type
+Axis Ang ↓
+Axis Pos ↓
+Part Motion ↓
+Rendering only
+bidirectional
+4.74
+0.38
+9.01
+Gaussian only
+bidirectional
+7.30
+0.45
+7.79
+Gaussian + rendering
+forward
+4.48
+0.39
+7.39
+Gaussian + rendering (Ours)
+bidirectional
+3.52
+0.39
+7.52
+iterations, weighting the bidirectional Gaussian and RGB-
+D rendering consistency terms equally. The rotation angle
+uses a learning rate of 10−2, while the remaining joint vari-
+ables use 10−3. We report the final checkpoint rather than
+selecting an iteration using ground-truth articulation.
+Evaluation protocol.
+ArtGS and StructArt are evaluated
+using the joint types predicted by their respective inference
+procedures. GaussianArt uses ground-truth joint types in
+training, and REArtGS++ uses them in its evaluation. For
+these two methods, we label a joint as revolute only if its
+predicted rotation exceeds 10◦, following the joint-type rule
+of ArtGS. An object with a wrong joint type receives the
+maximum error for each joint metric: 90◦for Axis Ang, 10
+for Axis Pos, and 180◦for Part Motion. An object without
+a reconstructed mesh receives a CD of 500. All errors are
+clipped at these values. Axis Pos is defined only for revolute
+joints, so prismatic joints are excluded from its mean.
+B. Additional Ablation Studies
+B.1. Bidirectional Gaussian and rendering consis-
+tency.
+To evaluate the effectiveness of bidirectional consistency
+for joint refinement, we ablate its constituent consistency
+objectives and bidirectional design. Gaussian consistency
+aligns transported Gaussian geometry and appearance with
+the opposite-state reconstruction, whereas rendering con-
+sistency aligns rendered color and depth with the observa-
+tions. Specifically, we evaluate bidirectional rendering con-
+sistency alone, bidirectional Gaussian consistency alone,
+their forward-only combination, and our complete bidirec-
+tional combination.
+As shown in Table S1, the full objective achieves the
+lowest Axis Ang and lower Part Motion than either con-
+straint alone, confirming that Gaussian-space and RGB-D
+evidence are complementary. Compared with the forward-
+only combination, bidirectional refinement reduces Axis
+Ang from 4.48 to 3.52, although Part Motion increases
+slightly from 7.39 to 7.52. Overall, the full setting achieves
+the best Axis Ang while remaining competitive in Axis Pos
+and Part Motion, indicating that bidirectional consistency
+primarily stabilizes joint-axis recovery while maintaining
+Table S2. Initialization-only ablation of revolute joint initialization
+on Articulate-100. Best, second.
+Initializer
+Axis Ang ↓Axis Pos ↓Part Motion ↓
+Kabsch
+23.86
+0.80
+71.63
+Boundary
+7.81
+0.19
+15.08
+Structure-conditioned
+2.79
+0.31
+8.71
+Table S3. Initializer performance within the two groups deter-
+mined by boundary observability on Articulate-100. Best within
+each group.
+Selector group
+Candidate Axis Ang ↓Axis Pos ↓Part Motion ↓
+Boundary-observable
+Kabsch
+29.94
+0.78
+86.87
+(84 joints)
+Boundary
+2.30
+0.16
+7.61
+Boundary-unobservable Kabsch
+5.20
+0.78
+19.95
+(22 joints)
+Boundary
+27.27
+0.39
+45.72
+competitive motion accuracy.
+B.2. Ablation of revolute joint initialization.
+To evaluate the structure-conditioned initialization de-
+scribed above, we compare three ways of initializing the
+explicit revolute parameters before consistency refinement.
+With robust Kabsch initialization, we first fit a rigid trans-
+formation (R, t) to the cross-state pseudo-correspondences
+and subsequently decompose the fitted transformation into
+an axis point, axis direction, and rotation angle. Bound-
+ary initialization always fits the axis to the approximately
+stationary part-base interface and estimates the angle by
+geometric alignment. Structure-conditioned initialization
+strategy constructs both candidates and uses the boundary
+estimate when eigendecomposition of the low-motion part-
+base support reveals a sufficiently extended, line-like struc-
+ture; otherwise, it retains the robust Kabsch estimate.
+We refer to a joint as boundary-observable when the low-
+motion support at the part-base interface has sufficient spa-
+tial extent and a dominant principal direction under eigen-
+decomposition.
+In this case, the support forms a stable
+line from which the revolute axis can be estimated. The
+boundary is considered unobservable when this support is
+too compact, scattered, or lacks a clear principal direc-
+tion, making a line fitted to the boundary geometrically ill-
+conditioned.
+Tables S2 and S3 show that the two fixed initializers
+are complementary. Boundary initialization is substantially
+more accurate in Axis Ang and Part Motion when a sta-
+ble line-like part-base support is observable, whereas Kab-
+sch is more reliable when this cue is unavailable. Select-
+ing between them reduces the overall initialization errors to
+2.79 in Axis Ang and 8.71 in Part Motion, while boundary-
+only initialization retains the lowest Axis Pos error because
+it places the axis near the articulation boundary. The re-
+2
+
+
+Table S4. Joint-refinement results on Articulate-100 grouped by
+part count. Best, second; rankings are determined before round-
+ing.
+2 Parts 3 Parts 4–5 Parts
+6+ Parts
+All
+Axis Ang ↓
+Kabsch
+8.04
+14.93
+11.77
+6.77
+10.38
+Boundary
+0.10
+4.83
+6.01
+4.40
+3.52
+Structure-conditioned
+0.10
+4.81
+6.01
+0.36
+2.91
+Axis Pos ↓
+Kabsch
+0.03
+1.37
+1.90
+0.84
+0.96
+Boundary
+0.01
+0.02
+1.26
+0.03
+0.39
+Structure-conditioned
+0.01
+0.03
+1.29
+0.14
+0.41
+Part Motion ↓
+Kabsch
+15.94
+48.71
+29.86
+20.49
+27.50
+Boundary
+0.11
+13.59
+11.70
+7.61
+7.52
+Structure-conditioned
+0.08
+13.60
+13.14
+2.72
+7.22
+fined results in Table S4 further show that using bound-
+ary initialization parameters for boundary-observable joints
+consistently improves articulation accuracy over Kabsch-
+only across all part-count groups, reducing the overall Axis
+Ang, Axis Pos, and Part Motion errors from 10.38, 0.96,
+and 27.50 to 2.91, 0.41, and 7.22, respectively. These re-
+sults demonstrate that boundary observability provides an
+effective structural cue for avoiding unreliable Kabsch esti-
+mates. Since the gains over boundary-only initialization are
+not uniform across metrics and part-count groups, the main-
+paper configuration (Sec. 3.4) retains the boundary initial-
+izer for a simpler pipeline.
+B.3. Qualitative results for kinematic representa-
+tion and parameter initialization.
+We also provide the qualitative results (Fig. S1) for the kine-
+matic representation and parameter initialization ablation
+presented in Sec. 4.3 and Table 4 of the main paper.
+C. Additional Experimental Results
+C.1. Quantitative Results
+Table S5 complements the geometry results omitted from
+Table 2 of the main paper on the DTA-Multi, ArtGS-Multi
+and PARIS datasets. We retain the same evaluation proto-
+col and report static-part, movable-part, and whole-object
+Chamfer distances separately for revolute and prismatic
+subsets.
+As shown in Table S5, StructArt achieves competi-
+tive geometric reconstruction performance compared with
+ArtGS, GaussianArt, and REArtGS++ across DTA-Multi,
+ArtGS-Multi, and PARIS. In particular, StructArt achieves
+low movable-part reconstruction errors on the multi-part
+datasets while maintaining competitive results on both syn-
+thetic and real PARIS objects. The qualitative comparisons
+in Fig. S4 further show that StructArt recovers coherent part
+geometry and accurate joint axes across diverse articulated
+objects.
+Figure S1.
+Qualitative ablation of kinematic representation
+and initialization. Settings 1-3 correspond to the variants in Ta-
+ble 4 of the main paper: implicit representation with identity ini-
+tialization, implicit representation with structure-guided initializa-
+tion, and explicit representation with default initialization, respec-
+tively. Red arrows denote the estimated joint axes. Combining ex-
+plicit kinematic parameterization with structure-guided initializa-
+tion (Ours) produces joint estimates that most closely agree with
+the ground truth.
+Table S5.
+Additional geometry comparison on DTA-Multi,
+ArtGS-Multi, and PARIS. Results are reported separately for rev-
+olute (Rev) and prismatic (Pri) joints. Chamfer distances are mul-
+tiplied by 103. Best, second.
+CD-s ↓
+CD-m ↓
+CD-w ↓
+DTA-Multi (2)
+Rev (2)
+Pri (1)
+Rev (2)
+Pri (1)
+Rev (2)
+Pri (1)
+ArtGS
+0.71
+0.80
+0.16
+0.27
+0.85
+0.96
+GaussianArt
+0.92
+–
+11.55
+–
+4.10
+–
+REArtGS++
+4.84
+4.67
+2.15
+2.45
+4.87
+3.79
+Ours
+0.81
+0.82
+0.14
+0.27
+0.92
+0.97
+ArtGS-Multi (5)
+Rev (4)
+Pri (3)
+Rev (4)
+Pri (3)
+Rev (4)
+Pri (3)
+ArtGS
+0.90
+0.81
+0.17
+6.56
+0.93
+0.85
+GaussianArt
+1.50
+0.74
+13.09
+1.04
+4.60
+0.91
+REArtGS++
+3.81
+1.71
+18.31
+40.95
+3.68
+1.57
+Ours
+1.00
+0.76
+0.14
+1.51
+1.10
+0.90
+PARIS-Syn (10)
+Rev (8)
+Pri (2)
+Rev (8)
+Pri (2)
+Rev (8)
+Pri (2)
+PARIS
+6.48
+7.03
+48.79
+92.35
+4.48
+7.28
+ArtGS
+3.05
+3.94
+0.47
+1.05
+2.47
+2.93
+GaussianArt
+2.91
+3.24
+21.77
+0.67
+8.30
+2.85
+REArtGS++
+5.77
+4.99
+1.96
+16.42
+5.76
+4.05
+Ours
+2.45
+3.37
+0.95
+0.95
+2.27
+2.98
+PARIS-Real (2)
+Rev (1)
+Pri (1)
+Rev (1)
+Pri (1)
+Rev (1)
+Pri (1)
+PARIS
+38.82
+75.75
+132.93
+520.83
+20.91
+67.05
+ArtGS
+1.75
+4.35
+0.93
+52.59
+1.19
+2.64
+GaussianArt
+3.00
+6.29
+0.66
+7.43
+2.47
+6.25
+REArtGS++
+3.27
+13.38
+2.25
+278.63
+3.00
+5.07
+Ours
+1.35
+5.40
+0.79
+35.11
+1.30
+5.43
+C.2. Qualitative Results
+We
+provide
+additional
+qualitative
+comparisons
+on
+Articulate-100 in Figs. S5-S7.
+3
+
+
+Figure S2. Physics simulation in NVIDIA Isaac Sim. Top: ar-
+ticulated assets converted from our part-aware Gaussian geometry
+and explicit joint parameters. Bottom: the resulting configura-
+tions after external forces are applied to the movable links. Revo-
+lute parts rotate about the recovered axes, whereas prismatic parts
+translate along the recovered directions.
+C.3. Simulation
+We use NVIDIA Isaac Sim to demonstrate that the recon-
+struction produced by StructArt can be converted into an ex-
+ecutable articulated asset. We first separate the part-aware
+Gaussians according to their part assignments and extract a
+triangular mesh for each rigid part. These meshes define the
+visual and collision geometry of the corresponding URDF
+links, with the static part serving as the root link. The re-
+covered joint parameters provide the URDF kinematic spec-
+ification: for a revolute joint, the predicted axis point and
+direction define the joint origin and rotation axis; for a pris-
+matic joint, the predicted translation direction defines the
+sliding axis.
+The recovered rotation angle or translation
+magnitude determines the observed articulation range. The
+resulting URDF is imported into Isaac Sim for simulation.
+We then apply external forces to the movable links and
+let the physics engine evolve the objects under the recov-
+ered joint constraints. As shown in Fig. S2, drawers trans-
+late along the predicted prismatic directions, while doors,
+spectacle frames, laptop screens, and folding-chair compo-
+nents rotate about the predicted axes. These results further
+demonstrate the applicability of StructArt reconstructions to
+Figure S3. Failure caused by a small movable part. The two re-
+constructed states of Toilet 102621 are shown with the mov-
+able lever highlighted in red. Because the lever is supported by
+only approximately 117–169 Gaussians, the rigid and translation-
+only hypotheses produce insufficiently discriminative geometric
+reconstruction errors, causing the revolute lever to be classified as
+prismatic.
+physical simulation, enabling the recovered geometry and
+kinematics to serve as directly deployable articulated assets
+for downstream tasks such as robotic simulation, embodied
+interaction, and VR/AR applications.
+D. Failure Case Analysis and Limitations
+Failure case analysis.
+The two revolute–prismatic mis-
+classifications on Articulate-100 occur on two different toi-
+let instances. Figure S3 shows one of them, Toilet 102621,
+whose ground-truth revolute lever is predicted as prismatic.
+The main cause is the extremely small movable part: the
+lever is represented by only approximately 117–169 Gaus-
+sians across the two observed states. With such sparse ge-
+ometric support, the geometries recovered under the rigid
+and translation-only motion hypotheses yield similar Cham-
+fer distances, so the hypothesis comparison provides in-
+sufficient evidence to distinguish rotation from translation.
+Consequently, the rigid hypothesis does not obtain a clear
+advantage and the joint-type classifier selects the prismatic
+model.
+Limitations.
+Our dense-to-structural articulation repre-
+sentation abstracts detailed part-aware Gaussian geometry
+into compact cross-state structural cues, enabling accurate
+articulation inference from coherent part-level structure.
+However, for small parts with sparse Gaussian support, or
+when occlusion and insufficient view coverage produce sub-
+stantially different part-aware reconstructions across states,
+the extracted structural representation can become biased,
+leading to inaccurate joint-type predictions. A promising
+future direction is to incorporate generative completion pri-
+ors to recover unobserved part geometry and provide more
+stable structural evidence for articulation inference.
+4
+
+
+Figure S4. Additional qualitative comparisons on PARIS. StructArt reconstructs clean movable-part geometry with joint axes aligned to
+GT in both states, whereas GaussianArt and REArtGS++ produce noisy or distorted movable parts, e.g., the laptop screen, the folding-chair
+seat, and the stapler arm.
+5
+
+
+Figure S5. Additional qualitative comparisons on Articulate-100. These multi-part cabinets combine revolute doors and prismatic drawers.
+The baselines frequently merge or fragment neighboring parts and predict axes that drift away from the hinges or point in wrong directions,
+whereas StructArt recovers part decompositions and joint axes consistent with GT.
+6
+
+
+Figure S6. Additional qualitative comparisons on Articulate-100. On densely articulated cabinets, the baselines produce scattered spurious
+axes and assign large portions of the static body to movable parts (e.g., REArtGS++ in the second example), whereas StructArt keeps each
+door and drawer as a coherent rigid part with an accurate axis.
+7
+
+
+Figure S7. Additional qualitative comparisons on Articulate-100. Even for objects with few movable parts, ArtGS and REArtGS++ assign
+the static tabletop to the movable door (first example), and REArtGS++ fails to reconstruct the laptop screen (last example); StructArt
+recovers both the part decomposition and the joint axes.
+8

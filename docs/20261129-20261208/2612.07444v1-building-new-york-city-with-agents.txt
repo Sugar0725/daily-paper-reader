@@ -1,0 +1,2534 @@
+Building New York City with Agents
+Zizhang Li1,2*
+Carlos Esteves2
+Haochen Wang3
+Aleksander Hoły´nski3
+Noah Snavely3
+Jiajun Wu1
+Ameesh Makadia2
+1Stanford University
+2Google Research
+3Google DeepMind
+https://kyleleey.github.io/city_agent_web
+City ﬂy-through views with diverse components 
+Articulated parts 
+Reconstructed city renderings vs. real-world images 
+MANHATTAN 
+MIDTOWN 
+Figure 1. Reconstructing a real-world city. Starting from building map locations, our agentic framework reconstructs a whole district
+of Midtown Manhattan in New York City as executable programs. The top row compares our renderings with real photos from the same
+viewpoints, and the bottom two rows show diverse architectural components and the articulated windows and doors of our buildings.
+Abstract
+We present an agentic framework for reconstructing
+real-world cities as articulated 3D digital twins with se-
+mantic parts, operable joints, carved openings and inte-
+rior floors, starting from building map locations.
+While
+prior works are restricted to static surface shells or generic
+procedural layouts, we equip coding agents with a struc-
+tured domain harness to synthesize faithful, executable 3D
+building programs. The harness first retrieves and grounds
+*Work completed during an internship at Google Research
+multi-modal data from maps, street and aerial imagery, and
+web facts into a specification fixing each building’s coarse
+structure. Conditioned on this specification, the agent it-
+eratively programs the facades, architectural elements and
+shapes using a hierarchical building SDK, refining with ge-
+ometric and visual verifier checks. Furthermore, because
+scaling frontier agents across thousands of buildings is pro-
+hibitively expensive, we introduce harness evolving, which
+distills and merges recurring 3D structures from a small set
+of strong runs into tested skill functions to transfer fron-
+tier capabilities to a low-cost agent. Experimental results
+across thousands of city buildings demonstrate that our ap-
+1
+arXiv:2612.07444v1  [cs.CV]  3 Dec 2026
+
+
+proach outperforms bare coding agents while scaling near-
+frontier accuracy and diversity across an entire urban dis-
+trict at a fraction of the cost.
+1. Introduction
+Reconstructing real-world cities as functional 3D digi-
+tal twins is a foundational problem for urban simula-
+tion [20, 44], virtual reality [52, 57], and embodied AI re-
+search [42, 71].
+Specifically, a reconstructed city is far
+more useful when its buildings go beyond a single fused
+surface to include semantic parts, operable doors and win-
+dows mounted on physical joints [7, 70], and interior floors.
+Reconstructing such articulated, programmable 3D assets
+directly for real-world cities bridges the gap between static
+visual mapping and interactive simulation.
+However, existing paradigms struggle to produce these
+desired reconstructions of real-world buildings at city
+scale. Image and sensor-based reconstruction methods, like
+structure-from-motion [1, 43], neural radiance fields [33,
+41, 53], and 3D generative models [63], are designed to
+accurately capture geometry and appearance, yet they out-
+put unsegmented representations without semantic parts or
+joints, and degrade under occlusions or noisy poses. On the
+other hand, procedural modeling approaches for structured
+3D buildings and city layouts [34, 39, 40, 54] yield clean
+geometry by design, but lack the expressivity to reflect the
+complexity and irregularity of real-world urban scenarios.
+LLM-based coding agents [3, 37] have emerged as a
+promising alternative for 3D modeling and reconstruc-
+tion [2, 18, 73], representing 3D geometry as executable
+code with clean part hierarchies and articulated joints.
+Yet most agentic methods generate plausible scenes from
+text [50, 66] or model objects and indoor rooms from clean,
+well-specified inputs [17, 73], whereas a real building must
+be inferred from partial, conflicting public data. We find
+that even a frontier coding agent, given a building’s address,
+web access and a large budget, misjudges its shape and can
+reduce diverse parts to generic boxes.
+While modern coding agents can already generate 3D
+building programs, unlocking their full potential on real-
+world architecture requires wrapping the agent in an appro-
+priate domain harness [65] tailored to this task. Given only
+the map locations of buildings in a city, we design a struc-
+tured harness that reconstructs each building as a Python
+program compiled into articulated unified robot description
+format (URDF) file and meshes through two core compo-
+nents. First, because no single data source suffices from
+a map location alone, our harness automatically retrieves
+and grounds useful multi-modal data, including map foot-
+prints and tags, posed street-level views, aerial imagery, and
+web facts, guiding the agent to compile them into a unified
+specification that fixes the building’s site, overall massing,
+and storey layout before modeling begins. Next, rather than
+generating raw meshes in a single pass, the builder agent
+writes code for the remaining facade organization, archi-
+tectural elements, and articulated parts using a hierarchi-
+cal building Software Development Kit (SDK) paired with
+closed-loop verifying checks, ensuring that coarse massing
+is locked, joints are physically valid, and renderings of the
+building align with the retrieved photos.
+Within this harness, reconstruction quality improves
+with per-building compute: the strongest frontier agent with
+more refinement turns achieves the highest visual fidelity.
+However, this per-building cost is prohibitive at city scale,
+where the agent must author thousands of buildings. To this
+end, we propose harness evolving as a strategy to trans-
+fer the strong frontier agent’s capabilities to a lower-cost,
+lower-capability base model that would otherwise lack the
+ability to author complex 3D architectural structures from
+scratch. Observing that buildings within a city often share
+recurring architectural components, which our hierarchy
+cleanly decouples from coarse massing, we run both an
+expensive strong configuration and a cheap base configu-
+ration on a small subset of buildings.
+Each pair reveals
+what the base agent fails to build, and an evolving agent
+can distills and merges novel and recurring structures from
+the strong runs into a library of tested, reusable skill func-
+tions [29, 47, 59]. Equipped with this evolved harness, the
+cheap base model inherits these structural skills and can ef-
+ficiently reconstruct the entire city district.
+We validate our system across thousands of buildings in
+modern cities, demonstrating faithful and realistic 3D build-
+ing reconstruction at city scale (Fig. 1). To summarize our
+main contributions:
+• We build a domain harness that automatically retrieves
+and grounds multi-modal data from map locations and
+structures code generation with a hierarchical building
+SDK and closed-loop verifying checks.
+• We propose harness evolving to distill and merge reusable
+structural skills from strong agent runs, enabling a cheap
+agent to inherit complex architectural components at a
+fraction of the cost.
+Through experiments we demonstrate our agentic system
+outperforms bare coding agents while scaling near-frontier
+reconstruction quality across an entire urban district.
+2. Related Work
+City-scale Reconstruction: Early work on city-scale 3D
+reconstruction approached the problem through structure-
+from-motion (SfM), multi-view stereo, and aerial LiDAR
+scanning to recover urban geometry from large image col-
+lections or point clouds [1, 25, 35, 43]. Following the ad-
+vent of neural radiance fields [33] and 3D Gaussian splat-
+ting [22], this line of research was extended to large-scale
+2
+
+
+urban neural reconstruction [14, 23, 41, 53, 55] and gener-
+ative city modeling [6, 45, 60, 63]. However these methods
+are geared towards novel-view synthesis applications rather
+than generating complete functional environments.
+An alternative paradigm relies on procedural modeling
+and shape grammars [34, 39, 62], which recent works [40,
+54] have scaled to large scenes. Recent concurrent works
+have begun exploring multi-modal agents for urban model-
+ing [21, 28, 51], yet they remain limited to generating syn-
+thetic layouts, coarse massing blocks, or isolated facade ele-
+ments from a specific modality. We instead combine multi-
+modal data to reconstruct each real building from its mass-
+ing down to its operable parts.
+3D Modeling with Coding Agents:
+Representing 3D
+scenes and assets as executable code has gained significant
+traction with advances in coding agents. Early LLM-based
+works [11, 24, 50, 66, 69] primarily focus on generating
+scene layouts or invoking predefined procedural functions
+from text prompts. Subsequent approaches [8, 16, 68] ex-
+tend code generation to broader 3D modeling tasks and in-
+corporate iterative visual feedback for more stable, closed-
+loop refinement. Because code can naturally encode part
+hierarchies and kinematic graphs, recent works have fur-
+ther applied coding agents towards articulated 3D model-
+ing [17, 30, 49, 73], coupling code synthesis with execution
+and visual verifiers to generate articulated objects for in-
+door scenes. Reconstructing real-world city buildings poses
+fundamentally different challenges, as buildings span mul-
+tiple architectural scales and must be inferred from noisy,
+uncalibrated in-the-wild evidence. To address these chal-
+lenges, our harness automatically grounds multi-modal ur-
+ban data and equips the agent with a hierarchical building
+SDK and closed-loop verifier checks to reliably reconstruct
+articulated real-world buildings.
+Agent Harnesses and Skill Distillation: A coding agent’s
+capabilities are heavily shaped by the surrounding har-
+ness [48, 61, 65, 67], including its action space, domain
+interfaces, and verification loop. In 3D code generation,
+recent benchmarks [12, 27, 58] similarly demonstrate that
+equipping agents with domain tools like active visual feed-
+back can substantially improve 3D reconstruction quality
+across different backbone models.
+Beyond static harnesses, agents can accumulate reusable
+knowledge as dynamic harness components. Building on li-
+brary learning in program synthesis [10, 13], various agent
+frameworks [29, 31, 59, 72] propose to continually archive
+verified code routines into a growing skill library for dif-
+ferent domains.
+On the other hand, recent skill distilla-
+tion methods [5, 26, 47, 64] show the possibility to transfer
+capabilities from expensive frontier models to lightweight
+agents by distilling trajectories into reusable workflows.
+In our task, however, the core bottleneck for a low-cost
+model is its limited geometric expressiveness when author-
+ing complex 3D architecture structures. Our harness evolv-
+ing mechanism addresses this by distilling recurring 3D ar-
+chitectural structures from strong agent runs into parame-
+terized and verified structural skills, directly expanding the
+performance of a low-cost agent so it can reconstruct com-
+plex, diverse buildings at large city scale.
+3. Method
+Given a target urban region R specified as a set of building
+map locations {xi}, our goal is to reconstruct each real-
+world building x as a simulation-ready, articulated 3D dig-
+ital twin a = (M, J ), consisting of semantic mesh parts
+M connected by kinematic joints J (exported as URDF
+and meshes). Rather than predicting raw 3D geometry in a
+single forward pass, we formulate this building reconstruc-
+tion as an iterative program synthesis problem [73]. Each
+building asset a is defined by an executable Python program
+y (building.py) authored by a coding agent A operat-
+ing inside a domain harness H = (G, S, V, L), where each
+component is defined below.
+As illustrated in Fig. 2, our framework operates in three
+stages: Multi-modal data grounding (Sec. 3.1), where the
+grounding module G automatically retrieves heterogeneous
+data for x, forms the evidence E(x), and compiles a formal
+specification z = G(E(x)) that settles the coarse geometry.
+Programmatic reconstruction (Sec. 3.2), where the agent
+iteratively edits the program y using a hierarchical building
+SDK S and receives structured execution and visual feed-
+back from a closed-loop verifier V. Finally, Harness evolv-
+ing (Sec. 3.3), which distills reusable structural skills L∗
+from a small set of expensive frontier agent runs so that a
+cost-efficient base agent can scalably reconstruct thousands
+of buildings across R. Here a skill is not text instruction
+but executable code: one Python file whose parameterized
+entry function builds one recurring architectural structure or
+shape, like a cornice or a fire escape.
+3.1. Multi-Modal Data Retrieval and Grounding
+Automated Evidence Retrieval: Because no single data
+source captures the complete 3D geometry and semantics
+of a real-world building, our system automatically retrieves
+multi-modal public evidence starting solely from the build-
+ing’s map coordinate xi, given as latitude and longitude.
+Specifically, the current retrieval pipeline queries four com-
+plementary modalities: (i) the OpenStreetMap (OSM) [15]
+for building’s footprint polygon Posm ⊂R2, height tags,
+and surveyed building-part sub-polygons; (ii) posed street
+images Istreet extracted from 360◦panoramas in Mapil-
+lary [32], each associated with a camera pose πk; (iii) the
+aerial photo Iaerial from public sources [36, 56], which
+uniquely disambiguates roof topology and inner courtyards;
+3
+
+
+Map Location 
+Street Views & Aerial Image 
+60 m 
+55 m 
+29 m 
+88 m 
+Map Footprint & Massing 
+Web Facts 
+1
+2
+3
+storeys
+21
+# NPS
+bays_fifth_ave
+18
+# LPC 1966
+double_height_bays
+9
+# LPC 1966
+Searched Web Facts 
+𝐿! Site 
+𝐿" Massing 
+𝐿# Storey 
+Grounding Agent 
+Builder Agent 
+𝐿$ Facade System 
+𝐿% Element 
+𝐿& Shape 
+spec.json
+building.py
+Prismatic Joint 
+Revolute Joint 
+VS. 
+…… 
+Paired Strong / Base Runs 
+Evolving Agent 
+Function Test 
+Form Check 
+{ }
+Replay Check 
+Skill Library
+Accepted into 
+Deploy at City Scale 
+Multi-modal Data Grounding 
+Harness-driven Programmatic Reconstruction 
+Harness Evolving 
+Final Building, Articulated Parts in Orange 
+Figure 2. Overview of our framework. From a building’s map location, the grounding agent compiles retrieved multi-modal data into a
+specification that fixes the coarse structure. The builder agent then iteratively writes the details, yielding an articulated building. Harness
+evolving distills skills from paired strong and base runs, which can be used at large city scale.
+and (iv) searched web facts Fweb, obtained via LLM queries
+with search tools that extract architectural descriptions and
+numeric attributes such as heights and storey counts.
+To ensure cross-modal reliability, the agent further fil-
+ters all retrieved imagery, discarding occluded, indoor, or
+mismatched views and refining the camera poses πk. All
+aforementioned data then form the multi-modal evidence:
+E(x) =
+
+Posm, {(Ik, πk)}Kimg
+k=1, Iaerial, Fweb
+	
+.
+(1)
+During subsequent code generation, the builder agent may
+issue on-demand web or image queries under a strict budget
+to append newly retrieved data to E(x).
+Coarse Building Specification: Empirically, we find that
+directly exposing raw multi-modal evidence E(x) to a cod-
+ing agent often leads to severe geometric inconsistencies.
+To prevent this, our harness decomposes a building into a
+six-level hierarchy (L0, . . . , L5) (Fig. 2) and compiles E(x)
+into a structured specification z = (L0, L1, L2) that fixes
+the first three levels before any code is written:
+• L0: Site, the metric footprint polygon Posm and building’s
+local coordinate frame;
+• L1: Massing, a partition of the footprint into vertical vol-
+umetric zones with explicit base and roof heights;
+• L2: Storey, vertical bands of floors with defined heights
+and repetition counts.
+Specifically, we first directly construct a draft specification
+z0 from the map’s surveyed building parts and tags. Then
+the agent proposes a revised z based on the imagery and
+facts in E(x), and inconsistencies from z0.
+3.2. Harness-driven Programmatic Reconstruction
+Hierarchy SDK S: Each building asset a is defined by a
+Python program y, namely building.py, exposing two
+entries: build building() to construct the articulated
+3D model of the building, and run tests() to execute
+building specific assertions.
+Following the six-level hierarchy, the SDK initializes the
+coarse structure z = (L0, L1, L2) as hollow storey shells
+with interior floor slabs. The coding agent then authors code
+for the remaining three levels:
+• L3: Facade system, specifying the spatial layout and
+rhythm of elements across building elevation;
+• L4: Elements, representing self-contained architectural
+structures, e.g., cornices, fire escapes;
+• L5: Shapes, the solid forms of individual parts.
+A strict hierarchical rule then governs the process: a defect
+at level Lk must be resolved at Lk instead of L>k, e.g., an
+incorrect window rhythm shouldn’t be fixed by tweaking
+pillar geometry at L5. Beneath all levels, S provides a ge-
+ometry kernel for the agent: primitives such as boxes and
+cylinders, and operations such as extrusions, sweeps and
+booleans. Under this setting, any specific structures must
+4
+
+
+either be programmed from scratch using existing SDK or
+invoked from an evolved skill library L (Sec. 3.3).
+Closed-Loop Verification V: Rather than generating y in
+one shot, the harness calls the agent iteratively to edit the
+code, compile the asset, and repair defects based on struc-
+tured feedback [73]. At iteration t, the verifier V executes
+program yt to produce candidate asset at and feedback st
+given initial specification and evidence:
+(at, st) = V
+ yt, z, E(x)
+
+,
+(2)
+and the agent A edits the program given all previous traces:
+yt+1 = A
+ E(x), z, L, {(yτ, sτ)}t
+τ=1
+
+.
+(3)
+Notably, the returned feedback st = (sgeo
+t , svis
+t ) consists of
+two parts. sgeo
+t
+flags code-level compilation errors, and geo-
+metric errors such as floating parts and penetrations. On the
+other hand, svis
+t
+corresponds to visual comparison between
+building renderings and images in evidence.
+In practice, before editing code, the agent must submit
+an explicit text plan, which improves the reliability of the
+process. The iterative loop in Eq. 3 terminates at step T
+only when sgeo
+T
+is free of errors and all planned steps have
+been achieved.
+Optional Visual Refinement Stage: While the aforemen-
+tioned agent pipeline suffices for standard runs, inspired by
+recent advances in agentic 3D modeling [2, 18], we append
+an optional stage to maximize visual fidelity by local re-
+finement. Whereas svis
+t
+reads whole building renders and
+mainly catches global errors, fine local defects are barely
+visible at that scale. Given the output aT from the previous
+process, an independent vision-language model (VLM) in-
+spects wide and close-up renders against the reference pho-
+tos, and proposes a set of localized visual defects ∆=
+{δm}M
+m=1, each paired with a high-resolution reference
+crop. Another coding agent then addresses each defect δm
+sequentially by authoring a modular function inside y. Each
+added function is independently tested for compilation, and
+another stateless VLM re-evaluates ∆after each round until
+all defects are resolved or the budget is reached.
+3.3. Harness Evolving
+Running our harness with a frontier coding agent and visual
+refinement (strong runs) yields highly detailed and realis-
+tic buildings, but its computational cost is prohibitive for a
+city district of thousands of buildings. Conversely, running
+a lightweight model in a single stage (base runs) is cost-
+efficient but struggles to author complex architectural struc-
+tures from scratch. Crucially, our six-level building hierar-
+chy makes it possible to bridge this gap through skill distil-
+lation: because the grounded specification z = (L0, L1, L2)
+already locks each building’s coarse geometry and isolates
+self-contained architectural structures at level L4 (decou-
+pled from building-specific layouts at L3), even the cheap
+base model reliably reconstructs the coarse massing, while
+the advantage of strong runs is concentrated in reusable L4
+structures and L5 shapes.
+Since buildings within a city
+can share a common architectural vocabulary, we propose
+harness evolving to distill these recurring structures from
+a small set of paired strong and base runs directly into a
+reusable skill library L∗for the base runs on large city scale.
+Cross-Building Skill Distillation and Merging: We exe-
+cute both the strong and base configurations on a small sub-
+set of N buildings Revo = {xi}N
+i=1 (with N ≪|R|). An
+automated, LLM-free pre-pass extracts the pool of all can-
+didate functions authored across the strong programs and
+refinement rounds:
+Fcand =
+N
+[
+i=1
+Funcs
+ ystrong
+i
+
+,
+(4)
+and organizes Fcand across buildings mainly by function
+names. An evolving agent then processes Fcand along with
+the paired run traces. Paired traces on the same building
+reveal which structures the base agent fails to build on its
+own, telling the evolving agent where distilled skills help
+most. Every candidate f ∈Fcand must be accounted for
+with a decision: it is either declined with a specific reason
+or folded into a reusable L4 or L5 structural skill gk(θ).
+A central insight of our method is that cross-building
+merging is essential for skill transferability:
+functions
+largely copied from individual buildings encode specific
+and narrow information, whereas merging implementations
+of the same architectural concept, e.g., cornices, fire es-
+capes, storefronts, across a cluster of strong runs yields a
+much more generalizable abstraction. Each merged skill gk
+encapsulates internal part hierarchies and rules while ex-
+posing only photo-observable parameters θ like repetition
+counts, primary dimensions in storey and bay units, etc.
+Independent Acceptance Gates: No distilled skill is ac-
+cepted by the evolving agent alone. A skill gk enters L∗
+only if it passes three automated gates: a function test runs
+gk on a fixed synthetic test building shared by all skills and
+requires a clean compile, no floating parts and collision-free
+joints; a form check statically verifies the code format and
+rejects fixed values; and a replay check swaps gk into a copy
+of a strong program it merges and requires a clean compile
+and visual agreement with the original rendering.
+3.4. City Scale Deployment
+Once harness evolving completes on Revo, the resulting
+package is appended to the base harness.
+When recon-
+structing any building x ∈R, the base run then searches,
+previews, and commits to relevant skills from L∗during
+its planning phase. Finally, to assemble a complete urban
+5
+
+
+Reference Image 
+& GT Volume 
+Codex* 
+Ours (strong) 
+Ours (base) 
+Ours (evolve) 
+Figure 3. Qualitative comparison. Each building shows two views (top) and close-ups (bottom) results from different methods, next to a
+reference photo and the ground-truth volume.
+district, we combine the reconstructed buildings with two
+street-level layers, including the geometry and appearance
+of roads and urban decorative objects. Both layers are also
+represented through code, and we design a relatively sim-
+ple agent harness to construct these components given map
+locations. Please refer to the Appendix for more details.
+4. Experiments
+Experimental setup: We evaluate our system on a 4 km2
+district of Midtown Manhattan area containing 3788 Open-
+StreetMap buildings [15]. For controlled evaluations, we
+sample two disjoint subsets: Set A, 50 buildings spanning
+diverse architectural styles, used for harness evolving, and
+Set B, another 50 buildings held out for testing. Our strong
+configuration uses GPT-6 Astra [38] in the harness with
+two-stage visual refinement; our base configuration uses a
+much cheaper model, Gemini 3.8 Flash, with the proposed
+harness through API calls. Harness evolving invokes a sin-
+gle Codex call on the 50 paired strong and base runs of Set
+A, and evolve denotes the base configuration equipped with
+the resulting evolved harness.
+6
+
+
+Reference Image 
+& GT Volume 
+Ours(base) 
+w/o grounding 
+w/o feedback 
+Figure 4. Qualitative ablation. Our full harness against removing
+multi-modal data grounding or feedback, with a global view and a
+close-up view for each building.
+Baselines: To evaluate our domain harness, we mainly
+compare against a native bare coding agent, Codex∗. It runs
+the same Astra model and uses similar per-building com-
+pute budget as our strong configuration, with each build-
+ing’s street address and standard geometry libraries given,
+but without our harness. We further align each of its out-
+puts to the ground-truth footprint center prior to evaluation.
+Metrics: We evaluate geometric accuracy against the NYC
+3-D Building Model [4] using 3D volume IoU and 2D foot-
+print IoU over all buildings present in the ground truth. Be-
+cause the ground-truth models are mostly coarse, we further
+measure geometric expressiveness via shape diversity [19],
+reported both as the average per building (bldg.) and across
+the entire building set (set). To evaluate perceptual qual-
+ity, we use a VLM ranking judge, which has been shown
+to align closely with human perception [46]. Given fixed-
+view renderings of each building, the VLM ranks methods
+across three criteria: building realism, fidelity to the refer-
+ence images, and geometric detail. We report the mean rank
+(mean±std over five shuffled trials, lower is better), and the
+pairwise preference rate at city scale. Computation cost is
+reported in USD and million tokens per building.
+IoU↑
+Shape div.↑
+VLM rank↓
+Cost↓
+Method
+3D
+2D
+bldg.
+set
+Real.
+Fid.
+Det.
+$
+Tok.
+Set A (evolve set)
+Codex∗
+0.704 0.759 16.2
+44.3 2.34±.07 2.84±.07 2.60±.02 19.40 12.14
+Ours: base
+0.782 0.874 14.9
+45.3 3.15±.04 3.30±.03 3.05±.07
+1.61
+4.71
+Ours: evolve 0.833 0.912 23.0
+72.8 2.68±.10 2.48±.07 2.49±.05
+1.48
+5.63
+Ours: strong 0.865 0.926 24.6
+75.9 1.83±.07 1.39±.04 1.87±.05 21.77 14.59
+Set B (held out)
+Codex∗
+0.794 0.853 17.5
+41.1 2.37±.05 2.73±.05 2.47±.02 18.35 11.45
+Ours: base
+0.778 0.878 14.4
+39.1 3.27±.05 3.44±.05 3.23±.03
+1.70
+4.73
+Ours: evolve 0.824 0.938 20.3
+57.0 2.64±.04 2.41±.04 2.49±.02
+1.58
+5.86
+Ours: strong 0.856 0.939 21.5
+68.0 1.71±.09 1.42±.05 1.80±.05 20.22 13.33
+Table 1. Quantitative comparison on Set A and held-out Set B.
+Codex∗is a budget-matched bare coding agent; base, evolve and
+strong are our harness configurations. VLM ranks are among the
+four methods of each set (mean±std over five trials); cost is USD
+and million tokens per building.
+Full details on implementation, baseline setup and metric
+definition are provided in Appendix.
+4.1. Main Results
+Effectiveness of the harness: We compare our harness
+configurations against the bare coding agent Codex∗in
+Fig. 3 and Tab. 1. Despite operating at the same compute
+budget and receiving location alignment, Codex∗achieves
+substantially lower 3D and 2D IoU than strong across both
+sets, and falls well behind evolve at a fraction of the cost.
+In the output of Codex∗, a few repeated primitives domi-
+nate its meshes, yielding lower per-building and set-level
+shape diversity than evolve and strong. Visually, as seen in
+Fig. 3, Codex∗tends to produce generic shapes for many di-
+verse parts, and also can make mistakes in the overall build-
+ing, whereas our system accurately recovers both the coarse
+ground-truth massing and local details, leading the VLM to
+rank strong best across all criteria.
+Effectiveness of harness evolving: As shown in Tab. 1,
+equipping the low-cost base model with the evolved har-
+ness (evolve) consistently boosts performance across both
+Set A and held-out Set B at slightly lower cost, with gains
+on unseen Set B buildings mirroring those on Set A. More-
+over, evolve elevates base’s per-building and set-level shape
+diversity toward strong’s level and consistently outperforms
+base across all three VLM criteria.
+Fig. 3 shows how
+distilled skills expand the expressiveness of the low-cost
+model: while base captures the coarse massing with rela-
+tively plain facades, evolve has the capability to reconstruct
+detailed structures such as multi-tier fire escapes, ground-
+floor storefronts, and also the complex facade structure,
+closely approaching strong. Note in rare cases like in the
+first building of Fig. 3, the base tries to generate a fire es-
+cape, but with clear artifacts.
+City-scale reconstruction: We further deploy evolve and
+base to reconstruct all 3788 buildings across the Midtown
+7
+
+
+Areaway fence 
+Barber pole 
+Window AC 
+Letter sign 
+Stoop 
+Fire escape 
+Grille gate 
+Roof fan bank 
+Console 
+Roof water tank 
+Urn shape 
+Balustrade 
+Crown arcade 
+Portico 
+Oriel 
+Shutters 
+Mansard roof 
+Oculus  
+Niche 
+Corner turret Carriage portal 
+Cupola 
+Figure 5. Skill libraries of two cities. Example skills from the libraries evolved on New York pairs (left) and Paris pairs (right).
+IoU↑
+Shape div.↑
+Preferred over base (%)↑
+Cost↓
+Method
+3D
+2D
+bldg.
+set
+Real.
+Fid.
+Det.
+$
+Tok.
+base
+0.765
+0.881
+15.9
+50.2
+–
+–
+–
+2.14
+5.19
+evolve
+0.782
+0.906
+20.7
+64.1
+78
+70
+76
+1.77
+4.45
+Table 2. City-scale reconstruction. Both base and evolve recon-
+struct the whole Midtown Manhattan district. Preferred over base:
+share of buildings on which the VLM ranks evolve above base.
+IoU↑
+VLM rank↓
+Cost↓
+Library
+Skills
+3D
+2D
+Real.
+Fid.
+Det.
+$
+Tok.
+evolve
+85 0.820 0.934 1.74±.06 1.75±.03 1.70±.04 1.58 5.86
+evolve-less
+368 0.788 0.893 2.08±.07 2.08±.07 2.13±.07 3.16 10.85
+evolve-copy 1,421 0.821 0.904 2.19±.09 2.17±.06 2.17±.05 3.43 13.36
+Table 3. Ablation on how to evolve. Each row equips the base
+agent with a library built from the same Set A candidates and is
+evaluated on held-out Set B. Skills is the library size.
+Manhattan district, composed with our road network and ur-
+ban object layers in Fig. 1. In Tab. 2, across the full district,
+evolve outperforms base in 3D and 2D IoU, substantially in-
+creases both per-building and district-wide shape diversity,
+and requires even lower cost. In pairwise VLM evaluations,
+evolve is preferred over base on a clear majority of buildings
+across realism, fidelity, and detail.
+4.2. Ablation Studies
+How to distill skills in harness evolving: To study how
+to perform skill distillation effectively in harness evolv-
+ing, we compare three strategies for constructing a skill li-
+brary from the same Set A candidate pool in Tab. 3: in-
+specting candidates globally across all buildings (evolve),
+processing buildings in isolated batches (evolve-less), and
+directly importing all valid candidate functions without
+evolving (evolve-copy).
+Inspecting candidates across all
+buildings in evolve encourages cross-building consolida-
+tion, yielding far fewer yet highly merged skill functions
+(85 skills, vs. 368 in evolve-less and 1421 in evolve-copy).
+As shown in Tab. 3, this compact, highly merged library
+achieves the best VLM rankings across all criteria, and
+roughly half the inference cost of both variants. The skill-
+reuse statistics in Tab. 4 confirm why: highly merged skills
+are broadly reusable on unseen buildings, called on 98% of
+the buildings, averaging 17.3 skill calls per building. In con-
+trast, the less merged skills of evolve-less and evolve-copy
+Metric
+evolve -less -copy
+Skills used / bldg.
+7.5
+1.0
+1.4
+Bldgs. w/ skill (%)
+98
+48
+50
+Skill calls / bldg.
+17.3
+1.9
+2.9
+Table 4. Skill reuse on held-out
+set. Per-building skill use with
+the different libraries:
+evolve,
+evolve-less and evolve-copy
+Base preferred (%)↑
+Variant
+Real. Fid.
+Det.
+w/o ground.
+75
+88
+72
+w/o feedback
+69
+78
+71
+Table 5. Ablation on harness
+components. Share of build-
+ings where the VLM prefers
+base over each variant.
+are called far less often, on only about half of the buildings.
+Harness component ablations: We further ablate the core
+components of our base harness at city scale in Fig. 4 and
+Tab. 5 by removing multi-modal data retrieval (w/o ground-
+ing, using map inputs only) or closed-loop verification (w/o
+feedback, returning only compile signal and errors without
+checks on geometry or renderings). As seen in Fig. 4, w/o
+grounding can miss many details, while w/o feedback suf-
+fers from geometric defects such as floating or penetrating
+parts. Consequently, pairwise VLM evaluations across the
+district in Tab. 5 show that the full harness is strongly pre-
+ferred over both ablated variants across all criteria.
+4.3. Cross-City Skill Vocabulary
+Inspired by Doersch et al. [9], a city’s visual identity is de-
+fined not only by its famous landmarks, but by the recurring
+mid-level architectural elements shared across its streets.
+Whereas classical visual discovery mines these geograph-
+ically distinctive patterns as 2D image patches [9], our har-
+ness evolving naturally serves as a mechanism to discover
+and distill them as executable 3D structural skills. Run-
+ning the same evolving pipeline on strong and base pairs
+from a district in Paris and comparing the result with New
+York (Fig. 5) shows that each library captures the signature
+3D vernacular of its city: for example, New York pairs yield
+rooftop water tanks, fire escapes, and stoops (left), whereas
+Paris pairs yield structures like mansard roofs, balustrades,
+and corner turrets (right). Harness evolving thus provides
+an automated way to uncover a city’s distinctive 3D archi-
+tectural vocabulary directly from wild multi-modal data.
+8
+
+
+5. Conclusion
+We have presented a scalable agentic system that recon-
+structs real-world cities as executable 3D building programs
+starting from map locations. Rather than letting the agent
+write unconstrained code, we equip it with multi-modal
+grounding, a hierarchical building SDK, and closed-loop
+verification. Given the same model and budget, this harness
+recovers shapes and details that a bare coding agent misses.
+To reach city scale, harness evolving distills a small set of
+frontier agent runs into skills that a much cheaper model
+reuses on unseen buildings. The result is a low-cost sys-
+tem that achieves near-frontier reconstruction quality across
+an entire urban district. Beyond reconstruction, the evolved
+skill libraries capture each city’s distinctive architectural vo-
+cabulary.
+6. Limitations and Future Work
+From buildings to scenes: Our harness reconstructs a city
+at the scale of single buildings: each building is one pro-
+gram, and a district is composed of these programs with the
+road and street-object layers. Inside, a reconstruction stops
+at the storeys, with floors, openings, doors and windows
+but no rooms or furniture; outside, neighbouring buildings
+are reconstructed independently, although they share walls,
+street frontages and styles. Truly large-scale scenes call for
+extending the harness in both directions: down to indoor
+scenes and the objects in them, as the furnished storeys of
+Sec. C.2 illustrate, and up to blocks and street districts re-
+constructed at once, so that one code representation spans a
+scene from its rooms to its streets.
+Beyond one agent model: Harness evolving tailors the har-
+ness to one low-cost agent model: it distills the runs of a
+strong model into skills, so that the low-cost model recon-
+structs a whole district at a fraction of the strong model’s
+cost. The skills extend what this model can build, but read-
+ing the evidence, composing the skills and writing what no
+skill covers still rely on its implicit coding capability, so
+the result remains largely bounded by the agent model we
+use. A potential direction is to combine agent models at sev-
+eral levels, matched to the levels of granularity in the scene:
+stronger models where a single decision shapes much of the
+scene, such as the layout of a block or the facade system
+of a landmark, and low-cost models for the many buildings
+and repeated elements below them.
+Acknowledgments: We thank Chen Geng, Boyang Deng,
+Jeff Tan, Haian Jin, Guangzhao He, Charles Herrmann,
+Hadi Alzayer, Alexander Raistrick and Matt Zhou for their
+suggestions, comments and constructive discussions.
+References
+[1] Sameer Agarwal, Yasutaka Furukawa, Noah Snavely, Ian Si-
+mon, Brian Curless, Steven M Seitz, and Richard Szeliski.
+Building rome in a day. Communications of the ACM, 54
+(10):105–112, 2011. 2
+[2] ahujasid.
+mcp-for-blender.
+https://github.com/
+ahujasid/mcp-for-blender, 2026. 2, 5
+[3] Anthropic. Claude code. https://docs.anthropic.
+com/en/docs/claude-code/overview, 2026. 2, 9,
+10
+[4] Luciano Barbosa, Kien Pham, Claudio Silva, Marcos R
+Vieira, and Juliana Freire. Structured open urban data: un-
+derstanding the landscape. Big data, 2(3):144–154, 2014. 7,
+5
+[5] Jianlyu Chen, Yuyang Hu, Hongjin Qian, Jiawei Liu, Wen-
+qing Wei, Xiaolong Chen, Defu Lian, Zhicheng Dou,
+Chaozhuo Li, Qiwei Ye, et al.
+Repo-to-skill:
+Distill-
+ing github repositories into ai4ai skills.
+arXiv preprint
+arXiv:2609.02749, 2026. 3
+[6] Zhaoxi Chen, Guangcong Wang, and Ziwei Liu.
+Scene-
+dreamer: Unbounded 3d scene generation from 2d image
+collections. IEEE transactions on pattern analysis and ma-
+chine intelligence, 45(12):15562–15576, 2023. 3
+[7] Zoey Chen, Aaron Walsman, Marius Memmel, Kaichun Mo,
+Alex Fang, Karthikeya Vemuri, Alan Wu, Dieter Fox, and
+Abhishek Gupta.
+Urdformer: A pipeline for constructing
+articulated simulation environments from real-world images.
+arXiv preprint arXiv:2405.11656, 2024. 2
+[8] Bingquan Dai, Luo Li, Qihong Tang, Jie Wang, Xinyu Lian,
+Hao Xu, Minghan Qin, Xudong Xu, Bo Dai, Haoqian Wang,
+et al. Meshcoder: Llm-powered structured mesh code gen-
+eration from point clouds. Advances in Neural Information
+Processing Systems, 38:8917–8954, 2026. 3
+[9] Carl Doersch, Saurabh Singh, Abhinav Gupta, Josef Sivic,
+and Alexei A Efros. What makes paris look like paris? Com-
+munications of the ACM, 58(12):103–110, 2015. 8
+[10] Kevin Ellis, Catherine Wong, Maxwell Nye, Mathias Sabl´e-
+Meyer, Lucas Morales, Luke Hewitt, Luc Cary, Armando
+Solar-Lezama, and Joshua B Tenenbaum.
+Dreamcoder:
+Bootstrapping inductive program synthesis with wake-sleep
+library learning.
+In Proceedings of the 42nd acm sigplan
+international conference on programming language design
+and implementation, pages 835–850, 2021. 3
+[11] Weixi Feng, Wanrong Zhu, Tsu-jui Fu, Varun Jampani, Ar-
+jun Akula, Xuehai He, Sugato Basu, Xin Eric Wang, and
+William Yang Wang. Layoutgpt: Compositional visual plan-
+ning and generation with large language models. Advances
+in neural information processing systems, 36:18225–18250,
+2023. 3
+[12] Yipeng Gao, Lei Shu, Genzhi Ye, Xi Xiong, Ameesh
+Makadia, Meiqi Guo, Laurent Itti, and Jindong Chen.
+3dcodebench: Benchmarking agentic procedural 3d model-
+ing via code. arXiv preprint arXiv:2606.01057, 2026. 3
+[13] Gabriel Grand, Lio Wong, Maddy Bowers, Theo X Olaus-
+son, Muxin Liu, Joshua B Tenenbaum, and Jacob Andreas.
+Lilo: Learning interpretable libraries by compressing and
+9
+
+
+documenting code. In International Conference on Learn-
+ing Representations, pages 30399–30446, 2024. 3
+[14] Jianfei Guo, Nianchen Deng, Xinyang Li, Yeqi Bai, Bo-
+tian Shi, Chiyu Wang, Chenjing Ding, Dongliang Wang,
+and Yikang Li.
+Streetsurf:
+Extending multi-view im-
+plicit surface reconstruction to street views. arXiv preprint
+arXiv:2306.04988, 2023. 3
+[15] Mordechai Haklay and Patrick Weber. Openstreetmap: User-
+generated street maps. IEEE Pervasive computing, 7(4):12–
+18, 2008. 3, 6
+[16] Ian Huang, Guandao Yang, and Leonidas Guibas. Blender-
+alchemy: Editing 3d graphics with vision-language models.
+In European Conference on Computer Vision, pages 297–
+314. Springer, 2024. 3
+[17] Zhening Huang, Yueyan Li, Johnathan Chiu, Xiaoyang Lyu,
+Matt Zhou, Yuxin Yao, Joan Lasenby, and Shangzhe Wu.
+Litereality-agent: An agentic system for interactable 3d in-
+door scene reconstruction. arXiv preprint arXiv:2610.01863,
+2026. 2, 3
+[18] img2threejs.
+img2threejs.
+https://github.com/
+img2threejs/img2threejs, 2026. 2, 5
+[19] Lou Jost. Partitioning diversity into independent alpha and
+beta components. Ecology, 88(10):2427–2439, 2007. 7, 6
+[20] Tianjie Ju, Zheng Wu, Yueqing Sun, Yuhan Cui, Bobo Li,
+Shengqiong Wu, Pengzhou Cheng, Haodong Zhao, Zongru
+Wu, Xinbei Ma, et al. Urbanground: From local percep-
+tion to spatial agency in a real-scale city.
+arXiv preprint
+arXiv:2608.27456, 2026. 2
+[21] Elmehdi Kanna, Lukas Arzoumanidis, Huynh Duc An Son
+Nguyen, and Youness Dehbi. Svi2lod3: Agent-driven recon-
+struction of lod3 fac¸ade openings in semantic 3d city models
+from volunteered street view imagery using large language
+and visual models. arXiv preprint arXiv:2608.29992, 2026.
+3
+[22] Bernhard Kerbl, Georgios Kopanas, Thomas Leimk¨uhler,
+George Drettakis, et al. 3d gaussian splatting for real-time
+radiance field rendering. ACM Trans. Graph., 42(4):139–1,
+2023. 2
+[23] Bernhard Kerbl, Andreas Meuleman, Georgios Kopanas,
+Michael Wimmer, Alexandre Lanvin, and George Drettakis.
+A hierarchical 3d gaussian representation for real-time ren-
+dering of very large datasets. ACM Transactions On Graph-
+ics (TOG), 43(4):1–15, 2024. 3
+[24] Vikram Kumaran, Jonathan Rowe, Bradford Mott, and James
+Lester. Scenecraft: automating interactive narrative scene
+generation in digital games with large language models. In
+Proceedings of the AAAI Conference on Artificial Intelli-
+gence and Interactive Digital Entertainment, pages 86–96,
+2023. 3
+[25] Florent Lafarge and Cl´ement Mallet. Creating large-scale
+city models from 3d-point clouds: A robust approach with
+hybrid representation. International journal of computer vi-
+sion, 99(1):69–85, 2012. 2
+[26] Yubo Li, Yidi Miao, Yuntian Shen, and Yuxin Liu. Pando:
+Efficient multimodal ai agents via online skill distillation.
+arXiv preprint arXiv:2605.24785, 2026. 3
+[27] Ling Liu, Bingchen Gong, Amal Dev Parakkat, and Maks
+Ovsjanikov. 3dharnessbench: Probing agentic 3d-to-code ca-
+pabilities of frontier vision-language models. arXiv preprint
+arXiv:2609.06535, 2026. 3
+[28] Zishan Liu, Zecong Tang, RuoCheng Wu, Xinzhe Zheng,
+Jingyu Hu, Ka-Hei Hui, Haoran Xie, Bo Dai, and Zhengzhe
+Liu.
+Imagine a city: Citygenagent for procedural 3d city
+generation. arXiv preprint arXiv:2602.05362, 2026. 3
+[29] Runyu Lu, Yubo Wu, Ethan Kou, Letian Fu, Wenli Xiao,
+Ajay Mandlekar, Yinzhen Xu, Guanya Shi, Ken Goldberg,
+Ang Chen, et al.
+Aspire:
+Agentic/skills discovery for
+robotics. arXiv preprint arXiv:2607.00272, 2026. 2, 3
+[30] Yuanbo Lyu, Changjian Pan, Saining Zhang, Yi Yang,
+Peishuo Li, Zhiheng Li, Jialu Liu, Junhao Chen, Jiawei
+Weng, Yupeng Gao, et al. Rfw-a: Agentic procedural gen-
+eration of 400k articulated assets over 500 categories. arXiv
+preprint arXiv:2610.40333, 2026. 3
+[31] Ziyu Ma, Shidong Yang, Yuxiang Ji, Xucong Wang, Yong
+Wang, Yiming Hu, Tongwen Huang, and Xiangxiang Chu.
+Skillclaw: Let skills evolve collectively with agentic evolver.
+arXiv preprint arXiv:2604.08377, 2026. 3
+[32] Mapillary. Mapillary. https://www.mapillary.com,
+2026. 3, 1
+[33] Ben Mildenhall, Pratul P Srinivasan, Matthew Tancik,
+Jonathan T Barron, Ravi Ramamoorthi, and Ren Ng. Nerf:
+Representing scenes as neural radiance fields for view syn-
+thesis. Communications of the ACM, 65(1):99–106, 2021.
+2
+[34] Pascal M¨uller, Peter Wonka, Simon Haegler, Andreas Ulmer,
+and Luc Van Gool. Procedural modeling of buildings. ACM
+SIGGRAPH 2006 Papers, 2006. 2, 3
+[35] Przemyslaw Musialski, Peter Wonka, Daniel G Aliaga,
+Michael Wimmer, Luc Van Gool, and Werner Purgathofer.
+A survey of urban reconstruction. In Computer graphics fo-
+rum, pages 146–177. Wiley Online Library, 2013. 2
+[36] NYS ITS Geospatial Services.
+NYS statewide digi-
+tal orthoimagery program.
+https://gis.ny.gov/
+orthoimagery, 2026. 3, 1
+[37] OpenAI. Codex cli. https://developers.openai.
+com/codex/cli, 2026. 2, 4
+[38] OpenAI. Gpt-6 astra. https://openai.com/index/
+gpt-6-astra/, 2026. 6
+[39] Yoav IH Parish and Pascal M¨uller. Procedural modeling of
+cities. In Proceedings of the 28th annual conference on Com-
+puter graphics and interactive techniques, pages 301–308,
+2001. 2, 3
+[40] Alexander Raistrick, Lahav Lipson, Zeyu Ma, Lingjie Mei,
+Mingzhe Wang, Yiming Zuo, Karhan Kayan, Hongyu Wen,
+Beining Han, Yihan Wang, et al.
+Infinite photorealistic
+worlds using procedural generation.
+In 2023 IEEE/CVF
+Conference on Computer Vision and Pattern Recognition
+(CVPR), pages 12630–12641. IEEE, 2023. 2, 3
+[41] Konstantinos
+Rematas,
+Andrew
+Liu,
+Pratul
+P
+Srini-
+vasan, Jonathan T Barron, Andrea Tagliasacchi, Thomas
+Funkhouser, and Vittorio Ferrari. Urban radiance fields. In
+Proceedings of the IEEE/CVF conference on computer vi-
+sion and pattern recognition, pages 12932–12942, 2022. 2,
+3
+10
+
+
+[42] Manolis Savva, Abhishek Kadian, Oleksandr Maksymets,
+Yili Zhao, Erik Wijmans, Bhavana Jain, Julian Straub, Jia
+Liu, Vladlen Koltun, Jitendra Malik, et al. Habitat: A plat-
+form for embodied ai research. In 2019 IEEE/CVF Interna-
+tional Conference on Computer Vision (ICCV), pages 9338–
+9346. IEEE, 2019. 2
+[43] Johannes L Schonberger and Jan-Michael Frahm. Structure-
+from-motion revisited.
+In Proceedings of the IEEE con-
+ference on computer vision and pattern recognition, pages
+4104–4113, 2016. 2
+[44] Pengyu Shan and Wan Sun. Research on 3d urban landscape
+design and evaluation based on geographic information sys-
+tem. Environmental Earth Sciences, 80(17):597, 2021. 2
+[45] Yu Shang, Yuming Lin, Yu Zheng, Hangyu Fan, Jingtao
+Ding, Jie Feng, Jiansheng Chen, Li Tian, and Yong Li. Ur-
+banworld: An urban world model for 3d city generation.
+arXiv preprint arXiv:2407.11965, 2024. 3
+[46] Ruihong Shen, ˇZiga Kovaˇciˇc, Peter Kulits, Xingrui Wang,
+Zizhang Li, Joshua B Tenenbaum, Alan Yuille, Jieneng
+Chen, and Jiajun Wu. 4dcodebench: Benchmarking agents
+on inverse graphics of dynamic scenes.
+arXiv preprint
+arXiv:2610.03715, 2026. 7
+[47] Qiming Shi, Yibo Dou, Jiawen Zhu, Yulong Tao, Linbo
+Jin, Zhaolu Kang, Yunfan Zhou, and Di Weng.
+Skill-kd:
+Contrastive skill distillation for llm agents. arXiv preprint
+arXiv:2607.28048, 2026. 2, 3
+[48] Noah Shinn, Federico Cassano, Ashwin Gopinath, Karthik
+Narasimhan, and Shunyu Yao. Reflexion: Language agents
+with verbal reinforcement learning. Advances in neural in-
+formation processing systems, 36:8634–8652, 2023. 3
+[49] Yuan Shui, Yandong Guan, Zhanwei Zhang, Juncheng Hu,
+Jing Zhang, Dong Xu, and Qian Yu ArtiCAD. Articulated
+cad assembly design via multi-agent code generation. arXiv
+preprint arXiv:2604.10992, 2026. 3
+[50] Chunyi Sun, Junlin Han, Weijian Deng, Xinlong Wang, Zis-
+han Qin, and Stephen Gould. 3d-gpt: Procedural 3d model-
+ing with large language models. In 2025 International Con-
+ference on 3D Vision (3DV), pages 1253–1263. IEEE, 2025.
+2, 3
+[51] Jiahui Sun, Ran Bi, Yifei Liu, Xiaolong Zhou, Yishuo Xu,
+Yuanqi Li, Congcong Zhu, Lei Yang, Yanwen Guo, Zhi-
+hang Zhong, et al.
+Citycode:
+Building agent-operable
+3d cities from sparse aerial observations.
+arXiv preprint
+arXiv:2610.18342, 2026. 3
+[52] Ekim Tan. The evolution of city gaming. In Complexity,
+Cognition, Urban Planning and Design: Post-Proceedings
+of the 2nd Delft International Conference, pages 271–292.
+Springer, 2016. 2
+[53] Matthew Tancik, Vincent Casser, Xinchen Yan, Sabeek Prad-
+han, Ben Mildenhall, Pratul P Srinivasan, Jonathan T Barron,
+and Henrik Kretzschmar. Block-nerf: Scalable large scene
+neural view synthesis. In Proceedings of the IEEE/CVF con-
+ference on computer vision and pattern recognition, pages
+8248–8258, 2022. 2, 3
+[54] Tobiase and contributors.
+OSM2World: 3d rendering of
+openstreetmap data. http://osm2world.org, 2026.
+2, 3
+[55] Haithem Turki,
+Deva Ramanan,
+and Mahadev Satya-
+narayanan. Mega-nerf: Scalable construction of large-scale
+nerfs for virtual fly-throughs. In 2022 IEEE/CVF Conference
+on Computer Vision and Pattern Recognition (CVPR), pages
+12912–12921. IEEE, 2022. 3
+[56] USDA
+Farm
+Production
+and
+Conservation
+Business
+Center.
+National agriculture imagery program (NAIP).
+https : / / catalog . data . gov / dataset /
+national - agriculture - imagery - program -
+naip-imagery, 2026. 3, 1
+[57] Juraj Vincur, Pavol Navrat, and Ivan Polasek. Vr city: Soft-
+ware analysis in virtual reality environment. In 2017 IEEE
+international conference on software quality, reliability and
+security companion (QRS-C), pages 509–516. IEEE, 2017. 2
+[58] Binjie Wang, Xinran Zhao, Shoubin Yu, Xiang Li, Si-
+long Yong, Chenyang Yang, Tianyu Chen, Ruofei Du,
+He He, Chen Zhao, et al.
+3dcodeedit:
+Benchmark-
+ing instruction-guided 3d program editing. arXiv preprint
+arXiv:2610.38231, 2026. 3
+[59] Guanzhi Wang, Yuqi Xie, Yunfan Jiang, Ajay Mandlekar,
+Chaowei Xiao, Yuke Zhu, Linxi Fan, and Anima Anandku-
+mar. Voyager: An open-ended embodied agent with large
+language models. arXiv preprint arXiv:2305.16291, 2023.
+2, 3
+[60] Shengyuan Wang, Zhiheng Zheng, Yu Shang, Lixuan He,
+Yangcheng Yu, Hangyu Fan, Jie Feng, Qingmin Liao, and
+Yong Li. Urbanworld2. 0: A multimodal agentic framework
+for reality-aligned 3d world generation at city-scale. In Pro-
+ceedings of the 34th ACM International Conference on Mul-
+timedia, pages 10528–10537, 2026. 3
+[61] Xingyao Wang, Boxuan Li, Yufan Song, Frank F Xu, Xian-
+gru Tang, Mingchen Zhuge, Jiayi Pan, Yueqi Song, Bowen
+Li, Jaskirat Singh, et al.
+Openhands: An open platform
+for ai software developers as generalist agents.
+In Inter-
+national Conference on Learning Representations, pages
+65882–65919, 2025. 3
+[62] Peter Wonka, Michael Wimmer, Franc¸ois Sillion, and
+William Ribarsky. Instant architecture. ACM Transactions
+on Graphics (TOG), 22(3):669–677, 2003. 3
+[63] Haozhe Xie, Zhaoxi Chen, Fangzhou Hong, and Ziwei Liu.
+Citydreamer: Compositional generative model of unbounded
+3d cities. In 2024 IEEE/CVF Conference on Computer Vi-
+sion and Pattern Recognition (CVPR), pages 9666–9675.
+IEEE, 2024. 2, 3
+[64] Binyan Xu, Dong Fang, Haitao Li, and Kehuan Zhang. From
+multi-agent to single-agent: When is skill distillation benefi-
+cial? arXiv preprint arXiv:2604.01608, 2026. 3
+[65] John Yang, Carlos Jimenez, Alexander Wettig, Kilian Lieret,
+Shunyu Yao, Karthik Narasimhan, and Ofir Press.
+Swe-
+agent: Agent-computer interfaces enable automated software
+engineering.
+Advances in Neural Information Processing
+Systems, 37:50528–50652, 2024. 2, 3
+[66] Yue Yang, Fan-Yun Sun, Luca Weihs, Eli VanderBilt, Al-
+varo Herrasti, Winson Han, Jiajun Wu, Nick Haber, Ranjay
+Krishna, Lingjie Liu, et al. Holodeck: Language guided gen-
+eration of 3d embodied ai environments. In 2024 IEEE/CVF
+Conference on Computer Vision and Pattern Recognition
+(CVPR), pages 16277–16287. IEEE, 2024. 2, 3
+11
+
+
+[67] Shunyu Yao, Jeffrey Zhao, Dian Yu, Nan Du, Izhak Shafran,
+Karthik Narasimhan, and Yuan Cao.
+React: Synergizing
+reasoning and acting in language models.
+arXiv preprint
+arXiv:2210.03629, 2022. 3
+[68] Shaofeng Yin, Jiaxin Ge, Zora Zhiruo Wang, Chenyang
+Wang, Xiuyu Li, Michael J Black, Trevor Darrell, Angjoo
+Kanazawa, and Haiwen Feng.
+Vision-as-inverse-graphics
+agent via interleaved multimodal reasoning.
+In European
+Conference on Computer Vision, pages 557–575. Springer,
+2026. 3
+[69] Yunzhi Zhang, Zizhang Li, Matt Zhou, Shangzhe Wu, and Ji-
+ajun Wu. The scene language: Representing scenes with pro-
+grams, words, and embeddings. In 2025 IEEE/CVF Confer-
+ence on Computer Vision and Pattern Recognition (CVPR),
+pages 24625–24634. IEEE, 2025. 3
+[70] Mandi Zhao, Yijia Weng, Dominik Bauer, and Shuran Song.
+Real2code: Reconstruct articulated objects via code genera-
+tion. In International Conference on Learning Representa-
+tions, pages 668–686, 2025. 2
+[71] Shibo Zhao, Sifan Zhou, Yuchen Zhang, Ji Zhang, Chen
+Wang, Wenshan Wang, and Sebastian Scherer.
+Resilient
+odometry via hierarchical adaptation. Science Robotics, 10
+(109):eadv1818, 2025. 2
+[72] Boyuan
+Zheng,
+Michael
+Y
+Fatemi,
+Xiaolong
+Jin,
+Zora Zhiruo Wang, Apurva Gandhi, Yueqi Song, Yu
+Gu, Jayanth Srinivasa, Gaowen Liu, Graham Neubig, et al.
+Skillweaver: Web agents can self-improve by discovering
+and honing skills. arXiv preprint arXiv:2504.07079, 2025. 3
+[73] Matt Zhou, Ruining Li, Xiaoyang Lyu, Zhaomou Song,
+Zhening Huang, Chuanxia Zheng, Christian Rupprecht, An-
+drea Vedaldi, and Shangzhe Wu.
+Articraft: An agentic
+system for scalable articulated 3d asset generation. arXiv
+preprint arXiv:2605.15187, 2026. 2, 3, 5, 1
+12
+
+
+Please refer to our website for many more visual results.
+This appendix is organized as follows.
+• Sec. A details each component of the method.
+• Sec. B provides details for the experimental setup and
+metrics.
+• Sec. C adds additional qualitative and quantitative results.
+• Sec. D presents discussions on several aspects of this
+work.
+• Sec. E lists the prompts and code examples.
+Readers may zoom in on any image in the appendix to view
+details clearly.
+A. Additional Method Details
+A.1. Multi-Modal Evidence Retrieval
+Street imagery: We use Mapillary [32] as the source for
+street-level imagery, which contains 360° panoramas and
+hand-held captures. For each building, indoor and occluded
+captures are dropped. We keep the best pano per 45° sec-
+tor around the building within a distance band. Panos are
+then cropped into undistorted views that face the building
+upright (see Fig. 6 for an illustration of this process).
+Aerial imagery: We query the aerial image for each build-
+ing from the public libraries [36, 56], and further increase
+its brightness before sending to the agents. The aerial image
+contains correct direction and pixel scale, which are sent to
+agents to render from a similar aerial view for comparison.
+Web facts: Every building is researched using its name
+and/or the street location. One agent call with search tool
+returns the web fact data. It contains a short description,
+a detailed appearance description, and numeric facts (e.g.,
+plan dimensions, total and roof height, number of storeys,
+bays per facade), which are deterministic concepts and can
+be used as test functions for the final building program.
+Web photos: For some buildings, the web search can also
+return images. And these web photos usually contain much
+richer information. A pool of photo candidates is sent to the
+agent to further reject irrelevant images and keep the image
+with the most different viewpoint from the existing images.
+We repeat this process until a maximum number setting is
+reached or the web search returns no images.
+Image vetting: The grounding agent further checks each
+image returned from the steps above and discards the ones
+with occlusion or clearly wrong content. Each kept image
+is annotated with a rough pose and text description, and this
+forms the reference set. Given the budget for agent calls,
+through the whole process of constructing the building, the
+agent can further search on web if they think some informa-
+tion is needed.
+Material colour: We didn’t focus too much on the material
+design of 3D buildings in this work. From the reference im-
+aget set, the agent is asked to pick pixels on them and enu-
+merate the materials for each selected point, and we keep
+the pixel values directly as the corresponding colors.
+A.2. Coarse Building Specification
+Specification: The map data are first drafted into the spec-
+ification (spec.json) without agent inference.
+Every
+mapped building part becomes a mass zone at its own
+heights. The plan that the parts leave unmapped, and the
+space under a raised part, become fill zones at a default
+height. When the map gives levels but no height, the lev-
+els set the height at one storey height, plus any tagged roof.
+Revision: One agent pass revises the draft against the ref-
+erence photos and the cited facts. Two rules protect the sur-
+vey: the reader never deletes or moves a certain zone from
+the map, and its revision is taken only if it resolves more
+of the specification’s consistency issues than it leaves. The
+harness then builds the massing and the storey system from
+the specification. Fig. 7 illustrates the draft and its revision
+process.
+A.3. Building SDK, Compiler and Verifier
+Levels of one building: Fig. 8 and Fig. 2 both show the six
+levels of the hierarchy on reconstructed building examples:
+the site, massing zones and storeys defined by the specifica-
+tion (L0–L2), and the facade system, elements and shapes
+written by the agent (L3–L5).
+Compiler: The main entry and definition of one building
+lies in the program building.py written by the agent. It
+must contain two functions: build building(), which
+returns the building, and run tests(), which returns the
+agent’s own test report. Following Articraft [73], the agent
+runs its program through the compiler, which executes it,
+checks the built model and returns structured signals instead
+of raw logs. One compile runs the following steps in order,
+and the first step that fails ends the compile with an error:
+1. Imports: the program may import only the builder’s API.
+2. Execution: the program runs and assigns the built model
+to a module-level variable.
+3. Validation: the building has at least one storey, part
+names are unique, every joint connects existing parts,
+and every movable joint has both min and max limits.
+4. Connectivity: every part is joined to the building’s root,
+no part stands clear of the built plan at its own height,
+and every movable joint has a non-zero range.
+5. Tests: run tests() passes, and each fact that the
+agent declared before coding, a count such as the num-
+ber of storeys or the presence of an element, holds on the
+built model, independently of the agent’s own tests.
+6. Export: the model is successfully exported as URDF
+with OBJ meshes, which also checks that every part can
+be written out.
+1
+
+
+Figure 6. Street-view image processing. Panoramas around a building are first filtered by sector and distance of their viewpoints, then cut
+into posed crops that face the building to get the undistorted street view images.
+Figure 7. Coarse building specification. Mapped building parts
+become zones (left), and the agents can revise the filled zones
+based on evidence data (middle), like extruding the wrong tall or-
+ange massing showing here (right).
+Alongside these steps, the compiler runs the quality checks
+of the verifier below, which only add warnings. It returns
+one text block with the status, a one-line summary, metrics
+such as the numbers of storeys, parts and joints, the errors,
+the warnings and, when the program raised an exception, its
+traceback; a compile of unchanged code returns the previ-
+ous block without running again.
+Geometry kernel: In this work we explicitly require to not
+use heavy third-party 3D modeling software in code itself,
+such as Blender or a CAD kernel. To represent geome-
+try, we limit the agents to use three lightweight Python li-
+braries, trimesh, manifold3d and shapely, together
+with numpy, so that geometry is built headless inside each
+compile and the buildings of a district can compile in par-
+allel. Blender is used only to render the model. On top of
+these libraries, we provide a fixed list of primitives and op-
+erations in our SDK’s geometry kernel, most of them are
+inspired from Blender’s list of mesh primitives and opera-
+tion:
+• Solid primitives: box, cylinder, icosphere, UV sphere,
+cone, frustum, pyramid, capsule, torus and dome.
+• Flat primitives: plane, grid and disc, and a raw mesh from
+given vertices and faces.
+• Transforms: translation, scaling, rotation, merging and
+cloning.
+• Booleans: union, difference and intersection.
+• 2D profiles: rectangle, rounded rectangle, super ellipse,
+regular polygon, star, circle and arc.
+• Moldings: trim cross-sections composed from the clas-
+sical elements fillet, corona, ovolo, cavetto, cyma recta,
+cyma reversa and bead, or taken from presets such as the
+ogee.
+• Paths: helices, Catmull-Rom splines and B´ezier curves;
+• Generators: extrusion, revolution, loft, sweep, molding
+sweep around an outline, screw, and tubes along a spline
+or a poly line.
+• Mesh modifiers: array, radial array, mirror, symmetrize,
+solidify, offset surface, subdivision, smoothing, decima-
+tion, weld, wire frame, convex hull and plane cut.
+• Deformations: twist, bend, taper, stretch, shear and dis-
+placement.
+Verifier: Each compile returns three aspects: errors, quality
+warnings and renders.
+• Quality warnings: floating parts, joints with colliding
+parts when moved, inconsistency with the evidence data.
+• Errors: the errors from compiling code process.
+• Renders: after each fresh clean compile with no errors,
+the model is rendered from the resolved pose of every
+reference photo, and the agent compares them to give the
+feedback.
+A.4. Building Process in Our Harness
+Plan: When all the multi-modal evidence is given and the
+coarse specification is defined, before writing the code, the
+builder agent is asked to write a plan following a template
+structure, to use language to describe its task. Empirically
+2
+
+
+𝐿! 
+𝐿" 
+𝐿#: Storey 
+𝐿$: Facade 
+𝐿%: Structure 
+𝐿&: Shape 
+Shape visualization 
+Full building & zoom-in views 
+Figure 8. The six-level building hierarchy. The specification fixes L0–L2 of a building, and the agent’s program adds L3–L5.
+we find it’s better to prompt the agent in this way, e.g., for
+not missing details in the reference images. When a skill
+library is present, the plan follows a skill search and names
+what will be called or why not, and before the run may con-
+clude, the harness compares the promised skills with the
+script once and asks for the gap to be closed or explained,
+and the answer will also be updated in the plan.
+Turns: As in Articraft [73], the builder works in turns, and
+one turn is one agent call: the agent reads the conversation
+so far and answers with text and tool calls, and the harness
+runs every call in order and appends its result.
+Several tool calls in one answer form a single turn, and
+the messages that the harness adds after them, such as the
+renders after a fresh clean compile, are not turns. The tools
+read and edit the program, compile it, probe the compiled
+model, declare the facts to test, submit the plan, and search
+skills or the web, so planning also happens within these
+turns, and the program cannot be written before a plan ex-
+ists.
+A turn that edits the program without compiling it is
+reminded to compile in the same turn, since the compile
+would otherwise cost a turn of its own. No tool finishes
+a run: the model concludes by answering with text alone,
+which the harness accepts only when the facts are declared,
+the plan is submitted and the latest program has compiled
+without errors; a few checks, such as a failed massing or
+skills that the plan promised but the program does not call,
+can send it back a bounded number of times. We cap the
+builder at 100 turns, and most runs conclude well before the
+cap. A run that reaches it, or an optional cost cap, keeps the
+last program that compiled without errors as the final out-
+put. These turns are those of the API version; in the CLI
+version, the coding agent’s own harness runs the defined
+loop, details are in Sec. A.6.
+Every run records its compile failures, tool errors, and
+retries throughout the turns. The harness evolving stage will
+read these records.
+A.5. Visual Refinement Stage
+As stated in main paper, we define an optional visual re-
+finement stage to focus on local details to further improve
+the building quality. It contains three independent agents:
+a critic to detect initial defects, a coder to update the code,
+and a judge to decide if the updates should be kept.
+Critic: The critic renders the finished building from wide
+and close-up views and freezes a list of defects once, each
+with a target crop cut from the original reference images.
+We explicitly prompt the critic to focus more the geometry
+and shape level defects in this step.
+Coder: One persistent coder agent takes the defects one at
+a time and writes, for each, a function that building.py
+calls. Every new function is tested on its own (build, call,
+validate, joint clearance, export, render) and won’t be used
+if this function gets a broken compile.
+Judge: Each round, a fresh judge with no memory of earlier
+rounds rates every frozen defect as solved, improved, or un-
+solved. The loop runs while any defect is unsolved, within
+a round budget. The functions stay with the run, where
+harness evolving reads them. Fig. 9 shows two defects in
+the Flatiron building before and after the visual refinement
+stage.
+A.6. Two Instantiations
+Our harness has two instantiations, which differ only in who
+runs the agent loop within a stage. In both, a Python or-
+chestrator owns every deterministic step of a building: it
+prepares the inputs, runs the stages in order (inputs, builder
+and the optional refinement), checks the existences of the
+result for each stage before the next one starts, tracks the
+cost and writes the run records. Both use the same SDK,
+compiler, verifier and renderers, so that their runs are com-
+parable.
+API version: Our own agent loop calls the LLM through its
+official API in the turns as mentioned in Sec. A.4. It holds
+3
+
+
+before 
+reference crop 
+after 
+new function  add_panelled_double_storey_arcade
+before 
+reference crop 
+after 
+new function  add_rusticated_portal_with_oculus
+Figure 9. Visual refinement. We show two parts of one building
+before (left) and after (right) the visual refinement stage.
+the conversation, offers a fixed set of tools and runs every
+call itself. The tools are also the agent’s boundary: it has no
+shell, reads only its program and the SDK documentation,
+and reaches the web only through corresponding tools. All
+our runs with Gemini 3.8 Flash use this version, including
+base, evolve and the city-scale runs.
+CLI version: Each stage is one task to an existing cod-
+ing agent’s own harness, such as Codex [37], run headless,
+which keeps its own loop and its own tools. Unlike the plain
+coding agent baseline Codex∗, which starts from the street
+addresses alone, the agent here works inside our harness:
+its tasks follow our stages, from grounding the evidence
+and the specification to building and refining, each with our
+standing rules and a prompt for the stage, and our SDK,
+compiler, verifier and renderers are available as commands
+in its workspace. Since the harness cannot steer the agent
+during a task, the top-level orchestrator checks the result
+instead: after each task, a file contract checks the stage’s
+output with the same functions as the API version, such as a
+program that compiles without errors and a complete plan.
+In the refinement task, the agent writes the defects and the
+repairs itself and runs the judge of each round as a fresh
+sub-agent, with the same rounds as the API version. The
+agent runs in a sandbox that shows only its run folder and,
+read-only, our code and the run’s skill library. Strong uses
+this version with GPT-6 Astra in Codex.
+A.7. Harness Evolving
+Harness evolving (Sec. 3.3) is done through the CLI, as one
+task to a coding agent over the pairs of strong and base
+runs on Revo. As for a stage of a building, the orchestrator
+prepares the task and checks the result with a few require-
+ments: every candidate function needs to be folded into a
+skill or declined for a reason, every skill should its accep-
+tance gates, and nothing outside the folder of the evolved
+harness has changed. This requirements enforces the two
+rules of Sec. 3.3, that every candidate is accounted for and
+that no skill is accepted on the agent’s own judgment. The
+task can run with either Claude Code or Codex, and we
+made sure that the harness behaves consistently across the
+two: both receive the same instructions and command-line
+tools and must meet the same contract. In this work, we run
+harness evolving with GPT-6 Astra in Codex.
+Pre-pass: Before the task, the pre-pass step, with no agent
+calls, collects the candidate functions. The pool Fcand of
+Eq. 4 holds the top-level functions of each strong run’s pro-
+gram, grouped across buildings by name. The paired run
+traces are, for each pair, a collection with the reference pho-
+tos and the final renders of base and strong and the records
+of both runs (Sec. A.4). These data can show which struc-
+tures base failed to build on the same building.
+Skills:
+A
+skill
+gk(θ)
+is
+essentially
+one
+Python
+file built around one entry function:
+an L4
+skill
+add <structure>(building, ...)
+builds
+and places all of its parts, keeping the part hierarchy and
+its rules inside, and an L5 skill shape (...) returns the
+geometry of it. Its parameters θ are the photo-observable
+numbers of the structure, such as repetition counts and sizes
+in storey and bay units, and can never be world coordinates.
+For cross-building merging, the instructions ask the
+agent to merge the versions of one structure from differ-
+ent buildings into one skill whose parameters rebuild each
+version. A candidate that is not folded into a skill is de-
+clined for one of four reasons: (1) not a valid element, e.g., a
+helper or a test; (2) a function belong to L3 level; (3) repeats
+with one existing SDK call; (4) not being actually used or
+borken. Fig. 10 illustrates the path of one structure from its
+candidates to an accepted skill.
+Acceptance gates: Of the three gates of Sec. 3.3, the func-
+tion test calls the skill on one fixed synthetic host building,
+which is with a bare four-storey massing, so that everything
+on it is the skill’s own geometry. The form check reads the
+code before it runs: the skill must use every shape argu-
+ment that it writes inside and may not call SDK internals. It
+also rejects fixed values in the function parameters, so the
+builder must then read from its own evidence to pass each
+value. The replay check swaps the skill into a copy of a
+strong program it merges from, compiles the copy, and ren-
+ders it next to the original from the same view.
+SDK and checks: Besides the skill library L∗, we also al-
+low the agent to edit a copy of the SDK, which only the
+evolved harness imports, and to add checks to the verifier.
+An SDK edit is kept only when the SDK’s own tests pass
+and the programs of every pair still compile. Together, the
+4
+
+
+Test on host building with varied parameters 
+Replay on original building 
+Final distilled skill 
+Figure 10. From candidates to a skill. Different versions of cornices from several strong runs are merged into one parameterized skill,
+which enters the library only after three acceptance gates.
+library, the SDK copy and the checks form the package that
+the main paper appends to the base harness. In practice,
+however, the agent makes only a few SDK edits and adds
+only a few checks, and these changes are neither consistent
+across calls nor of clear benefit, whereas the distilled skills
+are directly useful and informative. The main paper there-
+fore presents harness evolving through its skills.
+A.8. Roads and Street Furniture
+To assemble a complete district, the main paper combines
+the reconstructed buildings with two street-level layers, one
+for the roads and one for the street furniture. Like the build-
+ings, both layers are represented as code and built from map
+locations, in the same coordinate frame as the buildings, so
+that the three layers compose into one scene (Fig. 11).
+Road layer: The road layer is a deterministic program that
+uses no LLM. It reads the mapped roads of the district
+with their tags, and gives each road class an editable cross-
+section profile: whether it is a carriageway or a pedestrian
+surface, its number of lanes or its width, and whether it has
+kerbs, sidewalks and lane markings. The width of a road
+follows its own width tag when one is mapped, then its num-
+ber of lanes, then its class. The carriageway is the union of
+all roads, so that junctions merge; kerbs and sidewalks are
+rings offset around it, footways and pedestrian streets be-
+come paths of their own, and dashed markings divide the
+lanes and stop short of the junctions. All parts are ground
+slabs in asphalt, concrete or paint, with the sidewalks at the
+ground level of the buildings and the carriageway one kerb
+height below.
+Street-furniture layer: The street-furniture layer covers
+the discrete objects along the streets, such as traffic signals,
+street lamps, bus stops, benches and fire hydrants. Without
+any agent call, we first collect the district’s objects in the
+map, from map nodes and ways with their tags and from
+objects detected in street imagery, and groups them by tag.
+A categorizing agent sorts this large number of groups into
+less than 100 categories, and leaves out what is not a street
+object. For each category, a builder agent then writes one
+parametric program with the same geometry kernel of the
+buildings (Sec. A.3). This is a relatively simple agent har-
+ness comparing to the main paper: it has no hierarchy and
+no refinement stage, and the builder searches the web for
+references and checks each compile on its own renders of
+the default build and of several parameter settings. The im-
+portant thing is the agent here needs to write a paramet-
+ric function to try to cover all styles in the searched refer-
+ences. The parameters can be string and float values. Every
+mapped object then becomes an instance of its category’s
+program at its mapped position. Fig. 21 shows visualiza-
+tions of example objects.
+B. Additional Experimental Details
+B.1. Experimental Setup
+District and sets: The district is a 4.0 km2 part of Midtown
+Manhattan with 3,788 buildings in OpenStreetMap, and the
+city-scale runs attempt every one of them. Set A has 50
+buildings, and the strong and base pairs and harness evolv-
+ing come from it. Set B has the other non-overlapping 50
+buildings as the held-out set. Both sets are chosen to cover
+many different building styles.
+For 3D IoU computation, the ground truth is the NYC
+3-D Building Model [4], a CityGML model captured from
+aerial photogrammetry in 2014, at level of detail (LOD) 1.5,
+and LOD2 for some landmarks. So this data can serve as
+a ”coarse” geometry GT. Buildings that it does not contain
+are left out for evaluation of every method. It’s also required
+in all evaluated methods the agent can not access this data
+source.
+Configurations: Strong is GPT-6 Astra in Codex, run in the
+CLI version of our harness (Sec. A.6) with the builder and
+the refinement stage, at high reasoning effort. Base is Gem-
+ini 3.8 Flash with high thinking in the API version without
+refinement stage. Evolve is base with the harness of one
+evolving call by Codex on the 50 Set A pairs. We also use
+a second pair to further prove the validness of the evolv-
+ing. For the second pair, both base and strong are Gemini
+3.8 Flash, with medium and high thinking respectively. The
+results are in Tab. 6.
+5
+
+
+Road layer 
+Object points 
+Reference images 
+Part of the generator function 
+Parameters conﬁguration 
+Fire hydrants 
+Benches 
+Bicycle parkings 
+Waste bins 
+Figure 11. Street layers. The road layer turns mapped roads into ground slabs (bottom left), and the street-furniture layer writes one
+parametric program per category and one instance is sampled for every mapped object (right). Here we show the process for the fire
+hydrant category and its six sampled instances, along with other sampled instances on the bench, bicycle parking, and waste bin categories.
+Codex∗:
+Codex∗is Codex with GPT-6 Astra working
+alone, in a sandbox that shows none of our code or data.
+It is given the street addresses, web access and numpy,
+trimesh and shapely, and is asked for the same out-
+put format (URDF and meshes). It may not download the
+ground truth or any other 3D data, which we audit in its
+logs. It runs in calls of five buildings, with the reasoning
+effort of strong and a budget close to strong’s mean cost
+per building, and is asked to use the budget fully. Since it
+places each building itself, we move each of its models onto
+the ground-truth footprint centre before evaluation, so that
+IoU measures its modelling without its placement error.
+City-scale ablations: The ablations run base’s model and
+settings on the whole district and differ from base in one
+switch each. Without grounding, the builder has no street
+or aerial images, no web research (identity, cited facts, city
+records), no web tools and no materials read from refer-
+ences; it keeps the map’s footprint, tags and building parts.
+Without feedback, a compile returns pass or fail and the er-
+rors only: no rendered views reach the builder, the massing
+check is off, failures of the placement checks and of the
+check on the plan’s declared elements are hidden, and the
+tool that probes the model is removed.
+B.2. Evaluation Metrics
+IoU: For 3D volume IoU, we compare roof-height maps of
+the model and of the ground truth on a 0.5 m grid, clipped to
+the building’s lot; 2D footprint IoU compares their outlines.
+Both are computed per building, and a table averages them
+over the buildings that all its methods finished.
+Shape diversity per building: Shape diversity measures
+how varied a model’s geometry is, with no ground truth.
+Following Fig. 12 (top), we can split the exported 3D model
+of a building b into its parts Pb, the connected pieces of its
+mesh, and define each part P by its three sides σ(P) =
+[σx, σy, σz], measured along the part’s own principal axes
+from the longest to the shortest, which do not depend on its
+position or orientation. Rounding each side to a multiple of
+δ = 0.2 m gives the part’s shape definition
+s(P) =
+
+⌊σx/δ⌉, ⌊σy/δ⌉, ⌊σz/δ⌉
+
+,
+(5)
+so all copies of an element, such as the window sills of a
+facade, share one shape. The building’s part distribution is
+the share of its parts in each shape,
+pb(s) =
+{P ∈Pb : s(P) = s}
+
+|Pb|
+,
+(6)
+and its shape diversity is the exponential of the Shannon
+entropy H of this distribution,
+Db = exp H(pb) = exp
+
+−
+X
+s
+pb(s) log pb(s)
+
+.
+(7)
+This is essentially the effective number of distinct part
+shapes: n equally common shapes score n, and a few shapes
+repeated in large numbers will lower the score. The bldg.
+column of the tables reports the mean of Db over the build-
+ings of a set.
+Set shape diversity: A set of N buildings has its own part
+distribution, which pools those of its buildings with equal
+weights (Fig. 12, middle and bottom),
+¯p(s) = 1
+N
+N
+X
+b=1
+pb(s),
+(8)
+and its set shape diversity is the effective number of distinct
+part shapes in the whole set [19],
+γ = exp H(¯p).
+(9)
+The set column of the tables reports this value γ. A shape
+that several buildings use counts once for the set, so differ-
+ent sets can have very different distributions. In Fig. 12, the
+three buildings of Set X share their most common shapes,
+and their pooled distribution stays concentrated on them,
+6
+
+
+Building level part distribution 
+Deﬁne part via sizes 
+Set X 
+Set Y 
+Set level part distribution 
+Set level part distribution 
+Figure 12. Shape diversity of a building and of a set. Top: a
+part is a connected piece of the model’s mesh, defined by its three
+sides. The building’s part distribution is the share of its parts in
+each shape (color: the most common shapes, grey: the rest). Mid-
+dle and bottom: a set’s part distribution pools those of its buildings
+with equal weights. The three walk-ups of Set X use the same few
+shapes, so their pooled distribution stays concentrated. Set Y adds
+a loft and a stone front with shapes of their own, so its pooled dis-
+tribution spreads over many more shapes and its set shape diversity
+γ will be much higher.
+while in Set Y the loft and the stone front bring shapes of
+their own, and the pooled distribution spreads over many
+more.
+Why shape diversity: The ground truth of IoU holds only
+the coarse massing, which our harness can fix mostly in the
+specification before any code is written. What the agent
+writes on top of it, the facade systems, the architectural el-
+ements and their shapes, is invisible to IoU, and this geo-
+metric expressiveness is what shape diversity measures. It
+reads the exported geometry alone, which is deterministic
+and scores every method in the same way, Codex∗included.
+It counts kinds of parts rather than amounts: neither a
+facade tiled with thousands of identical bricks nor a model
+made of a few repeated primitives scores high, while dis-
+tinct cornices and window surrounds do. The set level met-
+ric further adds what no average over buildings can see.
+Evolved skills are reused across the whole district, and a
+library that put the same elements on every building would
+raise each building’s score while the district stays uniform.
+For buildings of a given diversity, γ ranges from that diver-
+sity, when all buildings use shapes alike, to N times it, when
+no two share a shape, so it tells such sets apart, as Sets X
+and Y show.
+IoU↑
+Shape div.↑
+VLM rank↓
+Cost
+Method
+3D
+2D
+bldg.
+set
+Real.
+Fid.
+Det.
+$
+Tok.
+base
+0.790 0.867 14.6
+40.6 2.44±.02 2.39±.04 2.59±.04 1.02 3.56
+evolve
+0.831 0.917 18.1
+63.7 1.88±.08 1.93±.11 1.87±.02 0.95 4.05
+strong
+0.801 0.885 21.5
+77.5 1.68±.06 1.68±.09 1.55±.03 6.48 31.76
+Table 6. A second pair, on Set A: one model at two reasoning
+levels.
+VLM rank: For each building, one call to a VLM (Gemini
+3.8 Flash) shows the reference photos of the building, and
+three fixed view renders (512 px) of N method’s final mod-
+els, in shuffled order, and asks for a ranking of the meth-
+ods on realism, fidelity to the reference photos and detail,
+from 1 (best) to N (worst). Each table ranks exactly its
+own methods. On Sets A and B, each ranking is judged five
+times, in a new order each time, and we report the mean and
+standard deviation of the five mean ranks.
+City-scale VLM: In Tab. 2, a VLM ranks each run against
+base per building, and we report the share of buildings on
+which it ranks the run first. In Tab. 5, one joint ranking of
+base and the variants per building gives, for each variant,
+the share of buildings on which base is ranked above it.
+Cost: Cost is reported in USD and tokens per building,
+with tokens as uncached input, cached input and output, in
+millions. For strong and Codex∗, it counts the main agent
+thread at the API rate. We follow the common settings [46]
+to report a final aggregated number for token usage.
+C. Additional Results
+Fig. 13 reconstructs three New York City buildings of dif-
+ferent styles with our strong setting at increasing budgets
+per building. Each budget is a hard cap, and the agent is
+prompted to use all of it. It’s obvious that the more the
+agent spends, the more detail it models. As coding agents
+grow stronger and spend more, their reconstructions keep
+improving, but a city multiplies this cost by thousands of
+buildings. The core theme of our paper is therefore twofold:
+a harness regularizes how the agent reconstructs each build-
+ing properly, and harness evolving distills strong runs into
+skills, so that a low-cost agent reconstructs buildings effi-
+ciently at large scale.
+C.1. Harness Evolving Analysis
+A second model pair: Tab. 6 repeats harness evolving
+with a second pair of configurations from one model family
+(Sec. B.1): Gemini 3.8 Flash with high reasoning and the
+refinement stage as strong, and with medium reasoning and
+the builder only as base. Similar to the main pair’s results
+in Tab. 1, evolve improves on base in IoU, shape diversity
+and all three VLM criteria at a similar cost. Its IoU even ex-
+7
+
+
+~$5 / 6M tokens 
+~$20 / 16M tokens 
+~$40 / 31M tokens 
+~$80 / 57M tokens 
+Figure 13. Reconstruction at increasing budgets. Each row is one building reconstructed with our strong setting at four budgets per
+building, increasing from left to right; each cell shows the whole building and a close-up. Below each column: the budget for building and
+refinement, and the tokens per building, which include the grounding stage shared by all budgets.
+Strong bldgs. / skill
+7.2
+1.0
+1.0
+First prompt (k tok.)
+43
+89
+119
+Library used (%)
+81
+69
+16
+6
+2
+Bldgs. w/ skill (%)
+100
+98
+64
+48
+50
+Skills used / bldg.
+8.4
+7.5
+2.2
+1.0
+1.4
+Skill calls / bldg.
+19.0 17.3
+4.8
+1.9
+2.9
+evolve
+evolve-less
+evolve-copy
+Set A
+Set B
+Figure 14. Skill usage of each library. Top, from left: strong-run
+buildings merged into each skill, the builder’s first prompt (median
+over Set B), and the share of the library called at least once. Bot-
+tom: buildings that call a skill, skills used per building and skill
+calls per building. Light bars: Set A, where the skills were dis-
+tilled; full bars: held-out Set B.
+ceeds that of strong, and its shape diversity and VLM ranks
+move toward strong at a fraction of strong’s cost.
+Skill usage: Fig. 14 shows how the base builder uses the
+three libraries of Tab. 3. Each skill of evolve merges several
+strong buildings, so its library is compact and the builder’s
+first prompt is the shortest. The builder calls its skills on
+nearly every building and over most of the library, and this
+carries over to the held-out Set B. The libraries of evolve-
+less and evolve-copy are used much less: on Set B, about
+half of the buildings call none of their skills.
+C.2. Properties of the Code Representation
+Each reconstructed building is a program that builds named
+parts and joints, so it carries more than a textured surface.
+Here we qualitatively show three properties arising from
+this representation: operable parts, interior floors, and se-
+mantic and instance labels.
+Operable parts:
+Fig. 15 opens the moving parts of re-
+constructed buildings. Doors and windows turn on revolute
+joints or slide on prismatic joints, the agent also articulates
+parts such as gates, shutters and revolving doors, and the el-
+evator well with the translational motion. Every joint moves
+within its limits, and each building is able to be exported in
+URDF format, that supports further operations.
+8
+
+
+Figure 15. Operable parts. Top: two reconstructed buildings with all their operable parts shown in orange. Bottom: close-ups of pairs of
+articulation structure, each closed (left) and opened (right, highlighted in orange), such as hinged, top-hung and sliding windows, doors,
+gates, a roll-up shutter, a revolving door and the split view of an elevator well. These examples are taken from our method reconstructed
+buildings.
+Interior floors:
+Each reconstructed storey is a hollow
+shell with a floor slab, walls with carved openings, oper-
+able doors and windows, and also stairs and elevator shafts
+to connect different storeys. In this work we focus only on
+building-level geometry, however this representation natu-
+rally supports downstream application like filling the empty
+space with indoor objects and room splits. Fig. 16 shows
+such capabilities: we ask a coding agent [3] to divide them
+into rooms and furnishes them with furniture models. Addi-
+tionally on the bottom of Fig. 16, a camera walks from the
+outside through the opened doors into a furnished ground
+floor, to show the potential for interior structures.
+Semantic and instance labels:
+Fig. 17 colors the recon-
+structed New York district of the main paper by semantic
+class and by instance. These semantic and instance rep-
+resentations also naturally emerge from the code. In the
+written code, the builder agent already names every part it
+writes, so a fixed list of name patterns assigns each part its
+class, and each URDF link, one named part, is one instance.
+These labels come with every reconstruction, with no seg-
+mentation model and no manual labeling needed.
+9
+
+
+Figure 16. Interior floors and indoor scenes. Our reconstructions include basic interior structure like floors, ceilings, etc, which support
+generative interior decoration. These examples illustrate generations made by calling a coding agent [3] to add furniture and room splits
+into our generated interior structure. Top: cut-aways of two reconstructed storeys, furnished as an apartment and an office. Middle: pairs
+of views of empty reconstructed storeys, each next to the same view with rooms and furniture added by a coding agent. Bottom: a camera
+walks from the outside through the opened doors into a furnished ground floor.
+C.3. City-Scale Reconstruction
+Besides the Midtown Manhattan district of the main paper,
+we also reconstruct a dense region of each of three other
+cities: the Loop and River North in Chicago (Fig. 18), ˆIle
+de la Cit´e and the Latin Quarter in Paris (Fig. 19), and the
+Financial District in San Francisco Fig. 20). Every build-
+ing runs with Gemini 3.8 Flash at high reasoning, mainly
+to keep the cost of a whole region low. Each figure pairs
+real photos with renders of our reconstruction from the same
+viewpoints, shows the whole region, and zooms in on local
+details, showing that our pipeline can generalize to cities of
+different architectural styles.
+C.4. Street Objects
+Fig. 21 shows six categories of the street-furniture layer of
+the Midtown district (Sec. A.8). Each category is one para-
+metric program written by its builder agent, and each in-
+10
+
+
+Semantics 
+Instances 
+RGB renderings 
+Figure 17. Semantic and instance labels. Six views of the recon-
+structed New York district, one per row: each part colored by its
+semantic class (left) and by its instance (middle), next to the RGB
+renderings (right).
+stance is an object placed in the district, so one program
+covers the varied designs of its category through its param-
+eters.
+D. Discussion and Limitations
+D.1. Choice of 3D Libraries
+Our agents build geometry only with a fixed list of basic
+Python libraries, numpy, trimesh, manifold3d and
+shapely, on which the geometry kernel of our SDK is
+built (Sec. A.3). We leave out large 3D software such as
+Blender and Unreal Engine on purpose, for three reasons.
+First, the agent needs a fixed set of libraries, so that ev-
+ery program and every evolved skill runs on the same func-
+tions and in the same environment. Second, basic libraries
+push the agent’s own capability in 3D modeling: with prim-
+itives and operations alone, it has to construct each struc-
+ture itself instead of relying on the extensive tools of a large
+package. Third, the APIs of such large software change
+quickly from version to version, so code written from an
+agent’s knowledge can target an API that has since changed,
+while a small, fixed set of functions stays stable. Blender is
+used only to render the compiled models, outside the agent’s
+code.
+D.2. Evaluation
+A coarse 3D ground truth: The NYC 3-D Building Model
+serves only for evaluation, and no method may access it
+while reconstructing a building (Sec. B.1). It is a coarse
+geometry ground truth: it models most buildings as blocks
+with flat roof levels, which keep setbacks and tiers but drop
+most of the details. At the current level of results, where
+methods still differ in their heights, setbacks and footprints,
+this is a reasonable measure of the massing. It is not a target
+to match exactly, because a perfect IoU would have repro-
+duced the coarse ground truth rather than the actual build-
+ing.
+Metrics for details: Real buildings are far more complex
+than their massing, and current agents, despite their strong
+results, still have a long way to go before they reconstruct
+all of it. Until then, more detail generally means a better
+reconstruction, and we measure it beyond IoU with two sets
+of metrics (Sec. B.2): shape diversity counts the effective
+number of distinct part shapes in a model, and the VLM
+judge ranks the models on realism, fidelity to the reference
+photos and detail, so that the details are also checked against
+the real building.
+2D footprint: The footprint is not an input of our method,
+which starts from a map coordinate alone, but a compo-
+nent of our harness: the grounding module retrieves it from
+OpenStreetMap as the site L0, and the massing partitions
+it (Sec. 3.1). We therefore use footprint IoU mainly to com-
+pare with Codex∗, which is given only the street address and
+must find and model the outline itself. The map outlines
+and the ground-truth outlines come from different data, but
+for most buildings of the district they nearly coincide. Our
+models still fall short of a perfect footprint IoU because the
+we treat this as only part of the evidence and leave agent the
+freedom to generate based on its understanding.
+E. Prompts and Code Examples
+We list the main prompts of our harness below, followed
+by two code examples. Each prompt keeps the instructions
+and output formats as sent; [...] marks omitted text, and a
+blue field in braces, such as {SUMMARY}, marks an input that
+the harness fills in for each building.
+11
+
+
+Figure 18. Chicago. The Loop and River North. Top: real photos next to renders of our reconstruction from the photos’ viewpoints.
+Middle: the whole reconstructed region. Bottom: zoom-in views of local details.
+Builder: The builder’s system prompt states what it authors
+at each level, the standing rules, the plan it must submit
+before writing code (Sec. A.4) and its workflow; the task of
+one building follows it.
+Prompt of the builder
+You are a building designer. You author a Python file,
+building.py, that uses the bsdk_v4 library to construct a
+realistic, articulated building, and you verify it by
+compiling and by looking at renders of your own build.
+## What you are given, and where it stops
+spec.json settles L0 (the footprint polygon), L1 (the total
+height, where the storeys stop) and L2 (the band table of
+storeys). assemble(load_spec("spec.json")) turns exactly that
+into geometry. Then it stops: no windows, no relief, no trim,
+no balconies, no cornices. Everything below L2 is yours to
+author:
+- L3 facade system: what repeats across a whole elevation, and
+at what rhythm;
+- L4 element family: the window / door / cornice type, one
+contract per family;
+- L5 shape: the actual solid, from bsdk_v4.kernel.geometry.
+A defect at level N can never be repaired by adding at level >
+N.
+## Procedure rules
+- [L3] Target the richest, most articulated building the brief
+and references can justify, never the simplest thing that
+compiles. An element you can see and did not build is a
+defect exactly as a wrong one is.
+- [L1] At your first clean compile, a massing check compares
+your silhouette with the aerial and reference images. A FAIL
+12
+
+
+Figure 19. Paris. ˆIle de la Cit´e and the Latin Quarter. Top: real photos next to renders of our reconstruction from the photos’ viewpoints.
+Middle: the whole reconstructed region. Bottom: zoom-in views of local details.
+is an L1 defect: fix it in mass.zones, never by decorating
+over it.
+- [L3] Read the bay count off the reference by COUNTING the
+bays.
+- [L5] Real buildings are not piles of boxes: mouldings are
+swept profiles, balusters are revolved, arches are cut. Use
+a raw box only where the real element is genuinely a box.
+- [...]
+## Write functions, not a script
+Author real functions with real parameters: what gets
+distilled into the reusable skill library is your functions; a
+script distils nothing. An L4 element family add_x(building,
+side, *, <role>_shape=..., ...) takes every solid it places as
+a factory; an L5 shape is a factory shape_x(slot, *, ...) ->
+geometry. No numerals in a function body: this building’s
+dimensions are arguments at the call site.
+## The spec can be wrong: amend it in the open
+When the references clearly contradict spec.json, edit the
+loaded document in code, say why in a comment, and let
+doc.check() re-validate it.
+## Submit your design plan: this is a GATE
+Call submit_plan before you touch building.py; write_file is
+refused until it succeeds.
+- observations: what the brief and spec.json establish, plus
+what the references suggest, prefixed "tentative:";
+- facade_system (L3): bay count and rhythm per side, what
+changes between bands;
+13
+
+
+Figure 20. San Francisco. The Financial District. Top: real photos next to renders of our reconstruction from the photos’ viewpoints.
+Middle: the whole reconstructed region. Bottom: zoom-in views of local details.
+- element_families (L4): the window / door / trim types, and
+the parameter that distinguishes each;
+- shapes (L5): the solids you will build, and from what
+primitives;
+- articulation: which parts move and how;
+- appearance: materials and colours per band;
+- skills, reuse: each distilled skill you will call, or why
+the ones you found do not fit;
+- unknowns: what the inputs do not settle, with one committed
+choice each.
+Where sources disagree: text brief > spec.json > your own
+renders > reference images > this plan.
+## Workflow
+1. declare_concepts: the deterministic facts of the text
+brief.
+2. Read this category’s L3 contracts; adopt or depart.
+3. search_skills per component at L4 and L5, then read_skill.
+4. submit_plan.
+5. assemble the spec, then build L3 -> L4 -> L5.
+6. run_tests(): one check per declared concept.
+7. compile_model; read the compile signals, fix, recompile.
+8. Compare the renders with the references: a clean compile of
+a grey box is a failed run.
+## Task
+This building is a REAL location from OpenStreetMap. [...] OSM
+facts for this building: {NAME, FOOTPRINT, HEIGHT, LEVELS,
+MASSING BANDS, KIND}. Web research on this real building:
+{SUMMARY}. Detailed visual reference from web research:
+{APPEARANCE}. {REFERENCE PHOTOS}
+Visual refinement: The critic freezes a list of defects, each
+at one level and with a target crop of a reference photo; the
+coder repairs each defect as a new skill; and each round,
+a fresh judge rates every defect against the frozen renders
+from before the repairs (Sec. A.5).
+14
+
+
+Bench 
+Fire hydrant 
+Post box 
+Information Kiosk 
+Waste bin 
+Trafﬁc sign 
+Figure 21. Street objects. Six categories of the street-furniture layer, each with four of its instances in the district, seen from the front (top
+row) and from behind at an angle (bottom row).
+Prompt of the critic
+You are a meticulous architectural reviewer for a building.
+You are shown (a) renders of a GENERATED building, (b) the
+build’s REPORTED FACTS, (c) the BRIEF, and (d) optionally,
+REFERENCE images showing the intended look.
+Find where the GEOMETRY ITSELF looks crude, unrealistic,
+schematic or low-detail, and could be fixed by writing ONE new
+reusable SDK skill. Each defect goes to a coder that writes
+one new function, kept in a shared library that later runs of
+OTHER buildings import: ask for the general thing, with this
+building’s values as the evidence for it, and NAME THE PARTS
+of a repeated element.
+Use the reference images as the GOAL. Do NOT raise textures,
+lighting, colour or material, or anything the facts already
+settle. Do NOT invent a defect to seem thorough: an empty list
+is the correct answer for a clean build.
+Every defect names its RUNG: 1 mass and section, 3 facade
+system, 4 element family, 5 shape. A defect at rung N can
+never be repaired by adding at a rung above it; when in doubt,
+take the LOWER number.
+Respond with ONLY a JSON object:
+{"seen": [{one line per thing that is or might be wrong}],
+15
+
+
+"facade_system": {"ok": true|false, "note": ...},
+"defects": [{"component", "observation", "requirement",
+"acceptance", "level", "proposed_name", "region", "ref_id",
+"ref_box"}]}
+At most {N} defects at EACH of L3, L4 and L5, plus at most ONE
+at L1.
+Prompt of the coder
+Repair each frozen defect as a NEW reusable skill: one free
+function in its own module, generic by construction (never a
+specific building or place in its name), with dimensions as
+parameters. Reuse the SDK’s primitives. Windows and doors are
+carved openings with real joints, never glass boxes glued on;
+perimeter work follows the TRUE outline.
+An L4 skill answers WHERE a part repeats and WHAT IT IS MADE
+OF. It must never answer what the part LOOKS LIKE:
+- take every solid you place as a role: a keyword parameter
+<role>_shape holding a factory shape(slot) -> geometry;
+- you MAY transform, array, mirror and combine geometry; you
+MAY NOT create or deform it;
+- resolve slots from the TRUE plan, never from a bounding box.
+Stage each skill with stage_skill: it runs the smoke test
+(build a test building, call the skill, validate, export) and
+strips the parameter defaults. Wire the call into building.py
+with every parameter passed explicitly, remove the crude code
+it replaces, and compile. Never degrade parts of the building
+unrelated to the defect; keep the storey count; keep
+building.py compiling at the end of every round.
+Prompt of the judge
+You verify whether specific, previously identified geometry
+defects in an articulated building have been RESOLVED in the
+current render. For each defect, decide strictly from what the
+renders actually show, judged against the reference, ONE of
+three verdicts:
+- "solved": the render shows the stated requirement satisfied;
+- "improved": the fix is visibly THERE and the building is
+better for it, but it falls short of the requirement in a
+way you can name;
+- "unsolved": the render shows no fix at all.
+PLACEMENT COUNTS: geometry that exists but sits wrong is at
+best "improved". The BEFORE renders show the building when the
+defects were identified; geometry unchanged from them is
+"unsolved". Read each TARGET CROP for STRUCTURE, not for
+colour, material or texture.
+BRIEF: {BRIEF} REPORTED FACTS: {FACTS} FROZEN DEFECTS:
+{DEFECTS}
+Respond with ONLY this JSON:
+{"defects": [{"component": ..., "status":
+"solved"|"improved"|"unsolved", "reason": ...}]}
+Harness evolving: The evolving agent receives one instruc-
+tion text: what a better base harness means, how candidate
+functions become skills, how the SDK and the verifier may
+change, and the rules and the end of the call (Sec. A.7).
+Prompt of the evolving agent
+You are the harness’s own engineer for one round. A set of
+buildings was each built TWICE: by the STRONG harness and by
+the BASE harness, the cheap one every building in the city
+will be built with. Your job is to make the base harness build
+more like the strong one, by growing ONE experiment folder the
+base harness uses at run time: library/ (skills: L4 structures
+and L5 shapes), sdk/ (a copy of the SDK), checks/ (the
+verifier), and a ledger of every change with its evidence and
+its test.
+## What "better" means, and how it is judged
+The base harness then runs with this folder on buildings you
+have not seen, judged against their own photographs on
+structure, massing and style. Everything you add is general:
+nothing names a building, an address or a city, and no number
+read off one photograph becomes a default.
+## Skills come first
+A skill is a structure, as a strong run built it: a bracketed
+cornice with its frieze and dentils, a fire escape, a
+storefront with its bulkhead and transom. One call builds the
+whole of it, and it takes the numbers a photograph settles:
+where it goes, its extent, counts, main heights. Every
+function a strong run wrote is a candidate, and every
+candidate ends the call ported or declined.
+- Merge versions of one structure: one skill whose parameters
+rebuild each version it folds. A different construction is
+another skill.
+- Port by lifting: lift writes the structure and everything it
+is made of into a draft module; add_skill adds it; fold adds
+the other versions it rebuilds.
+- Decline only for a reason on the list: not a valid element,
+only arrangement of elements belong to facade system, a thin
+wrapper of one existing SDK call, not being used or broken.
+NOT reasons: only one building built it; the SDK cannot do
+it; it is built from SDK calls.
+- Replay every skill on a strong building it folds: replay
+--swap puts it in place of the original in a copy of that
+building and renders both from one camera.
+An L4 structure add_<structure>(building, *, ...) builds and
+places all its parts; an L5 shape_*(slot, *, ...) -> geometry.
+Parameters in storey and bay units, no world coordinates;
+literal defaults are stripped at promotion. The docstring’s
+first line says what the structure is and how it looks in a
+photograph.
+## The SDK and the verifier
+Edit the SDK copy in place. The gate: the SDK’s own tests
+pass, and every pair’s base and strong building.py still
+compiles. A geometry check runs at every compile; a visual
+check asks one question about the latest renders; each is
+accepted on cases it must fire on and stay quiet on.
+## The rules of the call
+Look first: each pair has a contact sheet with the reference
+photographs and the final renders of base and strong. Diagnose
+the harness, not the buildings. No LLM building runs. The
+writable set is the experiment folder.
+## How the call ends
+verify prints no problems, and report.md says what the base
+does worse than the strong run and why, each skill and what it
+folds, and what was declined, by reason.
+{THE PAIRS: STRONG AND BASE RUN FOLDERS, CONTACT SHEETS,
+CANDIDATE COUNTS}
+Evaluation: The VLM judge receives the following sys-
+tem prompt, then one message with the reference photos
+and three street renders of each method, in shuffled or-
+der (Sec. B.2).
+Prompt of the VLM judge
+You are judging 3D models of one real building. Several
+methods each produced a model of the same building; you will
+rank them against each other.
+You are given:
+- reference photographs of the real building (street-level and
+web photos; they may be partly occluded or show neighbouring
+buildings too);
+- for each candidate model, three renders from the same three
+viewpoints (street left, street centre, street right). The
+candidates are labelled with letters in a random order; the
+letters say nothing about the method.
+Rank ALL candidates on each of three criteria, separately. 1
+is the best; every candidate gets a different rank (no ties).
+1. realism: how realistic the result looks as a building,
+mainly from a geometry perspective (plausible massing,
+structure and parts; no floating, broken, interpenetrating
+or nonsensical geometry).
+2. fidelity: how close the result is to the reference
+16
+
+
+photographs, mainly in overall shape, appearance style, and
+local geometric details.
+3. detail: how detailed the building’s geometry and components
+are (facade elements, openings, roof features, ornament),
+regardless of how correct they are.
+Judge the building models themselves. Ignore differences in
+lighting, background, image framing and render quality. Judge
+each criterion on its own; a candidate can rank high on one
+and low on another.
+Reply with JSON only: {"realism": {"ranking": [...], "why":
+...}, "fidelity": {...}, "detail": {...}}
+Code
+examples:
+We
+show
+an
+excerpt
+of
+the
+building.py that a strong run wrote for the Algo-
+nquin Hotel, also shown in Fig. 13, with functions at
+L3–L5 and their composition, and one skill of the evolve
+library.
+building.py (Algonquin Hotel, strong run)
+# L5 shapes: one solid for one slot
+def shape_baluster(slot, *, radius, profile, sections):
+return gm.revolve([(r * radius, h * slot.height)
+for r, h in profile],
+sections=sections)
+def shape_bracket(slot, *, depth, outline, volute_radius,
+disk_depth):
+section = [(x * depth, z * slot.height)
+for x, z in outline]
+body = gm.extrude(section, slot.width, center=False)
+body = ...
+# turned upright, centred on the slot
+disks = ...
+# one volute disk on each side
+return gm.merge(body, *disks)
+# L4 families: where a part repeats, what it is made of
+def add_bracket_row(storey, side, *, fractions, z, width,
+height, bracket_shape, material, name):
+slots = [wall_slot(storey, side, f, z, width, height,
+"bracket") for f in fractions]
+return add_slots(storey.b, name=name, slots=slots,
+element_shape=bracket_shape,
+material=material)
+# L3 facade system: how the front elevation is organised
+def apply_masonry_system(b, *, side, materials, keys,
+course_shape, course_offset, ...):
+for s in b.storeys:
+if s.role == "base":
+s.set_wall_material(materials["stone"])
+continue
+add_keyed_strip(s, side, **keys, ...)
+add_profile_course(s, side,
+z=s.floor_z + course_offset,
+course_shape=course_shape, ...)
+def build_building() -> Building:
+b = assemble(load_spec(HERE / "spec.json"))
+# L0-L2
+...
+bracket = partial(shape_bracket, depth=0.65,
+outline=((0, 0), (0.17, 0), ...),
+volute_radius=0.19, disk_depth=0.07)
+add_bracket_row(second, "front",
+fractions=(0.018, 0.18, 0.34, ...),
+z=35.20, width=0.55, height=0.75,
+bracket_shape=bracket,
+material=mats["stone"],
+name="upper_corbel_row")
+add_balustrade(second, "front", center=0.50,
+width=6.2, z=8.05, height=0.80, count=21,
+baluster_shape=partial(shape_baluster,
+radius=0.095, ...),
+...)
+...
+return b
+def run_tests() -> TestReport:
+ctx = TestContext(building)
+ctx.expect_storeys(12)
+ctx.expect_elevator()
+ctx.expect_articulated(min_count=100)
+...
+return ctx.report()
+A skill of the evolve library
+def add_fire_escape(building, storeys=None, side=None, *,
+u=None, width=None, depth=None,
+drop=None, sill=None, ladder=None,
+material=None, platform_shape=None,
+rail_shape=None, flight_shape=None,
+support_shape=None, ...):
+"""Iron fire escape on a facade: grated landings at
+every upper storey, picket rails, stairs between
+landings, drop ladder.
+In a photograph: a black zig-zag of balconies and
+diagonal stairs stacked in front of one or two window
+columns from the second storey to the top, often with
+a counterweighted drop ladder over the sidewalk and/or
+a caged ladder from the top landing up to the roof.
+storeys
+the storeys that get a landing.
+side
+the facade it hangs on.
+u
+where its centre sits along that side, 0..1;
+for a bay column: u = (bay + 0.5) / bays.
+width
+landing length along the wall (˜two bays).
+depth
+landing projection from the wall.
+ladder
+"drop", "roof", "both" or "none".
+*_shape
+optional overrides for one part.
+"""
+depth = depth or 1.05
+width = width or 4.7
+platform_shape = platform_shape or partial(
+shape_escape_platform, depth=depth)
+rail_shape = rail_shape or partial(
+shape_escape_railing, depth=depth, height=0.9)
+...
+for st in storeys:
+# one landing per storey
+slot = _face_slot(st, side, z=st.floor_z - drop, ...)
+for label, factory in (("deck", platform_shape),
+("rail", rail_shape),
+("support", support_shape)):
+parts.append(_attach(
+building, f"fire_escape_{label}_{st.index}",
+fam.place_into(slot, factory(slot)),
+material))
+for lo, hi in zip(slots, slots[1:]):
+# the stairs
+...
+return parts
+17

@@ -1,0 +1,2938 @@
+SimSure: Towards Behavior Guarantees for Interactive 3D Assets
+Snehal Jauhri
+Katharina Schmid
+Matthias Nießner
+Angela Dai
+Technical University of Munich
+https://sjauhri.github.io/simsure/
+Sim test and refine 3D assets
+✕ colliders jam turret
+✓ turret turns
+refine
+✕ door falls open
+✓ opens w/ plausible force
+refine
+SimSure-100K
+104,904 sim verified and refined assets
+Applications
+Image
+simulatable 3D asset
+Robot task generation and learning
+open drawer
+pick up vase
+open fridge
+g
+19 N
+body: 179 kg
+door: 14.6 kg
+wheel: 25.2 kg
+Figure 1. SimSure converts merely visually plausible 3D assets into assets that are also physically functional in simulation. It tests each
+asset against a behavior specification and provides refinements to repair them. Left: two failed tests and their refinement. Overlapping
+colliders (red) jam the toy tank’s turret, and the dishwasher door falls open on its own under gravity. After refinement, the turret turns,
+and the door opens only when pulled with a plausible force. Middle: a sample of the SimSure-100K dataset, 104,904 verified assets with
+colliders, masses, and interaction profiles. Right: two applications: simulatable 3D assets from a single image, and robot task generation
+and learning with SimSure objects chosen by their measured interaction profile.
+Abstract
+Large 3D datasets have transformed 3D vision and graph-
+ics, making it possible to train models that produce assets
+with high visual fidelity. However, visually convincing as-
+sets can fail under simulated interaction: a cabinet may tip
+over when its door is pulled, or its door may swing open by
+itself. We present SimSure, a method that tests how 3D as-
+sets behave in simulation and automatically refines those
+that fail. At its core is a behavior specification that de-
+fines the properties and interactions an asset must support,
+such as a stable rest pose and joints that stay shut at rest
+but open under a plausible force.
+Each failed test trig-
+gers a targeted refinement of the asset’s joints, colliders,
+rest pose or mass. Across eight public 3D datasets totaling
+145K assets, only 36% pass simulation verification. Sim-
+Sure raises this to 80%, with large gains even on datasets
+released as simulation-ready, and yields SimSure-100K, a
+dataset of 100K verified assets, each with joints, masses,
+materials, colliders and an interaction profile. We show its
+value in two applications. An image-to-3D model trained
+on SimSure-100K generates articulated assets with joints,
+colliders, and per-part masses and materials. It roughly
+doubles the joint accuracy of the best prior method, and
+many more of its assets pass our tests with the colliders it
+predicts. Moreover, for robot task generation, selecting as-
+sets by their interaction profiles greatly improves the suc-
+cess rate of trained policies.
+1. Introduction
+Interactive 3D assets are essential for robotics, embodied
+AI, games, and AR/VR. Recent 3D generative models [17,
+53, 54] and large asset collections now provide assets with
+compelling appearance and geometry. However, an asset
+that looks right does not necessarily behave physically. A
+cabinet may look realistic and yet tip over when its door is
+pulled, jam because its door collides with its own body, or
+swing open by itself under gravity.
+Existing work prepares assets for simulation in two
+ways. The first augments 3D assets with physical anno-
+tations, such as joints, materials, and mass, by labeling
+datasets [8, 18] and predicting them with trained mod-
+els [9, 10, 58], typically judged by a vision-language model
+1
+arXiv:2612.04156v1  [cs.CV]  2 Dec 2026
+
+
+Source dataset
+Asset features
+Joints
+Mass Colliders Interaction
+profiles
+Passes our verification tests
+directly
++colliders
+& mass
++SimSure
+refinement
+Verified
+#
+Articulated
+%
+Tested examples
+General 3D
+Objaverse excavator
+✕ no joints
+✓ +joint authored
+Objaverse (rigid) [14]
+0→54 →77%
+36,717
+0%
+Objaverse (articulated) [14]
+0→7 →67%
+11,500
+100%
+“Simulation” assets, untested
+GRScenes microwave
+✕ door falls open
+✓ shut, opens at 3.0 N
+Artiverse [18]
+0→5 →86%
+2,942
+100%
+GRScenes [46]
+0→51 →86%
+12,526
+7%
+VLM-judged physics
+PhysXVerse car
+✕ 232 kg door
+✓ 3.3 kg, opens at 10 N
+PhysX-Mobility [9]
+0→13→85%
+1,556
+100%
+PhysXVerse [10]
+0→38→73%
+5,767
+41%
+Released as sim-ready
+SimReadyCentral trashcan
+✕ colliders jam lid
+✓ lid opens
+UniPhys-40K [25]
+0→58 →85%
+30,819
+21%
+SimReadyCentral [35]
+71 ⟶90%
+2,105
+22%
+Palatial [37]
+86⟶97%
+972
+8%
+SimSure-100K
+104,904
+verified assets:
+25%
+Tested in:
+Newton
+g
+Figure 2. The SimSure-100K dataset: 104,904 simulation-verified 3D assets, tested in MuJoCo and Newton simulators, each released
+with colliders, masses, and an interaction profile. Rows show public 3D datasets before and after SimSure refinement of their assets. The
+source datasets do not provide per-asset interaction profiles, and most do not provide colliders separate from their visual meshes. Bars
+show the percentage of assets that pass our verification tests as released (grey), after adding automatically estimated colliders and masses
+(light green), and after full SimSure refinement (green).
+on rendered videos [10]. The second relies on hand-built
+simulation assets and file standards [23, 34, 35], which are
+costly to create and very difficult to scale to the variety of
+public 3D data. Additionally, a notable challenge is the sys-
+tematic testing and repairing of asset behavior. Simulators
+compute contact not on the visual mesh but on separate col-
+lision geometry, or colliders, typically a convex decompo-
+sition of the mesh. A plausible joint may be blocked by its
+colliders, and plausible masses may still let a door fall open
+on its own. Resolving such failures requires changing the
+asset itself and updating its colliders, rest pose, joints, or
+physical parameters.
+This work investigates how rigid and articulated 3D as-
+sets from any source can be tested and made to behave cor-
+rectly in simulation, at the scale of public datasets. SimSure
+defines a unified behavior specification as the basis for both
+verification and refinement. Each asset is assigned a specifi-
+cation class by how it rests (standing, unposed, or mounted)
+and whether it has moving parts, which decides the behavior
+tests that apply (Fig. 3). We run the tests in physics simu-
+lators and judge each from the numerical simulation trace,
+and they also yield an interaction profile of each asset, such
+as the force to open a door and its mass. When an asset
+fails, SimSure applies a targeted refinement, such as adding
+joint friction, re-collidering a moving part clear of the body,
+or computing a stable rest pose, and tests it again.
+Using SimSure, we build SimSure-100K, a dataset of
+100K verified rigid and articulated assets from eight pub-
+lic 3D datasets with 145K assets, to be released publicly.
+After adding colliders and masses, only 36% of the source
+assets pass our tests, and only 7.5% of the articulated ones.
+Refinement raises this to 80% and 74%, with large gains
+even on datasets released as simulation-ready.
+We demonstrate the value of SimSure-100K in two ap-
+plications. First, we address the challenging task of generat-
+ing simulation-ready articulated assets from a single image.
+Our image-to-3D model trained on SimSure-100K predicts
+joints, colliders, and per-part masses and materials along
+with the shape. It roughly doubles the joint accuracy of the
+best prior method, and many more of its assets pass our tests
+with its predicted colliders. Second, we generate robot tasks
+by matching objects to a robot and a task through their in-
+teraction profiles. Compared with selecting objects by cate-
+gory, this makes 86% of generated tasks feasible on average
+and roughly doubles the success rate of trained policies.
+Our contributions are:
+• A unified behavior specification for 3D assets, with
+simulation-based tests of contact and rest, scale and mass,
+articulation, and numerical stability.
+• An automated method that applies targeted refinements to
+colliders, rest pose, joints, and physical parameters, and
+re-verifies the asset.
+• SimSure-100K, a dataset of 100K verified rigid and artic-
+ulated assets with interaction profiles.
+2
+
+
+• Two applications: an image-to-3D model for simulation-
+ready articulated assets, and a robot task generator using
+interaction profiles.
+2. Related Work
+Physics-annotated and simulation-ready 3D datasets.
+Several datasets provide physical annotations of 3D as-
+sets.
+PartNet-Mobility [52] provides articulated objects
+with joints, and PhysX-3D [8], PhysXVerse [10] and Arti-
+verse [18] add materials, masses and other physical at-
+tributes. They provide a valuable basis for simulation, but
+are evaluated with vision-language model judges or kine-
+matic joint replay rather than physical simulation. On the
+other hand, simulation frameworks for embodied AI pro-
+vide carefully curated asset sets that work well within their
+own engines and tasks [23, 34, 42]. MolmoSpaces [20] fil-
+ters its objects with scene-level simulation checks, while
+ManiTwin [47] generates 100K tabletop objects from im-
+ages and checks their manipulation proposals in simulation.
+NVIDIA SimReady [35] takes a further step, providing an
+industry standard for simulation assets in USD and a run-
+time benchmark in Isaac Sim [36], but its specification fo-
+cuses more on file standards with limited behavioral test
+coverage. Commercial methods report physics metrics for
+generated assets [43], focused on property coverage rather
+than behavior in simulation. SimSure combines a behavior
+specification with simulation tests and targeted refinements,
+improving even assets released as simulation-ready.
+Simulation in the loop for 3D assets.
+Using simulation
+to verify and refine 3D assets at scale remains largely un-
+explored. Concurrent work has started to add simulation
+feedback to agentic 3D generation.
+Artisan [6] screens
+agent-generated articulated objects for collisions and tip-
+ping, and GATOR [50] refines generated objects with an
+agent by comparing render similarities. At the scene level,
+PAT3D [28] settles generated scenes with a differentiable
+rigid-body simulator so that objects rest stably, and Scene-
+Smith [38] uses LLM agents to author scenes from asset
+libraries and checks them for collisions and stability. These
+works demonstrate the value of simulation feedback, but
+with tailored tests for a limited set of physical requirements
+for the assets or scenes being produced. SimSure brings this
+idea to existing assets at dataset scale, using every failed test
+to guide a targeted refinement.
+Image-to-3D and articulated object generation.
+Image-
+to-3D models have progressed remarkably, from generating
+shape and appearance [17, 53, 54] to generating objects as
+separate parts [29, 41, 56], and recently to predicting joints
+and physical properties along with the parts [9, 10, 25, 58].
+A rich body of work also predicts the articulation of objects
+from images or meshes and writes the result as a URDF or
+as code that can be imported into a simulator [11, 16, 22, 24,
+26, 30, 32, 51, 59]. These methods make articulated assets
+much easier to create, but importability does not guarantee
+correct behavior. They are mainly evaluated on geometry
+and joint accuracy and largely do not generate colliders, so
+whether their assets behave as intended remains untested.
+We build on this line of work with a model that is trained
+only on verified assets, predicts its own colliders together
+with joints and per-part masses and materials, and is finally
+evaluated by testing its outputs in simulation.
+Robot task generation.
+Generative simulation and auto-
+mated data generation have greatly scaled up robot learn-
+ing [33, 48]. Simulation frameworks and data engines pro-
+vide large, carefully prepared asset sets [15, 20, 23, 34],
+and task generators select assets by category or appear-
+ance [1, 13, 40, 55]. Category and appearance, however,
+do not reveal whether a robot can actually use an object, for
+example, whether it can pull a given door open. Our task
+generator therefore selects objects from SimSure-100K by
+their measured interaction profiles, so that the chosen ob-
+jects match the robot and the task. This makes far more of
+the generated tasks feasible and yields more demonstrations
+for the same simulation budget.
+3. SimSure
+SimSure consists of a behavior specification, behavior tests
+that evaluate assets against it in simulation, and refinements
+that repair failing assets (Fig. 3).
+3.1. Behavior specification
+The specification describes how an asset must behave in a
+physics simulator. It is independent of the file format and
+the simulator, and all tests use standard timestep and solver
+settings without per-asset tuning.
+Specification classes.
+An asset’s expected behavior de-
+pends on its type. A mug on a table must settle and not
+tip over, whereas a mounted wall cabinet cannot tip, but
+its doors must stay shut and open under a reasonable force.
+We therefore assign each asset a specification class along
+two axes: its rest type (standing, unposed, or mounted) and
+its movement type (rigid or articulated). The specification
+covers rigid bodies and articulated objects whose parts are
+rigid, and does not yet cover soft or deformable objects. An
+unposed asset is a loose object, such as a knife, that rests in
+its most stable pose. A vision-language model assigns the
+rest type from renders, and the movement type from the as-
+set’s joints in its URDF, MJCF or USD file. Assets modeled
+as a single rigid piece in a category that could articulate get
+their joints authored first (Sec. 3.2). Each of the six classes
+adds specific tests to a core test set (Fig. 3).
+Behavior tests.
+The tests fall into four groups (Fig. 3,
+panel 2). Contact and rest requires usable colliders (typi-
+3
+
+
+1. Classify each asset to specification class (VLM)
+standing
+unposed
+mounted
+rigid
+articulated
+rigid
+articulated
+standing unposed mounted
+standing unposed mounted
+Contact and rest
+Colliders maintain shape
+No paper-thin or stray colliders
+No collider overlap at rest
+Settles
+Stays upright and resists tipping
+Plausible friction with floor
+Scale and mass
+Plausible metric size
+Plausible mass
+Articulation
+Authored joints are plausible
+Joints move in correct direction
+No floating parts
+No auto-opening
+Full range, no jams
+Independent joint movement
+Opens sufficiently
+Numerical stability
+Stable simulation
+2. Test & refine with SimSure spec:
+✕ Does not settle
+✕ Colliders don't
+maintain shape
+✕ No joints
+✕ Does not open
+sufficiently
+✕ No independent
+joint movement
+✕ Slides down by itself
+✕ Opens inward
+✕ Paper-thin colliders
+✕
+g
++rest pose
++carve colliders
++author joints
++joint range
++carve colliders
++joint friction
++flip direction
++thicken
+18 cm
+< 0.001 mm
+6.0 mm
+Figure 3. SimSure testing and refinement. (1) A VLM assigns each asset a specification class, based on estimated rest type and if it is
+rigid or articulated. (2) SimSure specification tests shown by specification class. An asset passes when it passes every test of its class. The
+full specification and its details are in the supplementary material. Lower panel: example refinements. Top: identified failures from tests.
+Bottom: the refinement and refined asset that passes the tests. Moving parts are highlighted in blue, and arrows denote part motion.
+cally shape-preserving convex decompositions) and the as-
+set to settle to rest and resist tipping if it is expected to stay
+upright. Scale and mass requires a plausible metric size and
+mass. Articulation requires that parts stay shut by them-
+selves and open in the correct direction through their full
+range under a plausible force, and that each joint moves a
+part that plausibly moves in reality. Numerical stability re-
+quires that the simulation neither jitters nor blows up. An
+asset is verified when it passes every test of its class.
+Tests are of three types.
+Static tests compare quanti-
+ties read from the asset, such as collider overlap and mass,
+with thresholds. Dynamic tests simulate the asset in Mu-
+JoCo [45] and Newton [44], in the scene its class implies,
+and judge failure from the numerical simulation trace, i.e.
+the poses, velocities and joint positions recorded during
+the rollout. For example, a door fails to stay shut when
+its joint position drifts with no force applied, and an asset
+tips over when its tilt exceeds a threshold. Plausibility tests
+ask vision-language models whether each joint moves a part
+that plausibly moves in reality, for sources whose joints are
+not pre-validated. All tests and thresholds are provided in
+Sec. S1.2.
+Interaction profiles.
+The tests also yield an interaction
+profile for each asset, such as the force to open each part,
+handle positions, joint ranges and mass. It shows whether
+a robot can, e.g., open a door or lift an object, and guides
+object selection for robot tasks (Sec. 4.3).
+3.2. Refinement
+When an asset fails a test, SimSure applies a refinement
+aimed at the cause of the failure and tests the asset again
+(Fig. 3, lower panel). The most common cause is that a
+source asset has no explicit colliders or masses, so SimSure
+first adds them to every asset that lacks them. Each part gets
+colliders from a CoACD [49] convex decomposition and a
+material class, such as wood, metal or glass, which we au-
+thor for parts without one. The material’s density times the
+part’s volume gives the part’s mass, and the material also
+sets its contact friction. The second stage targets the re-
+maining failures. A drawer blocked by the body has its col-
+liders carved clear of the body. A lid that falls open under its
+own weight gets more joint friction. An asset that tips over
+gets a stable rest pose. A joint that opens the wrong way
+or too far gets its direction or range corrected. All param-
+eters stay within plausible physical bounds that scale with
+4
+
+
+Table 1. Comparison to other simulation benchmarks. Our
+behavior tests achieve significantly higher precision, measured
+against a reference of simulator measurements and human verdicts
+(from renders and simulation traces) on 200 assets. PhysX-Bench
+uses a VLM judge, evaluated with various different VLMs.
+Method
+Precision↑
+Recall↑
+F1↑
+PhysX-Bench [10], Qwen3.8
+48
+51
+50
+PhysX-Bench [10], Opus 5.5
+49
+72
+58
+PhysX-Bench [10], GPT 6 Astra
+50
+52
+51
+NVIDIA SimReady Specification [35, 36]
+51
+48
+49
+Ours
+88
+96
+92
+the asset, for example with the mass of a moving part, so
+the heavy hatch of a large tank may need a correspondingly
+larger force to open, whereas a small drawer must open un-
+der a light pull. Each refinement is detailed in Sec. S2.
+Joint authoring.
+Many source assets, such as those from
+Objaverse [14], include categories that could articulate,
+such as cabinets and appliances, but are modeled as a single
+rigid piece. For these, SimSure authors the missing joints
+with an agentic pipeline. A vision-language model agent
+proposes joints, calls geometric tools that suggest axes and
+pivots, and revises its proposals based on our behavior tests.
+A second model then reviews every joint’s plausibility. The
+agent and the review are detailed in Sec. S4.
+3.3. SimSure-100K Dataset
+We run SimSure over eight public 3D datasets (Fig. 2).
+They fall into four groups, general 3D assets without
+physics (Objaverse [14]), assets made for simulation but
+not tested in it (Artiverse [18] and GRScenes [46]), datasets
+whose physics annotations are judged by vision-language
+models (PhysX-Mobility [9] and PhysXVerse [10]), and
+libraries released as simulation-ready (UniPhys-40K [25],
+SimReadyCentral [35] and Palatial [37]). Of the 145,316
+source assets, 104,904 pass the specification after refine-
+ment, with replicas across sources removed.
+They form
+the SimSure-100K Dataset, which will be released at https:
+//sjauhri.github.io/simsure/. It also contains 26,076 artic-
+ulated assets with 45,020 movable joints. Dataset split by
+categories, sources, and specification classes is provided in
+Sec. S5.
+Usability and extendability.
+Every asset in SimSure-
+100K is released with its joints, masses, materials, and col-
+liders in two formats, as an MJCF model for MuJoCo and as
+a USD model for Newton. The verdicts carry over between
+simulators, as 97% of the refined assets that pass in MuJoCo
+also pass in Newton, and we use the MuJoCo verdict for the
+release. Each asset also comes with its test results and inter-
+action profile, so users can select assets by how they behave,
+for example by the force needed to open a door, and not only
+by category or appearance. The dataset is also extendable.
+Verified
+104,904
+Assets that pass
+verification as released
+2,502 (2%)
++colliders & mass
+102,402 (98%)
++rest pose
+33,217 (32%)
++collider carving
+30,374 (29%)
++joint refinements
+25,343 (24%)
++joint authoring
+11,500 (11%)
+Refinement added
+# assets (% of verified)
+Figure 4. Impact of SimSure asset refinements, shown for a
+subset of our most important refinements. Each colored bar on
+the left counts the verified assets that a refinement was applied to
+(every asset gets multiple refinements). Only 2,502 assets, from
+SimReadyCentral and Palatial, pass verification as released. All
+others need authored colliders, plausible mass, and other refine-
+ments.
+Our conversion tool brings assets from different source for-
+mats into one common simulation model, so a new source
+only needs a small importer, after which the same behavior
+tests and refinements apply unchanged.
+4. Experiments
+We first validate our specification against prior benchmarks
+and evaluate our behavior tests and refinements on eight
+public 3D datasets (Sec. 4.1). We then use SimSure-100K to
+train an image-to-3D model that generates simulation-ready
+articulated assets (Sec. 4.2), and to generate robot tasks and
+train policies using interaction profiles (Sec. 4.3).
+4.1. Verification and refinement
+Is our specification more accurate than existing bench-
+marks?
+We compare our specification with two exist-
+ing benchmarks for simulation readiness. NVIDIA’s Sim-
+Ready benchmark [36] tests stability under drops, sliding
+on a slope, and driven joint motion. PhysX-Bench [10],
+the benchmark of the PhysX family of datasets [8, 9], asks
+a vision-language model to score rendered videos, whose
+joints move frame by frame without physics. We run both
+on the same assets after adding basic colliders and masses,
+SimReady in Newton [44] and PhysX-Bench with three
+vision-language models. On 200 assets labeled by a hu-
+man from renders and simulation traces, our verdict reaches
+88% precision, against 48–51% for the other benchmarks,
+with 96% recall (Tab. 1; protocol in Sec. S6). Precision
+matters most, since a false pass releases an asset that breaks
+5
+
+
+image
+3D asset layout
+door
+hinge
+2.9 kg
+drawer
+slide
+2.1 kg
+drawer
+slide
+0.58 kg
+body · 19 kg
+object 0.85 m tall
+3D parts
+articulation field
+joints
+rigid fit
+collider field
+colliders
+one hull
+per region
+simulatable asset
+URDF / MJCF
+Input
+PhysX-Omni
+[10]
+URDF-Anything+
+[51]
+UniPhysGen
+[25]
+Ours
+joints
+Ours
+colliders
+Ground truth
+joints + colliders
+layout and properties
+PhysForge [58]
+part-flow transformer
+TRELLIS.2
+texture decoder
+TRELLIS.2
+shape decoder
+Figure 5. Our 3D generative model and qualitative results. Top: From an input image, we first predict the layout and the physical
+properties of each part (Stage 1). Then, Stage 2 generates each part’s shape together with the Articulation Field and the Collider Field,
+which give the joints and colliders. Bottom: qualitative results with objects opened along the predicted joints. UniPhysGen uses ground-
+truth parts. We also visualize ours and the ground truth with colliders, one color per convex collider, and the baselines only as meshes,
+since they predict no colliders.
+in simulation. Both benchmarks use far lighter specifica-
+tions, so they miss failures that our tests catch. Half of the
+assets that pass SimReady fail ours, mostly because joints
+open by themselves or jam. With gravity off during its joint
+test, SimReady cannot catch a lid that falls open under its
+own weight. The PhysX-Bench score separates our passing
+and failing assets no better than chance (AUC 0.52–0.56),
+as videos hide defects such as colliders that block a joint.
+How do existing datasets behave, and how much does re-
+finement help?
+Figure 2 shows each source’s pass rate as
+released, after adding colliders and masses, and after all re-
+finements, and Fig. 4 shows how often each refinement was
+applied. As released, only 2% of assets pass, all from the
+two sources that provide colliders. Colliders and masses
+alone let 62% of rigid assets pass, but only 7.5% of ar-
+ticulated ones, whose parts open by themselves or do not
+open at all. The targeted refinements close most of this gap.
+A stable rest pose is needed for a third of the verified as-
+sets, and carving colliders clear of moving parts resolves
+59% of the assets whose parts will not open and 75% of
+those that open by themselves. Together, the refinements
+raise articulated assets to 74%, every source to 67–97%, and
+all 145,316 assets to 80% (104,904 after removing replicas
+across sources), at a cost of about 6,200 CPU-hours per run
+over all assets and about 1,450 GPU-hours for the vision-
+language models, including joint authoring. Further results
+are provided in Sec. S2.
+4.2. Image-to-3D generation of simulatable assets
+We train a model on SimSure-100K that generates an articu-
+lated asset ready for simulation from a single image (Fig. 5).
+It follows the two-stage design of PhysForge [58], and adds
+a new joint representation and all outputs needed for simu-
+lation, i.e. physical properties, joints and colliders. Details
+are provided in Sec. S7.
+Stage 1:
+layout and physical properties.
+Following
+PhysForge, a layout model, a vision-language model [4]
+fine-tuned with LoRA, predicts each part’s 3D bounding
+box, joint type and parent, drawing on the semantic knowl-
+edge of the vision-language model. We extend it to also pre-
+dict each part’s mass and material and the object’s height,
+decode with constraints that guarantee a valid part tree, and
+condition on the image alone, without PhysForge’s 2D part
+masks.
+Stage 2: shape, joints and colliders.
+Our part-flow trans-
+former generates each part inside its box in the latent space
+of TRELLIS.2 [54], building on its shape prior as Omni-
+Part [56] does. Beyond shape, it generates two fields over
+each part’s voxels, which come out of the texture channels
+of the frozen TRELLIS.2 decoder, so no new decoder is
+trained. The Articulation Field stores where each surface
+voxel of a moving part moves when the part opens, and a
+robust rigid fit over these voxels gives the joint’s axis, pivot
+and range. The Collider Field, inspired by [57], labels each
+6
+
+
+Table 2. Results of image-to-3D generation of simulatable articulated assets on 850 test objects. Our model predicts joints far more
+accurately than prior methods, and many more of its outputs are verified in simulation. Verified: outputs that pass our tests with valid
+colliders and every joint right. Gray: given ground-truth parts as input. –: not predicted by the method. ∗Our implementation, trained on
+SimSure-100K.
+Asset layout
+Physical properties
+Shape
+Joints
+Colliders
+Method
+Train data
+Input
+Box IoU↑Type↑Mass err.↓Material acc.↑Part F↑
+CD↓
+Shape F↑Joint acc.↑Motion err.↓Verified (#)↑
+PhysX-Omni [10]
+PhysX data
+Image
+.28
+.85
+1.03
+0.56
+0.31
+0.082
+.46
+0.08
+0.23
+50
+URDF-Anything+ [51]
+PartNet + PhysX-3D
+Image
+.31
+.79
+–
+–
+0.42
+0.033
+.81
+0.01
+0.24
+4
+PhysForge [58]∗
+SimSure-100K
+Image
+.39
+.62
+0.66
+0.59
+0.55
+0.030
+.84
+0.03
+0.22
+11
+Ours
+SimSure-100K
+Image
+.53
+.88
+0.60
+0.69
+0.57
+0.026
+.89
+0.19
+0.16
+117
+Ours, joint-tokens ablation SimSure-100K
+Image
+.53
+.88
+0.60
+0.69
+0.57
+0.027
+.88
+0.16
+0.17
+106
+Ours, data ablation
+UniPhys-40K
+Image
+.42
+.77
+0.90
+0.66
+0.48
+0.027
+.83
+0.05
+0.22
+31
+UniPhysGen [25]
+UniPhys-40K
++ GT parts
+GT
+GT
+0.56
+0.43
+GT
+GT
+GT
+0.07
+0.28
+53
+Ours
+SimSure-100K
++ GT parts
+GT
+GT
+0.55
+0.74
+GT
+GT
+GT
+0.65
+0.05
+466
+Create tasks using verified interaction profiles
+Asset source: Source datasets
+Sampling: category
+Asset source: SimSure-100K Sampling: interaction profile
+✕ force needed too high
+270 N > 119 N robot limit
+✓ feasible fridge opening
+50 N ≤ 119 N robot limit
+✕ size too large
+189 mm > 80 mm robot jaw
+✓ feasible jar pick
+74 mm ≤ 80 mm robot jaw
+✕ mass too high
+9.1 kg > 6 kg robot payload
+✓ feasible vase pick
+3.6 kg ≤ 6 kg robot payload
+Learned policies on an unseen object
+Asset source: UniPhys-40K Sampling: category
+✕ never grasps object
+Asset source: SimSure-100K Sampling: category
+✕ drops object
+Asset source: SimSure-100K Sampling: interaction profile
+✓ object placed
+Figure 6. Example robot task and demo generation and learned policy rollouts. Left: objects from the source datasets picked by
+category, i.e. any fridge, jar, or vase, against SimSure-100K objects picked by their verified interaction profile (ours). Under each frame,
+the deciding measured value is shown against the robot’s limit. The fridge needs 270 N to open, more than the RBY1’s 119 N limit. The jar
+is wider than the Franka’s jaw, and the vase is heavier than its payload. Right: tabletop pick-and-place policies trained on demonstrations
+from the same budget for each asset source and sampling, shown on the same unseen test object.
+surface voxel with the convex piece it belongs to and how
+far the collider extends past the surface. We then extract
+one convex collider per piece by taking the convex hull of
+its voxels, offset by the stored distance.
+Test set, metrics and baselines.
+We test on 850 held-
+out articulated objects from SimSure-100K across 121 cate-
+gories, with no copy or near copy of any training object. We
+report layout, physical-property, shape, and joint metrics,
+where joint accuracy is the share of objects whose every
+joint is right. We also count verified outputs, which pass our
+tests with their predicted colliders and every joint right. We
+compare with PhysX-Omni [10], URDF-Anything+ [51],
+PhysForge [58], which is not released, so we implement it
+and train it on SimSure-100K, and UniPhysGen [25], which
+requires the ground-truth parts as input. Two ablations re-
+place the Articulation Field with a joint-token head that re-
+gresses each joint directly, or train on UniPhys-40K. Details
+are provided in Sec. S7.2.
+Results.
+Our model is the most accurate on every metric
+in Tab. 2, and the Articulation Field gives the largest gain.
+From an image alone, our model predicts every joint cor-
+rectly on more than twice as many objects as the best base-
+line (19% against 8%), and given the ground-truth parts,
+on nine times as many as UniPhysGen (65% against 7%).
+The joint-token ablation reaches 16%. Our layout is also
+more accurate than PhysForge’s, whose boxes come from
+2D image masks that rarely match the movable parts, and
+our shapes may gain from the stronger TRELLIS.2 back-
+bone, compared with TRELLIS [53] in PhysForge. The
+baselines predict no colliders, so MuJoCo builds them from
+their visual meshes. With our colliders and joints, more than
+twice as many of our outputs are verified (117 against best
+50 from baselines), and nearly nine times as many given the
+ground-truth parts (466 against 53). Training on UniPhys-
+7
+
+
+Table 3. Results of robot task and demo generation and the resulting learned policy performance. Our data and sampling strategy
+yield more feasible tasks, more demonstrations, and better policies on every task. Each object pool gets the same budget of 300 objects
+× 20 expert tries (6,000 tries). Phys.: share of tasks that are physically feasible for the robot (a grasp exists, the robot reaches it, and the
+mass is within its payload). Expert: expert-doable, the share of the 6,000 expert tries that succeed. Demos: demonstrations collected (#)
+and objects with at least one demo (Obj.). Grasp, Task: grasp and task success rates of the trained policy on 30 held-out objects.
+Tabletop pick and place (Franka)
+Tabletop open (Franka)
+Mobile open (RBY1)
+Feasible (%)
+Demos
+Policy (%)
+Feasible (%)
+Demos
+Policy (%)
+Feasible (%)
+Demos
+Policy (%)
+Asset source
+Sampling
+Phys.↑Expert↑
+#↑
+Obj.↑Grasp↑Task↑Phys.↑Expert↑
+#↑
+Obj.↑Grasp↑Task↑Phys.↑Expert↑
+#↑
+Obj.↑Grasp↑Task↑
+UniPhys-40K
+Category
+52
+27
+1,587
+142
+38
+23
+7
+7
+400
+20
+86
+3
+38
+16
+940
+70
+9
+5
+SimSure-100K Category
+79
+46
+2,758
+230
+41
+23
+39
+20
+1,207
+103
+86
+9
+55
+17
+1,041
+80
+11
+4
+SimSure-100K Interaction profile
+95
+66
+3,957
+269
+64
+45
+64
+36
+2,146
+175
+93
+18
+99
+38
+2,270
+207
+25
+11
+40K instead of SimSure-100K lowers the verified outputs
+from 117 to 31. Since errors compound across stages, abso-
+lute success rates on this challenging task leave much room,
+but our model and SimSure-100K provide a strong starting
+point for future generators of simulation-ready assets.
+4.3. Robot task generation and policy learning
+Task generators typically pick objects by category, so many
+objects turn out to be unusable only when the robot fails,
+for example a fridge door that is too heavy to pull or a jar
+wider than the gripper. Our task generator builds on Task-
+Verse [1], which generates robot tasks at scale but picks ob-
+jects by category. Instead, we pick objects by their SimSure
+interaction profiles (Fig. 6).
+Tasks.
+We design three tasks of increasing difficulty:
+tabletop pick and place and tabletop opening of drawers
+and cupboards with a Franka arm, and mobile opening of
+fridges, large cupboards and drawers with an RBY1 mo-
+bile manipulator, which requires whole-body motion of the
+torso, base and arm. We run all tasks in MuJoCo.
+Matching objects to robots and tasks.
+Each robot is de-
+scribed by its reach, gripper width, payload and pulling
+force, and each object by its interaction profile, such as its
+size, mass, handle position and the force needed to open
+each part. A matcher keeps an object only if every require-
+ment is within the robot’s limits, and orders the kept objects
+from easy to hard.
+Demonstrations, policy training and baselines.
+We col-
+lect demonstrations with the expert planners of Mol-
+moBot [15], with the same budget of 6,000 rollouts (300
+objects × 20 tries) per object pool.
+We compare ob-
+jects picked by our matcher with objects drawn by cate-
+gory from UniPhys-40K and from SimSure-100K. On each
+pool’s demonstrations, we train a diffusion policy [12] with
+a CLIP [39] image encoder and test it on 30 held-out ob-
+jects. Details are provided in Sec. S8.
+Results.
+Our matcher makes 86% of the tasks physically
+feasible on average, against 32% and 58% for the two cat-
+egory baselines, and the expert also solves more of them
+(Tab. 3). With the same budget, we thus collect more than
+twice as many demonstrations on average, which improves
+policy success on every task (rollouts in Fig. 6 and videos
+at https://sjauhri.github.io/simsure/). For tabletop pick and
+place, our policy succeeds in 45% of test episodes, about
+twice as often as both baselines (23%). For tabletop open-
+ing, it succeeds in 18%, against 9% and 3%, as the gripper
+often slips off the handle while pulling. Mobile opening
+is the hardest task, with 11% against 5% and 4%, since
+the robot must bend its torso and move its base and arm
+together, for example driving backwards while pulling a
+fridge door open. Since adding a robot only requires de-
+scribing it to the matcher and specifying its tasks, the same
+framework can turn SimSure-100K into feasible tasks and
+demonstrations for any new robot, opening a path towards
+robot learning at scale from simulation-verified assets.
+Limitations
+SimSure covers rigid and articulated objects
+but not yet soft or deformable ones (e.g. cloth, cables),
+whose simulation is less standardized and whose behavior
+specification, i.e. required parameters and tests, is yet to
+be defined. SimSure is a first step in this direction, start-
+ing with rigid bodies. Generating simulatable assets from a
+single image also remains challenging, as errors compound
+across the layout, shape, joint and collider stages.
+Fur-
+ther architectural advances are likely needed, with SimSure-
+100K as a strong starting point.
+5. Conclusion
+We presented SimSure, which tests how 3D assets behave
+in simulation against a behavior specification and refines
+the assets that fail. We show that asset behavior must be
+measured, not assumed, and that most failures in today’s
+datasets can then be fixed, raising the pass rate on 145K as-
+sets from 36% to 80% (7.5% to 74% for articulated ones).
+Trained on SimSure-100K, our image-to-3D model roughly
+doubles the joint accuracy of the best prior method, and se-
+lecting assets by their interaction profiles greatly improves
+the success rate of trained robot policies. As 3D data keeps
+growing, rigorous behavior specification and profiling can
+turn it into interactive worlds that robots learn from at scale.
+8
+
+
+LLM Usage Statement
+LLMs and VLMs are part of the method (Sec. 3), where
+they assign rest types and author and review joints, and
+serve as baseline judges in our experiments. Under our su-
+pervision, we used Claude Code (Opus 5.5, Anthropic) to
+help write code, figure scripts, and edit paper text from our
+outlines, which we then revised. We reviewed all LLM-
+assisted work and take full responsibility for the paper.
+Acknowledgements
+This work is supported by the ERC Starting Grant
+SpatialSem (101076253).
+Katharina Schmid is sup-
+ported
+by
+the
+doctoral
+fellowship
+at
+the
+Munich
+Data Science Institute (MDSI). This work was fur-
+ther supported by compute resources from the Jülich
+Supercomputing Centre under project MeshFoundation.
+References
+[1] Ai2 Robotics Team. TaskVerse: A universe of 10k+ robot
+tasks, 2026. 3, 8
+[2] James Andrews. Navigation-driven approximate convex de-
+composition. In ACM SIGGRAPH 2024 Conference Papers,
+pages 1–9, 2024. 16
+[3] Moritz Bächer, Bernd Bickel, Doug L. James, and Hanspeter
+Pfister.
+Fabricating articulated characters from skinned
+meshes. ACM Transactions on Graphics (TOG), 31(4):47:1–
+47:9, 2012. 16
+[4] Shuai Bai, Keqin Chen, Xuejing Liu, Jialin Wang, Wenbin
+Ge, Sibo Song, Kai Dang, Peng Wang, Shijie Wang, Jun
+Tang, Humen Zhong, Yuanzhi Zhu, Mingkun Yang, Zhao-
+hai Li, Jianqiang Wan, Pengfei Wang, Wei Ding, Zheren
+Fu, Yiheng Xu, Jiabo Ye, Xi Zhang, Tianbao Xie, Zesen
+Cheng, Hang Zhang, Zhibo Yang, Haiyang Xu, and Jun-
+yang Lin.
+Qwen2.5-VL technical report.
+arXiv preprint
+arXiv:2502.13923, 2025. 6, 18
+[5] Gavin Barill, Neil G. Dickson, Ryan Schmidt, David I. W.
+Levin, and Alec Jacobson. Fast winding numbers for soups
+and clouds. ACM Transactions on Graphics (TOG), 37(4):
+43:1–43:12, 2018. 15
+[6] Xudong Cai, Ruijie Zhu, Haoliang Shang, Ruining Li, Marc
+Pollefeys, Shangzhe Wu, Andrea Vedaldi, and Chuanxia
+Zheng.
+Towards physically grounded articulated 3D as-
+sets: A multi-agent pipeline and benchmark. arXiv preprint
+arXiv:2610.13947, 2026. 3
+[7] Jacques Calì, Dan A. Calian, Cristina Amati, Rebecca Klein-
+berger, Anthony Steed, Jan Kautz, and Tim Weyrich. 3D-
+printing of non-assembly, articulated models. ACM Transac-
+tions on Graphics (TOG), 31(6):130:1–130:8, 2012. 16
+[8] Ziang Cao, Zhaoxi Chen, Liang Pan, and Ziwei Liu. PhysX-
+3D: Physical-grounded 3D asset generation.
+In Advances
+in Neural Information Processing Systems (NeurIPS), pages
+93771–93784, 2025. 1, 3, 5
+[9] Ziang Cao, Fangzhou Hong, Zhaoxi Chen, Liang Pan, and
+Ziwei Liu. PhysX-Anything: Simulation-ready physical 3D
+assets from single image. In Proceedings of the IEEE/CVF
+Conference on Computer Vision and Pattern Recognition
+(CVPR), pages 5839–5848, 2026. 1, 3, 5
+[10] Ziang Cao, Yinghao Liu, Haitian Li, Runmao Yao, Fangzhou
+Hong, Zhaoxi Chen, Liang Pan, and Ziwei Liu.
+PhysX-
+Omni: Unified simulation-ready physical 3D generation for
+rigid, deformable, and articulated objects.
+arXiv preprint
+arXiv:2605.21572, 2026. 1, 2, 3, 5, 7
+[11] Qiuyu Chen, Aaron Walsman, Marius Memmel, Kaichun
+Mo, Alex Fang, Dieter Fox, and Abhishek Gupta.
+URD-
+Former: A pipeline for constructing articulated simulation
+environments from real-world images. In Robotics: Science
+and Systems (RSS), 2024. 3
+[12] Cheng Chi, Siyuan Feng, Yilun Du, Zhenjia Xu, Eric
+Cousineau, Benjamin Burchfiel, and Shuran Song. Diffu-
+sion policy: Visuomotor policy learning via action diffusion.
+In Robotics: Science and Systems (RSS), 2023. 8
+[13] Tianyuan Dai, Josiah Wong, Yunfan Jiang, Chen Wang, Cem
+Gokmen, Ruohan Zhang, Jiajun Wu, and Li Fei-Fei. Auto-
+mated creation of digital cousins for robust policy learning.
+In Proceedings of The 8th Conference on Robot Learning
+(CoRL), pages 4912–4943. PMLR, 2024. 3
+[14] Matt Deitke, Dustin Schwenk, Jordi Salvador, Luca Weihs,
+Oscar Michel, Eli VanderBilt, Ludwig Schmidt, Kiana
+Ehsani, Aniruddha Kembhavi, and Ali Farhadi. Objaverse:
+A universe of annotated 3D objects.
+In Proceedings of
+the IEEE/CVF Conference on Computer Vision and Pattern
+Recognition (CVPR), pages 13142–13153, 2023. 5
+[15] Abhay Deshpande, Maya Guru, Rose Hendrix, Snehal
+Jauhri, Ainaz Eftekhar, Rohun Tripathi, Max Argus, Jordi
+Salvador, Haoquan Fang, Matthew Wallingford, Wilbert
+Pumacay, Yejin Kim, Quinn Pfeifer, Ying-Chun Lee, Piper
+Wolters, Omar Rayyan, Mingtong Zhang, Jiafei Duan, Karen
+Farley, Winson Han, Eli VanderBilt, Dieter Fox, Ali Farhadi,
+Georgia Chalvatzaki, Dhruv Shah, and Ranjay Krishna. Mol-
+moB0T: Large-scale simulation enables zero-shot manipula-
+tion. In Proceedings of the 10th Conference on Robot Learn-
+ing (CoRL), 2026. 3, 8, 23
+[16] Daoyi Gao, Yawar Siddiqui, Lei Li, and Angela Dai. Me-
+shArt: Generating articulated meshes with structure-guided
+transformers. In Proceedings of the IEEE/CVF Conference
+on Computer Vision and Pattern Recognition (CVPR), pages
+618–627, 2025. 3
+[17] Hunyuan3D Team. Hunyuan3D 2.1: From images to high-
+fidelity 3D assets with production-ready PBR material. arXiv
+preprint arXiv:2506.15442, 2025. 1, 3
+[18] Denys Iliash, Jiayi Liu, Egor Fokin, Qirui Wu, Ali Mahdavi-
+Amiri, Manolis Savva, and Angel X. Chang. Artiverse: A di-
+verse and physically grounded dataset for articulated objects.
+In Proceedings of the IEEE/CVF Conference on Computer
+Vision and Pattern Recognition (CVPR), pages 8932–8942,
+2026. 1, 3, 5
+[19] Alec Jacobson, Ladislav Kavan, and Olga Sorkine-Hornung.
+Robust inside-outside segmentation using generalized wind-
+ing numbers. ACM Transactions on Graphics (TOG), 32(4):
+33:1–33:12, 2013. 15
+[20] Yejin Kim, Wilbert Pumacay, Omar Rayyan, Max Argus,
+Winson Han, Eli VanderBilt, Jordi Salvador, Abhay Desh-
+9
+
+
+pande, Rose Hendrix, Snehal Jauhri, Shuo Liu, Nur Muham-
+mad Mahi Shafiullah, Maya Guru, Ainaz Eftekhar, Karen
+Farley, Donovan Clay, Jiafei Duan, Arjun Guru, Piper
+Wolters, Alvaro Herrasti, Ying-Chun Lee, Georgia Chal-
+vatzaki, Yuchen Cui, Ali Farhadi, Dieter Fox, and Ranjay Kr-
+ishna. MolmoSpaces: Large-scale open ecosystem for robot
+manipulation and navigation. In Robotics: Science and Sys-
+tems (RSS), 2026. 3
+[21] Alexander Kirillov, Eric Mintun, Nikhila Ravi, Hanzi Mao,
+Chloe Rolland, Laura Gustafson, Tete Xiao, Spencer White-
+head, Alexander C. Berg, Wan-Yen Lo, Piotr Dollár, and
+Ross Girshick. Segment anything. In Proceedings of the
+IEEE/CVF International Conference on Computer Vision
+(ICCV), pages 4015–4026, 2023. 20
+[22] Long Le, Jason Xie, William Liang, Hung-Ju Wang, Yue
+Yang, Yecheng Jason Ma, Kyle Vedder, Arjun Krishna, Di-
+nesh Jayaraman, and Eric Eaton. Articulate-Anything: Auto-
+matic modeling of articulated objects via a vision-language
+foundation model. In International Conference on Learning
+Representations (ICLR), 2025. 3
+[23] Chengshu Li, Ruohan Zhang, Josiah Wong, Cem Gokmen,
+Sanjana Srivastava, Roberto Martín-Martín, Chen Wang,
+Gabrael Levine, Michael Lingelbach, Jiankai Sun, Mona
+Anvari, Minjune Hwang, Manasi Sharma, Arman Aydin,
+Dhruva Bansal, Samuel Hunter, Kyu-Young Kim, Alan Lou,
+Caleb R. Matthews, Ivan Villa-Renteria, Jerry Huayang
+Tang, Claire Tang, Fei Xia, Silvio Savarese, Hyowon
+Gweon, Karen Liu, Jiajun Wu, and Li Fei-Fei. BEHAVIOR-
+1K: A benchmark for embodied AI with 1,000 everyday
+activities and realistic simulation.
+In Proceedings of The
+6th Conference on Robot Learning (CoRL), pages 80–93.
+PMLR, 2022. 2, 3
+[24] Ruining Li, Yuxin Yao, Matt Zhou, Chuanxia Zheng, Chris-
+tian Rupprecht, Joan Lasenby, Shangzhe Wu, and Andrea
+Vedaldi. Instruct-Particulate: Scaling feed-forward 3D ob-
+ject articulation with kinematic control.
+arXiv preprint
+arXiv:2606.14699, 2026. 3
+[25] Xian Li, Rong Wei, Lujie Yang, Haolin Huang, Junyuan
+Fang, Siliang Tang, Jun Xiao, Rui Tang, and Juncheng Li.
+UniPhysGen: Unified physical grounding for simulation-
+ready 3D assets.
+arXiv preprint arXiv:2607.13586, 2026.
+3, 5, 7
+[26] Zhe Li, Xiang Bai, Jieyu Zhang, Zhuangzhe Wu, Che Xu,
+Ying Li, Chengkai Hou, and Shanghang Zhang.
+URDF-
+Anything: Constructing articulated objects with 3D multi-
+modal language model. In Advances in Neural Information
+Processing Systems (NeurIPS), pages 94974–95002, 2025. 3
+[27] Jyh-Ming Lien and Nancy M. Amato.
+Approximate con-
+vex decomposition of polyhedra. In Proceedings of the 2007
+ACM Symposium on Solid and Physical Modeling (SPM),
+pages 121–131, 2007. 15
+[28] Guying Lin, Kemeng Huang, Michael Liu, Ruihan Gao,
+Hanke Chen, Lyuhao Chen, Beijia Lu, Taku Komura, Yuan
+Liu, Jun-Yan Zhu, and Minchen Li.
+PAT3D: Physics-
+augmented text-to-3D scene generation.
+arXiv preprint
+arXiv:2511.21978, 2025. 3
+[29] Yuchen Lin, Chenguo Lin, Panwang Pan, Honglei Yan,
+Yiqiang Feng, Yadong Mu, and Katerina Fragkiadaki.
+PartCrafter: Structured 3D mesh generation via composi-
+tional latent diffusion transformers. In Advances in Neural
+Information Processing Systems (NeurIPS), 2025. 3
+[30] Jiayi Liu, Denys Iliash, Angel X. Chang, Manolis Savva, and
+Ali Mahdavi-Amiri.
+SINGAPO: Single image controlled
+generation of articulated parts in objects. In International
+Conference on Learning Representations (ICLR), 2025. 3
+[31] Khaled Mamou. Volumetric hierarchical approximate con-
+vex decomposition. In Game Engine Gems 3, pages 141–
+158. A K Peters/CRC Press, 2016. 15
+[32] Zhao Mandi, Yijia Weng, Dominik Bauer, and Shuran Song.
+Real2Code: Reconstruct articulated objects via code gener-
+ation. In International Conference on Learning Representa-
+tions (ICLR), 2025. 3
+[33] Ajay Mandlekar, Soroush Nasiriany, Bowen Wen, Iretiayo
+Akinola, Yashraj Narang, Linxi Fan, Yuke Zhu, and Dieter
+Fox. MimicGen: A data generation system for scalable robot
+learning using human demonstrations.
+In Proceedings of
+The 7th Conference on Robot Learning (CoRL), pages 1820–
+1864. PMLR, 2023. 3
+[34] Soroush Nasiriany, Abhiram Maddukuri, Lance Zhang,
+Adeet Parikh, Aaron Lo, Abhishek Joshi, Ajay Mandlekar,
+and Yuke Zhu. RoboCasa: Large-scale simulation of house-
+hold tasks for generalist robots. In Robotics: Science and
+Systems (RSS), 2024. 2, 3
+[35] NVIDIA.
+SimReady specification (Omniverse Sim-
+Ready documentation). https://docs.omniverse.
+nvidia . com / simready / latest / index . html,
+2026. Accessed 2026-10. 2, 3, 5
+[36] NVIDIA Corporation.
+SimReady Benchmark:
+Engine-
+agnostic core for validating SimReady USD assets. Python
+package simready-benchmark, https://pypi.
+org/project/simready- benchmark/; specifica-
+tion and source:
+https://github.com/NVIDIA/
+simready-foundation, 2026.
+Version 2026.8.0, ac-
+cessed 2026-10. 3, 5
+[37] Palatial. Palatial NV Asset Library. Hugging Face dataset
+PalatialSim/palatial-nv-asset-library,
+https : / / huggingface . co / datasets /
+PalatialSim / palatial - nv - asset - library,
+2026. CC-BY-4.0, accessed 2026-10. 5
+[38] Nicholas Pfaff, Thomas Cohn, Sergey Zakharov, Rick Cory,
+and Russ Tedrake.
+SceneSmith:
+Agentic generation of
+simulation-ready indoor scenes. In Proceedings of the 43rd
+International Conference on Machine Learning (ICML),
+pages 98499–98567. PMLR, 2026. 3
+[39] Alec Radford, Jong Wook Kim, Chris Hallacy, Aditya
+Ramesh, Gabriel Goh, Sandhini Agarwal, Girish Sastry,
+Amanda Askell, Pamela Mishkin, Jack Clark, Gretchen
+Krueger, and Ilya Sutskever.
+Learning transferable visual
+models from natural language supervision. In Proceedings
+of the 38th International Conference on Machine Learning
+(ICML), pages 8748–8763. PMLR, 2021. 8, 21
+[40] Nadun Ranawaka Arachchige, Josiah Wong, Wei-Lin Pai,
+Wei-Teng Chu, Tianyuan Dai, Masoud Moghani, Hang Yin,
+Yunfan Jiang, Wesley Durbano, Brandon Huynh, Yu Fang,
+Danfei Xu, Ruohan Zhang, Li Fei-Fei, Linxi Fan, Bowen
+10
+
+
+Wen, Ajay Mandlekar, and Yuke Zhu. SimFoundry: Mod-
+ular and automated scene generation for policy learning and
+evaluation. In Proceedings of the 10th Conference on Robot
+Learning (CoRL), 2026. 3
+[41] Jiaxiang Tang, Ruijie Lu, Zhaoshuo Li, Zekun Hao, Xuan
+Li, Fangyin Wei, Shuran Song, Gang Zeng, Ming-Yu Liu,
+and Tsung-Yi Lin. Efficient part-level 3D object generation
+via dual volume packing. In Advances in Neural Information
+Processing Systems (NeurIPS), pages 27115–27137, 2025. 3
+[42] Stone Tao, Fanbo Xiang, Arth Shukla, Yuzhe Qin, Xander
+Hinrichsen, Xiaodi Yuan, Chen Bao, Xinsong Lin, Yulin Liu,
+Tse-Kai Chan, Yuan Gao, Xuanlin Li, Tongzhou Mu, Nan
+Xiao, Arnav Gurha, Viswesh Nagaswamy Rajesh, Yong Woo
+Choi, Yen-Ru Chen, Zhiao Huang, Roberto Calandra, Rui
+Chen, Shan Luo, and Hao Su. Demonstrating GPU paral-
+lelized robot simulation and rendering for generalizable em-
+bodied AI with ManiSkill3. In Robotics: Science and Sys-
+tems (RSS), 2025. 3
+[43] The Moonlake Team.
+Evaluating 3D simulation-ready
+assets for robotics.
+Moonlake AI blog, https://
+moonlakeai.com/blog/evaluating-3d-agent,
+2026. Accessed 2026-10. 3
+[44] The Newton Contributors.
+Newton:
+GPU-accelerated
+physics
+simulation
+for
+robotics
+and
+simulation
+re-
+search.
+https : / / github . com / newton -
+physics / newton,
+2025.
+Open-source
+software,
+Linux Foundation project. 4, 5
+[45] Emanuel Todorov, Tom Erez, and Yuval Tassa. MuJoCo: A
+physics engine for model-based control. In 2012 IEEE/RSJ
+International Conference on Intelligent Robots and Systems
+(IROS), pages 5026–5033, 2012. 4
+[46] Hanqing Wang, Jiahe Chen, Wensi Huang, Qingwei Ben,
+Tai Wang, Boyu Mi, Tao Huang, Siheng Zhao, Yilun Chen,
+Sizhe Yang, Peizhou Cao, Wenye Yu, Zichao Ye, Jialun
+Li, Junfeng Long, Zirui Wang, Huiling Wang, Ying Zhao,
+Zhongying Tu, Yu Qiao, Dahua Lin, and Jiangmiao Pang.
+GRUtopia: Dream general robots in a city at scale. arXiv
+preprint arXiv:2407.10943, 2024. 5
+[47] Kaixuan Wang, Tianxing Chen, Jiawei Liu, Honghao Su,
+Shaolong Zhu, Minxuan Wang, Zixuan Li, Yue Chen, Huan-
+ang Gao, Yusen Qin, Jiawei Wang, Qixuan Zhang, Lan Xu,
+Jingyi Yu, Yao Mu, and Ping Luo.
+ManiTwin: Scaling
+data-generation-ready digital object dataset to 100K. arXiv
+preprint arXiv:2603.16866, 2026. 3
+[48] Yufei Wang, Zhou Xian, Feng Chen, Tsun-Hsuan Wang,
+Yian Wang, Katerina Fragkiadaki, Zackory Erickson, David
+Held, and Chuang Gan. RoboGen: Towards unleashing in-
+finite data for automated robot learning via generative simu-
+lation. In Proceedings of the 41st International Conference
+on Machine Learning (ICML), pages 51936–51983. PMLR,
+2024. 3
+[49] Xinyue Wei, Minghua Liu, Zhan Ling, and Hao Su. Approx-
+imate convex decomposition for 3D meshes with collision-
+aware concavity and tree search.
+ACM Transactions on
+Graphics (TOG), 41(4):42:1–42:18, 2022. 4, 14, 15, 16, 17
+[50] Qirui Wu, Stan Birchfield, Hesam Rabeti, Angel X. Chang,
+and Bowen Wen.
+GATOR: Generative and agentic 3D
+object reconstruction from casual images.
+arXiv preprint
+arXiv:2610.11215, 2026. 3
+[51] Zhuangzhe Wu, Yue Xin, Chengkai Hou, Minghao Chen,
+Yaoxu Lyu, Jieyu Zhang, and Shanghang Zhang. URDF-
+Anything+: End-to-end generation for simulation-ready ar-
+ticulated assets. In Advances in Neural Information Process-
+ing Systems (NeurIPS), 2026. 3, 7
+[52] Fanbo Xiang, Yuzhe Qin, Kaichun Mo, Yikuan Xia, Hao
+Zhu, Fangchen Liu, Minghua Liu, Hanxiao Jiang, Yifu Yuan,
+He Wang, Li Yi, Angel X. Chang, Leonidas J. Guibas, and
+Hao Su. SAPIEN: A SimulAted part-based interactive EN-
+vironment.
+In Proceedings of the IEEE/CVF Conference
+on Computer Vision and Pattern Recognition (CVPR), pages
+11097–11107, 2020. 3
+[53] Jianfeng Xiang, Zelong Lv, Sicheng Xu, Yu Deng, Ruicheng
+Wang, Bowen Zhang, Dong Chen, Xin Tong, and Jiaolong
+Yang. Structured 3D latents for scalable and versatile 3D
+generation.
+In Proceedings of the IEEE/CVF Conference
+on Computer Vision and Pattern Recognition (CVPR), pages
+21469–21480, 2025. 1, 3, 7
+[54] Jianfeng Xiang, Xiaoxue Chen, Sicheng Xu, Ruicheng
+Wang, Zelong Lv, Yu Deng, Hongyuan Zhu, Yue Dong, Hao
+Zhao, Nicholas Jing Yuan, and Jiaolong Yang. Native and
+compact structured latents for 3D generation. In Proceed-
+ings of the IEEE/CVF Conference on Computer Vision and
+Pattern Recognition (CVPR), pages 14419–14429, 2026. 1,
+3, 6
+[55] Yue Yang, Fan-Yun Sun, Luca Weihs, Eli VanderBilt, Al-
+varo Herrasti, Winson Han, Jiajun Wu, Nick Haber, Ranjay
+Krishna, Lingjie Liu, Chris Callison-Burch, Mark Yatskar,
+Aniruddha Kembhavi, and Christopher Clark.
+Holodeck:
+Language guided generation of 3D embodied AI environ-
+ments. In Proceedings of the IEEE/CVF Conference on Com-
+puter Vision and Pattern Recognition (CVPR), pages 16227–
+16237, 2024. 3
+[56] Yunhan Yang, Yufan Zhou, Yuan-Chen Guo, Zi-Xin Zou,
+Yukun Huang, Ying-Tian Liu, Hao Xu, Ding Liang, Yan-Pei
+Cao, and Xihui Liu. OmniPart: Part-aware 3D generation
+with semantic decoupling and structural cohesion. In Pro-
+ceedings of the SIGGRAPH Asia 2025 Conference Papers,
+pages 1–12, 2025. 3, 6, 18, 20
+[57] Yuezhi Yang, Qixing Huang, Mikaela Angelina Uy, and
+Nicholas Sharp. Learning convex decomposition via feature
+fields. In Proceedings of the IEEE/CVF Conference on Com-
+puter Vision and Pattern Recognition (CVPR), pages 36190–
+36200, 2026. 6
+[58] Yunhan Yang, Chunshi Wang, Junliang Ye, Yang Li, Zanxin
+Chen, Zehuan Huang, Yao Mu, Zhuo Chen, Chunchao Guo,
+and Xihui Liu.
+PhysForge: Generating physics-grounded
+3D assets for interactive virtual world. In Proceedings of
+the 43rd International Conference on Machine Learning
+(ICML), pages 146315–146324. PMLR, 2026. 1, 3, 6, 7
+[59] Matt Zhou, Ruining Li, Xiaoyang Lyu, Zhaomou Song,
+Zhening Huang, Chuanxia Zheng, Christian Rupprecht, An-
+drea Vedaldi, and Shangzhe Wu.
+Articraft: An agentic
+system for scalable articulated 3D asset generation. arXiv
+preprint arXiv:2605.15187, 2026. 3
+11
+
+
+SimSure: Towards Behavior Guarantees for Interactive 3D Assets
+Supplementary Material
+S1. The SimSure specification
+S1.1. Specification classes
+Each asset gets a specification class from two properties
+(Sec. 3.1). Its movement type, rigid or articulated, comes
+from the joints in its URDF, MJCF or USD file. Its rest type
+comes from a vision-language model (Qwen3.8), which
+sees four renders of the asset in its file pose, with the
+source’s category or name as a hint that the renders over-
+rule. It picks the first support that fits from an ordered list:
+ceiling, wall, built-in, floor, tabletop, or loose when the ob-
+ject has no designed upright. Floor and tabletop assets are
+standing, ceiling, wall and built-in assets are mounted, and
+loose assets are unposed. Standing assets rest upright on a
+floor or a table, such as a chair or a mug. Unposed assets
+have no canonical upright and rest in their most stable pose,
+such as a knife or a figurine. Mounted assets are fixed to a
+wall, a ceiling or a larger object, such as a wall cabinet or a
+ceiling lamp, and are welded at their mount in every test.
+S1.2. Behavior tests and thresholds
+Table S1 lists every behavior test with a description of how
+it is run, its pass threshold, and the specification classes it
+applies to, in the four groups of Fig. 3. An asset is verified
+when it passes every test of its class. We also run diagnostic
+tests, whose results are recorded with each asset but never
+cause it to fail.
+Many thresholds are not one fixed number but depend on
+the properties of the object, such as its size and the weight
+of its parts. A fixed number would otherwise pass or fail
+objects mainly because of their size. For example, a collider
+overlap of 1 cm is negligible for a wardrobe but blocks the
+lid of a small box, so the allowed overlap grows with the
+object’s size L, and so does the distance a body may slide
+while its door is pulled open. Likewise, the force used to
+open a part is bounded relative to that part’s own weight,
+so a light lid and a heavy fridge door are held to the same
+standard, and the allowed density depends on the object’s
+size, since small objects such as tools are often denser than
+large furniture.
+Every asset must pass the core tests on colliders, size,
+mass and numerical stability. Standing and unposed assets
+must also settle and slip on a ramp within the friction band
+of their material, unposed assets in their most stable pose.
+Standing assets must also stay upright and resist tipping.
+Articulated assets add the tests on joints (no auto-opening
+for standing and mounted assets) and must open under a
+bounded effort, with the base held or, for standing and un-
+posed assets, with the base free. Mounted assets are welded
+at their mount, so the tests of settling, tipping, friction and
+opening with a free base do not apply to them.
+Static tests check the asset without simulating it, such as
+its colliders, scale, mass and joint tree. Dynamic tests sim-
+ulate the asset to check settling, tipping, parts that open by
+themselves, the sweep of each joint and its opening under a
+bounded effort. Each asset is tested in the scene that its class
+implies, standing on the floor, lying in its most stable pose,
+or welded at its mount. Dynamic tests run in MuJoCo at its
+default 2 ms timestep: an asset settles for 3 s, a hands-off
+test runs 10 s, and each joint opens over 2.5 s. When a test
+fails, it records the reason, for example which two collid-
+ers overlap and by how much, together with the simulation
+trace. The refinement step uses this record to decide which
+refinement to apply (Sec. S2). For sources whose joints are
+not pre-validated, two vision-language models also review
+each joint (Sec. S4.2).
+S1.3. Interaction profiles
+The tests also measure an interaction profile for each ver-
+ified asset, which describes how a robot can interact with
+it. All values come from the released model and its test
+records, in the object’s frame in its rest pose, and a value
+that was not measured is left empty, never set to zero.
+Body.
+The profile records the asset’s size, mass, center-of-
+mass height and tipping angle, its contact friction, and the
+narrowest width a gripper must span, taken over the foot-
+print of its colliders at every yaw angle.
+Joints.
+For each verified joint, it records the joint type,
+axis, range, rest position and opening direction, the mass of
+the moving part, and the point where a hand pulls, either
+the handle or the edge farthest from the axis. Handles are
+measured on their colliders: width across the bar, how far
+they stand out from the face, and height above the floor.
+Effort to open.
+The effort comes from the opening tests
+(Tab. S1). The torque at the joint grows in steps of a refer-
+ence torque, the larger of the part’s gravity torque at rest
+and its weight times its distance from the axis, until the
+part opens. The effort is the interval between the last step
+that fails and the first that opens it, measured with the asset
+standing free and, if it does not open that way, with the asset
+welded in place. A pull at the handle is tested the same way
+and records whether the asset tips over or slides while it is
+pulled.
+Example.
+The smaller nightstand that the matcher keeps
+for tabletop opening in Fig. S6 comes from Artiverse. It
+measures 0.51 × 0.43 × 0.55 m, weighs 26.4 kg and tips
+12
+
+
+Table S1. All behavior tests. Groups, names and order follow Fig. 3; dots mark the classes that must pass. L: object size (bounding-box
+diagonal).
+rigid
+articulated
+ID
+Test
+Test description and threshold
+standing
+unposed
+mounted
+standing
+unposed
+mounted
+Contact and rest
+C1
+Has collision geometry
+Static. Convex colliders, separate from the non-colliding visual meshes.
+•
+•
+•
+•
+•
+•
+C2
+Colliders maintain shape
+Static. At most 50% of the cavity a joint exposes lies inside a collider; the body’s
+hull does not swallow handles.
+•
+•
+•
+•
+•
+•
+C3
+No paper-thin or stray
+colliders
+Static. No hull thinner than 0.1 mm or than min(1 mm, 0.2% L), no duplicate
+shells, no vertex used only by degenerate faces.
+•
+•
+•
+•
+•
+•
+C4
+No collider overlap at rest
+Static. Deepest overlap between two rigidly connected groups at rest
+≤max(5 mm, 2.5% L).
+•
+•
+•
+•
+•
+•
+C5
+Settles
+Joints pinned, the asset settles on the floor in its test pose (standing: upright,
+straightened by at most 15◦; unposed: most stable pose) and stays put: lean
+< 10◦, no sliding or spinning.
+•
+•
+·
+•
+•
+·
+C6
+Stays upright and resists
+tipping
+Critical tilt angle from the support polygon, confirmed on a gravity ramp: ≥10◦
+on the floor, ≥5◦on a table or loose.
+•
+·
+·
+•
+·
+·
+C7
+Plausible friction with floor
+On the same ramp, the asset starts to slip within its contact’s friction-angle band
+(arctan(µ/
+√
+2) to arctan µ, ±5◦).
+•
+•
+·
+•
+•
+·
+Scale and mass
+M1 Plausible metric size
+Static. Dimensions in meters match the object class (from the source’s declared
+size where it gives one).
+•
+•
+•
+•
+•
+•
+M2 Plausible mass
+Static. Total and per-part mass consistent with size and material (density capped
+per part role); visual meshes carry no mass. Bulk density (total mass / visual box
+volume) between 1 kg/m3 and a ceiling of 10,000 kg/m3 up to a 0.2 m box, falling
+log-linearly to 1,000 at 1 m; no body above twice that ceiling; collider box at most
+1.5× the visual box; at most 4× the VLM’s size estimate in height and longest
+side.
+•
+•
+•
+•
+•
+•
+Articulation (per joint, other joints locked at rest)
+J1
+Valid joint tree
+Static. Moving parts are separate links; one root, no loops.
+·
+·
+·
+•
+•
+•
+J2
+Joint axis and limits fit the
+part
+Static, where the source declares a joint: same type, axis within 15◦, pivot within
+10% of the part’s size, range within 20◦(slide: 10%).
+·
+·
+·
+•
+•
+•
+J3
+Authored joints are plausible For sources whose joints are not pre-validated, two VLM judges, blind to the
+authored joint, review renders of the part swept over its range (Sec. S4.2).
+·
+·
+·
+•
+•
+•
+J4
+Joints move in correct
+direction
+Static. Swept over its travel, the part does not move into the body: fails if the share
+of its collider vertices inside the body’s hull grows by > 0.25 and it goes deep
+(penetration grows ≥15 mm or ≥2% of the body’s size).
+·
+·
+·
+•
+•
+•
+J5
+No floating parts
+Every rigidly connected group stays attached to its parent; nothing floats
+unconstrained.
+·
+·
+·
+•
+•
+•
+J6
+No auto-opening
+Hands-off rollout with gravity: a hinge drifts less than 5◦, a slide less than 5 mm,
+also when the drift is extrapolated to 60 s. Wheels and spinners are exempt.
+·
+·
+·
+•
+·
+•
+J7
+Full range, no jams
+The part swept through its range does not collide with the body (beyond the hinge
+contact) or the floor.
+·
+·
+·
+•
+•
+•
+J8
+Independent joint movement
+Driving one joint does not move the others or the base.
+·
+·
+·
+•
+•
+•
+J9
+Opens sufficiently
+Opens to 95% of its range cleanly (no divergence, penetration growth ≤15 mm,
+other joints at rest) under a joint torque up to 16× the part’s gravity holding
+torque, with the base held, or with the base free on the floor and the force capped
+at half of what tips or slides the body (body moves ≤5% L). Mounted assets:
+base held.
+·
+·
+·
+•
+•
+•
+Numerical stability
+N1
+Stable simulation
+No rollout of the asset hits a fatal error: non-finite state, solver warning, exploding
+accelerations, or a body thrown on the first step.
+•
+•
+•
+•
+•
+•
+Diagnostics (recorded, never fail an asset)
+D1
+Body is the root
+The body is the root link and each joint sits on the link that moves.
+·
+·
+·
+◦
+◦
+◦
+D2
+Opens at the handle
+J9 with the force applied at the handle instead of the joint.
+·
+·
+·
+◦
+◦
+◦
+D3
+Collider budget
+Hull and vertex counts bounded; at most 255 triangles per hull.
+◦
+◦
+◦
+◦
+◦
+◦
+D4
+Graspable
+A floating Robotiq 2F-85 lifts and shakes the part, or pulls its handle (≤8 grasps). ◦
+◦
+◦
+◦
+◦
+◦
+D5
+Plausible inertia and material Positive-definite inertia, center of mass inside; one material per part, in-range
+friction.
+◦
+◦
+◦
+◦
+◦
+◦
+D6
+Bounded energy and contact
+Energy bounded at rest and in sweeps; no sinking or tunneling through the floor.
+◦
+◦
+◦
+◦
+◦
+◦
+D7
+Bounded mount load
+Peak force on the mount weld while settling ≤4 mg.
+·
+·
+◦
+·
+·
+◦
+13
+
+
+✕ Tips over at small incline
+3.1° tilt test
+✕ No independent
+joint movement
++carve colliders
+✕ Opens inward
++flip direction
+✕ Paper-thin colliders
++thicken
+✕ Falls open by itself
++joint friction
+✕ Does not settle
++rest pose
+< 0.001 mm
+6.0 mm
+✕
+g
+Figure S1. Failures caught by our tests, and some refinements. Each column shows a failing asset (top) and, where we refine it, the
+refined asset (bottom), as in Fig. 3. A chair that tips over on a 3.1◦incline (not refined), a chest whose drawers do not move independently
+(after re-collidering, only the third drawer opens), a coffee maker whose lid opens inward into its body, a washing-machine lid whose
+collider is paper-thin (thickened to a 6 mm slab), a dishwasher door that falls open by itself (held shut by joint friction), and a bird cage
+that does not settle in its authored pose but stands still in its computed rest pose.
+over only when tilted by more than 18.4◦. Its drawer weighs
+4.3 kg and slides out by 0.20 m. With the nightstand stand-
+ing free, the drawer opens with a force between 14 and 29 N,
+and pulling it does not tip or slide the nightstand. Its handle
+is 1.4 cm thick, stands out 3.2 cm from the front, and sits
+0.46 m above the floor. For the Franka, which can pull with
+up to 53 N at the friction of this handle, the matcher divides
+each required value by the robot’s limit. This gives margins
+of 0.54 for force, 0.17 for the handle and 0.38 for reach, all
+below 1, so the task is feasible (Sec. S8).
+S1.4. Qualitative examples
+Figure S1 shows failures that our tests catch, and how the
+refinements resolve them.
+S2. Refinements
+When an asset fails a test, SimSure applies a refinement
+aimed at the cause of the failure and tests the asset again.
+Figure 3 (lower panel) shows examples of the refinements,
+and Fig. 4 counts how often each one was applied. The
+pipeline is the same for every asset. Beyond the colliders,
+masses and rest pose that every asset gets, a refinement is
+applied only when a test detects the problem it addresses,
+such as a thin hull or a part that overlaps the body, and it
+keeps all parameters within physical bounds.
+Colliders and mass.
+The first stage gives every asset that
+lacks them convex-decomposition colliders per part [49]
+and a plausible mass, since most sources provide neither.
+Each part gets one of 19 material classes, such as plywood,
+steel, glass or plastic: from the source where it declares one,
+otherwise from a vision-language model that sees four ren-
+ders of the object with its category, name and part names,
+and judges what each part is made of. The class sets the
+part’s density and contact friction. The mass is the density
+times the part’s volume, taken as its surface area times the
+wall thickness of the material, or as its hull volume for solid
+parts. Section S3 details how we build and repair colliders.
+Rest pose.
+SimSure computes the pose in which each as-
+set is tested and released. For a standing asset that does
+not settle in its authored pose, it lists the faces of the col-
+lider hull on which the center of mass lies inside the support
+polygon, drops those that turn the authored upright by more
+than 15◦, and settles up to six of them in MuJoCo, keeping
+the first that rests. An unposed asset is tested on the hull
+face with the highest quasi-static probability of landing on
+it when dropped. A mounted asset keeps its pose and is
+welded at its mount. A rest pose was needed for a third of
+the verified assets (Fig. 4).
+Joint refinements.
+Joint refinements correct a joint’s
+range and direction: a joint whose part moves into the body
+(test J4) is reversed when the opposite direction is clear,
+with its axis negated and its range set to the travel in that di-
+rection. They also add joint friction so that parts stay where
+they are put (Sec. S2.2), and weld shut the joints that can-
+not be made to work. For assets with several joints, failing
+joints are welded at rest while the passing ones stay mov-
+able. An asset whose joints all fail is released as rigid, with
+its welded joints recorded.
+14
+
+
+Table S2. Share of assets (%) passing after each cumulative re-
+finement group, per source as in Fig. 2. As rel.: the source’s own
+model. Columns before Rest pose test the authored pose. Verified:
+after welding failing joints. –: not run as a separate step. Run step
+by step: the six sources where every step was run on its own. All
+sources: over all 145,316 assets, where Coll.+mass counts only
+the assets on which that step was run.
+Re-collidering
+Joint ref.
+Source
+n As rel. Coll.+mass Thicken Carve Range Friction Rest pose Verified
+Objaverse rigid
+50,683
+0
+54
+55
+55
+55
+55
+77
+77
+Objaverse articulated
+17,796
+0
+7
+17
+49
+49
+57
+67
+67
+Artiverse
+3,543
+0
+5
+5
+49
+49
+54
+77
+86
+GRScenes
+20,899
+0
+51
+53
+66
+66
+67
+89
+86
+PhysX-Mobility
+1,887
+0
+13
+12
+54
+57
+69
+76
+85
+PhysXVerse
+8,023
+0
+38
+39
+52
+52
+56
+70
+73
+UniPhys-40K
+38,897
+0
+58
+62
+72
+72
+75
+84
+85
+SimReadyCentral
+2,575
+71
+–
+59
+66
+66
+75
+88
+90
+Palatial
+1,013
+86
+70
+73
+84
+84
+86
+94
+97
+Run step by step
+98,001
+0
+51
+54
+62
+62
+64
+80
+80
+All sources
+145,316
+2
+36
+80
+Contact friction.
+For 92,864 assets, the contact friction
+of each part is set from its material. The remaining assets
+keep the friction they were verified with.
+S2.1. Refinement results
+Table S2 gives the share of assets of each source that pass
+after each cumulative refinement group, as in Fig. 2. Over
+the six sources where we ran every step on its own, collid-
+ers and mass let 51% of assets pass. Re-collidering adds
+11 points, and lifts Artiverse from 5% to 49%. Joint range
+and friction add 2 points overall (5 on Artiverse and 15 on
+PhysX-Mobility). The rest pose adds 16 points, and af-
+ter welding failing joints, 80% of assets are verified. Re-
+collidering resolves 3,988 of the 6,735 assets whose parts
+will not open and 3,851 of the 5,135 assets whose parts open
+by themselves. A refinement step rarely makes a passing
+asset fail: thickening, for example, does so for 349 of the
+38,897 UniPhys-40K assets.
+Our refinements raise every source to 67–97%, including
+SimReadyCentral, whose own MuJoCo files pass for few of
+its articulated assets (Sec. S6).
+S2.2. Opening effort
+The joint-friction refinement sets a friction torque on all but
+505 verified joints. For a joint whose moving part is loaded
+by gravity, it is 1.2 times that load, so the part stays shut
+but opens with little extra effort. For joints that gravity does
+not load, such as doors on vertical hinges and drawers, it is
+set to a small minimum value instead. Table S3 shows the
+resulting effort to start opening. Half of all joints open with
+less than 6 N, and 8% need more than 100 N, mostly heavy
+doors such as car doors.
+S2.3. Cost
+Refining and testing one asset takes a median of 4 s of CPU
+time (mean 154 s, driven by a few large articulated meshes),
+Table S3. Effort to start opening each verified joint after the
+joint-friction refinement. Effort is joint friction plus gravity load.
+For a hinge, the force at the free edge is the torque divided by twice
+the distance of the part’s center of mass to the axis; 7,859 hinges
+with the center of mass within 1 cm of the axis, such as knobs, are
+excluded.
+Joints
+#
+Median (N)
+>100 N
+Hinges
+20,287
+4.8
+10%
+Slides
+16,369
+8.6
+4%
+All
+36,656
+5.9
+8%
+so one run of the pipeline over 100K assets takes 4,300
+CPU-hours, and 6,200 over all 145,316 source assets. A run
+refines and tests each asset in a single pass. Building the re-
+lease took five runs per asset, one per refinement step on the
+sources we tested step by step, plus re-tests of 4% of assets.
+The MuJoCo tests need no GPU. Only the vision-language
+model steps use one, about 440 GPU-hours in total for the
+material, mass, size and rest-type priors (210), the joint re-
+view (200) and their renders. Joint authoring is reported
+separately (Sec. S4).
+S3. Collidering
+Most sources provide no colliders, or use the visual mesh as
+the collider. Colliders decide whether an articulated asset
+works: a drawer opens only if its colliders and the body’s
+colliders leave room for it to move. SimSure builds colliders
+in three steps: convex decomposition, thickening and repair
+against each joint’s sweep. Section S3.1 shows how our
+generative model predicts colliders directly.
+Convex decomposition.
+CoACD [49] decomposes each
+part into convex hulls, with a budget of 60 s per part. On a
+timeout or crash, a greedy split decomposition in the spirit
+of V-HACD [31] and Lien and Amato [27] takes over. It
+splits the piece whose hull holds the deepest empty point,
+along the axis plane that minimizes the total hull volume.
+It measures empty space with generalized winding num-
+bers [5, 19], so it runs on meshes that are not watertight,
+and it stops when no hull holds empty space deeper than
+about 0.6% of the object diagonal, as in CoACD’s interior
+term.
+Why
+decomposition
+alone
+jams.
+A
+decomposition
+matches the shape of each part, but ignores how the parts
+move.
+A hull that bridges the channel of a drawer, or
+fills the cavity behind a door, blocks the part even when it
+matches the shape well. Convex decomposition alone there-
+fore raises the share of assets whose parts will not open from
+10% (one convex hull per visual mesh) to 14%.
+Thickening.
+Flat or needle-like hulls are extruded to a
+6 mm slab, since the simulator needs some thickness for re-
+15
+
+
+Convex decomposition (CoACD)
+SimSure refined (released)
+Collider Field (generated)
+Coffee table
+overlap 9.7 mm
+overlap 9.4 mm
+overlap < 0.1 mm
+no overlap
+no overlap
+no overlap
+Storage crate
+overlap 5.9 mm
+no overlap
+no overlap
+no overlap
+no overlap
+no overlap
+Figure S2. Colliders that jam and colliders that work. Each object closed and open with convex-decomposition colliders (CoACD [49]),
+our refined colliders, and colliders generated by the Collider Field. Red marks a moving-part hull that overlaps another part, with the
+deepest overlap below each tile. Convex decomposition overlaps by 5.9–9.7 mm when closed, which blocks the moving parts.
+liable contact. This does not change the part’s mass.
+Repair against the joint’s sweep.
+We re-decompose the
+body parts in the moving part’s path, with its swept volume
+as protected free space, as NavACD [2] protects navigable
+space. We then carve the moving part’s hulls clear of the
+body over the joint range, with 1.5 mm clearance, the clear-
+ance step of print-in-place articulated fabrication [3, 7]. A
+carve is kept only if at least 85% of the part’s visual sur-
+face stays covered. Otherwise, the body’s colliders give
+way instead, losing at most 2% of their coverage, except
+where they cover a wall that is present in the visual mesh.
+A static test confirms that no collider fills the cavity that
+the joint opens, and the simulation tests check every result.
+Figure S2 shows two examples. Repairing colliders against
+a joint’s swept volume complements these decomposition
+methods, which treat each part on its own.
+Effect.
+On 175 objects that opened only with contact
+turned off, decomposition alone opens 4.6%, carving raises
+this to 59–66%, and re-decomposing the body to 69%,
+while halving the cavity volume that colliders fill.
+On
+the full sources, re-collidering adds 10,320 passing assets
+(Tab. S2). Other collider types, such as primitives, a single
+convex hull per part, learned decompositions, sphere sets,
+signed distance fields and hydroelastic contact, also ignore
+the motion of the parts. For articulated objects, colliders
+must be repaired against each joint’s sweep and checked in
+simulation.
+S3.1. Generated colliders
+Our generative model predicts colliders as the Collider
+Field, carried by the texture channels of the frozen TREL-
+LIS.2 decoder (Sec. S7.1).
+For each part, every surface
+voxel stores which convex region it belongs to, how far its
+collider extends past the visual surface (the hull offset), and
+whether any collider covers it. Region labels use 8 colors,
+reused across regions that do not touch, so the number of
+regions is not capped. Training targets come from our re-
+leased colliders, merged into about 16 regions per part with-
+out ever covering another part.
+From field to colliders.
+We decode the colors and clean
+the labels with a neighbor majority vote, after which small
+regions merge into a neighbor. Each voxel center is pushed
+by its hull offset along the surface normal, in both direc-
+tions, since normals on open meshes are unreliable. The
+convex hull of each region’s points is one collider. A hull
+that cuts into another part is split in two until it clears it,
+and every hull is checked against the other parts at every
+step of each joint’s motion, so that no hull blocks a mov-
+ing part. Generated colliders skip convex decomposition,
+which takes 94% of our pipeline’s time.
+Results.
+Table S4 compares colliders on ground-truth
+shapes and joints. One hull per part and plain convex de-
+composition cover the whole surface, but their hulls cut into
+a neighboring part on almost every object. To isolate the
+colliders, we count the objects that pass our tests after every
+other refinement (mass, friction, joints and rest pose): only
+3 and 4 of 50 objects pass with these colliders as given, and
+28 and 35 after our re-collidering. Our refinement removes
+most of these overlaps, and 38 objects pass with the refined
+colliders. The Collider Field uses about half as many hulls
+as the refined colliders, covers nearly as much of the sur-
+face, and never overlaps a neighboring part, at rest or in
+motion. With its colliders as generated, 29 of 50 objects
+pass, and 35 after our re-collidering. On the 850 test objects
+generated from an image alone (Tab. 2), 45% of our outputs
+pass our tests with their own colliders, and 42% given the
+16
+
+
+ground-truth parts. The baselines predict no colliders, so
+MuJoCo builds convex hulls of their visual meshes, with
+which only 1–5% of their outputs pass (PhysX-Omni 5%,
+PhysForge 2%, URDF-Anything+ 1%, UniPhysGen 4%).
+Trained on UniPhys-40K, our model passes with its own
+colliders on 36%.
+Table S4. Colliders from each step and from our generative
+model on 50 held-out objects with ground-truth shapes and joints.
+Hulls: per part (median). Cover: share of the visual surface within
+2 voxels of a hull. Overlap: objects whose hulls cut into a neigh-
+boring part, at rest or in motion. Pass: objects that pass our tests
+after all other refinements (mass, friction, joints, rest pose), with
+the colliders as given (As given) or after our re-collidering (Re-
+coll.).
+Colliders
+Hulls
+Cover↑
+Overlap↓
+Pass (of 50)↑
+Rest
+Motion
+As given
+Re-coll.
+One hull per part
+1
+1.000
+43
+42
+3
+28
+Convex decomp. [49]
+21
+1.000
+47
+48
+4
+35
+Refined (SimSure)
+52
+.995
+6
+10
+38
+40
+Collider Field
+28.5
+.985
+0
+0
+29
+35
+S4. Joint authoring and plausibility review
+S4.1. Joint authoring
+Many Objaverse objects that could articulate, such as cab-
+inets, chests and appliances, are modeled as a single rigid
+piece. SimSure authors their missing joints with an agent. A
+vision-language model (Qwen3.8) first screens multi-view
+renders of each object. Of 98,940 screened Objaverse ob-
+jects, it routes 46,369 likely articulated objects to authoring,
+keeps 36,739 as rigid and rejects 15,832, such as scenes,
+characters and fragments.
+Parts.
+Parts come from the scene graph of the object’s
+file, with no learned segmenter. Fused nodes are split into
+connected pieces, and tiny pieces merge into a neighbor, for
+at most 16 parts.
+Agent loop.
+The agent, Qwen3.8 served locally, sees six
+textured views of the object, a gallery of its parts in dis-
+tinct colors with labels, and a table of measured part sizes,
+contacts, contact patches and hinge edges. A geometric tool
+proposes axis and pivot candidates from 11 mechanism tem-
+plates, such as a side-hinged door, a lid, a drawer slide or a
+knob. The agent builds a joint and gets back a MuJoCo
+model, a geometric verdict that refuses inward opening, two
+physics probes and keyframe renders, and revises its pro-
+posal (median 10 turns). It acts only through tools: a Python
+sandbox with helper functions for part meshes, boxes and
+measurements, a tool that proposes candidate axes, a tool
+that builds and tests a joint, and a submit tool. Its prompt
+asks it to decide the moving parts, build one to three hy-
+potheses, check the keyframes once and submit, and to add
+a joint only when it is confident, since a missing joint costs
+less than a wrong one. It has 12 turns, plus 4 after each
+rejection by the in-loop reviewer. It outputs the type, axis,
+pivot and range of each joint, with its moving parts and par-
+ent, and may author several joints per object. Opus 5.5 uses
+the same tools when it re-authors an object, without seeing
+the earlier attempt.
+Review by a different model.
+No model reviews its own
+joints. Opus 5.5 reviews each joint in the loop from a sheet
+of renders of its sweep, and must name the moving part and
+pass three criteria with confidence of at least 4 out of 5.
+GPT 6.1 Sol then reviews every kept joint again from other
+cameras and see-through close-ups with the measured pen-
+etration, and sends doubtful objects back, which Opus 5.5
+re-authors under GPT 6.1 Sol’s review.
+Results.
+Of 21,125 objects kept by the first review, 17,851
+are accepted with 25,826 joints, and 3,274 are rejected:
+1,565 objects are unusable, 1,300 have nothing that should
+move, and 409 have rejected joints. Accepted joints then go
+through the same behavior tests as any other asset, which
+11,989 objects pass. In a hand audit of 30 final objects, 25
+are correct, none is wrong and 5 are unclear.
+Cost.
+Joint authoring took about 1,000 GPU-hours of the
+local vision-language model on H100 GPUs, about $5K of
+Opus 5.5 at list price ($3.1K for reviews and $2.1K for re-
+authoring 7,303 objects), over 11 days. The GPT 6.1 Sol
+reviews took 48,505 calls with about 402M input tokens, of
+which 161M were cached, and 19.3M output tokens, about
+13–16 s per call.
+S4.2. Joint plausibility review
+Physics tests check that a joint moves cleanly, not that it is
+the right joint: a lid hinged on the wrong edge, or a frag-
+ment that moves, passes them. For every movable joint, we
+render the moving part swept over its range, with a close-up
+for small parts, and the object in its own colors. Two in-
+dependent judges (Opus 5.5 and GPT 6.1 Sol), blind to the
+authored joint, name the moving and the still part and say
+whether the part moves in reality, moves the right way and
+stays clear of the body. A joint that passes the physics tests
+counts unless both judges reject it; a joint that both reject is
+flagged and not counted.
+S5. Dataset
+Figure S3 shows the categories, sources and specification
+classes of SimSure-100K. It contains 26,076 articulated as-
+sets with 45,020 movable joints, 64% of them revolute and
+36% prismatic. Category labels come from each source,
+with 4,035 distinct labels. Assets are deduplicated across
+sources, keeping articulated assets first and then the source
+of higher quality. Objaverse objects with authored joints
+add 11,500 verified articulated assets (Sec. S4).
+17
+
+
+(a) Categories
+Cabinets, shelves
+11.8k
+Seating
+11.6k
+Tables, desks
+10.4k
+Containers, toys
+9.4k
+Decor, instruments
+8.8k
+Electronics
+6.4k
+Fixtures, bathroom
+6.4k
+Kitchen, tableware
+5.2k
+Food, plants
+4.7k
+Weapons
+4.6k
+Textiles, apparel
+4.4k
+Lighting
+4.4k
+Vehicles
+4.0k
+Tools, equipment
+3.5k
+Appliances
+1.9k
+Buildings, structures
+731
+Figures, sculptures
+728
+Machine parts
+675
+other
+5.2k
+rigid
+articulated
+(b) Source datasets
+Objaverse
+48.2k · 24%
+UniPhys-40K
+30.8k · 21%
+GRScenes
+12.5k · 7%
+PhysXVerse
+5.8k · 41%
+Artiverse
+2.9k · 100%
+SimReadyCentral
+2.1k · 22%
+PhysX-Mobility
+1.6k · 100%
+Palatial
+972 · 8%
+104,904 assets; % = articulated
+(c) Specification class distribution
+standing
+unposed
+mounted
+rigid
+articulated
+% of 104,904 assets
+Cabinets
+Seating
+Tables
+Containers
+Instruments
+Electronics
+Fixtures
+Kitchen
+Food
+Weapons
+Apparel
+Lighting
+Vehicles
+Tools
+Appliances
+46%
+48,672
+19%
+19,610
+10%
+10,546
+18%
+19,033
+3%
+3,589
+3%
+3,454
+Figure S3. What is in SimSure-100K. (a) Assets per category group, split by movement type. We group the 4,035 category labels of the
+sources into 18 groups. A VLM assigns a group to labels that match none and to Objaverse rigid assets without a label, unless LVIS or
+Sketchfab tags give one. (b) Assets per source dataset and the share that is articulated. (c) Specification class distribution: rest type ×
+movement type. All panels cover the 104,904 released assets.
+License.
+S6. Specification accuracy
+Protocol.
+We sample 200 assets, stratified over specifica-
+tion class and over which method passes them (ours, Sim-
+Ready, the PhysX-Bench judge), with a fixed seed. For the
+92 assets with a measured failure, such as broken meshes,
+parts that overlap at rest, assets that do not settle or that
+tip over, or parts that open by themselves, will not open,
+or move together, the simulator reference is available to the
+human judges. For the other 108 assets, human judges label
+each as pass or fail from renders, simulation clips and the
+simulation trace, with our test definitions at hand, and label
+the one unsure case as a fail. Table 1 in the main paper gives
+the results.
+What the other benchmarks miss.
+Half of the assets that
+pass SimReady’s tests fail ours (492 of 1,028), mostly be-
+cause parts will not open or open by themselves (240) or
+meshes are broken (64). Both benchmarks leave out open-
+ing under a bounded force with gravity on, staying shut, and
+tipping. Neither tests whether parts collide while a joint
+moves. PhysX-Bench sweeps the joint without contacts,
+and SimReady’s joint test drives the part with a stiff position
+drive and passes it if the part moves at all, so a drawer whose
+colliders overlap the body passes both (Fig. S4). SimReady
+also fails 355 assets that pass ours, mostly on its slope test.
+198 of them fall through its 45◦ramp, which is a single quad
+of zero thickness (a 2 m slab under the same plane removes
+these failures), and 81 are reported as sinking into the floor.
+This test uses the axis-aligned bounding box of the object,
+which for a rotated object can reach below the floor even
+when the mesh does not: of 242 such reports, only 3 have
+the mesh more than 0.1 m below the floor. NVIDIA’s own
+MuJoCo files for SimReadyCentral pass for 91% of its rigid
+assets, but with their convex-hull colliders, 78% of all 643
+articulated assets have parts that overlap at rest, and in 20%,
+parts with no joint between them overlap.
+Both benchmarks are given the same model of each as-
+set, in which one joint moves at a time while the others are
+locked. Rendered videos also hide wrong joints: of 200
+correct hinged openings mirrored to open inward, Qwen3.8
+calls 78% of the inward ones correct. Many failures look
+fine in a render, such as doors that open by themselves be-
+cause of a wrong part mass, or that jam on colliders that fill
+their cavity.
+Where our tests err.
+Of our 12 false passes, 6 have float-
+ing or disconnected parts, or more than one object, which
+our tests missed.
+S7. Image-to-3D generation
+S7.1. Model, Articulation Field and Collider Field
+Layout model.
+The layout model is Qwen2.5-VL-7B [4]
+fine-tuned with LoRA (rank 64), with the base model and
+the vision tower frozen. It reads the image and the object’s
+643 occupancy voxels through a voxel encoder initialized
+from OmniPart [56]. It writes each part box as six quan-
+tized tokens, and the physical properties as discrete tokens:
+the object’s height, and each part’s mass bin and material
+18
+
+
+(a) PhysX-Bench
+Verdict: pass (wrong)
+Kinematic sweep 0 → 0.26 m,
+no contacts
+(b) NVIDIA SimReady
+Verdict: pass (wrong)
+Stiff drive (100 kN/m) pushes the drawer
+through the overlap; test asks only
+whether it moved (0.27 m)
+(c) SimSure (ours)
+Verdict: fail, drawer jammed (correct)
+Hand pulls the handle: drawer moves
+−0.010 m at 669 N
+red: overlap of drawer and body hulls
+Figure S4. One drawer under three specifications. The colliders of this Artiverse chest’s bottom drawer overlap the body at rest (red).
+PhysX-Bench sweeps the joint through its range without contacts and passes it. NVIDIA SimReady drives the joint with a stiff position
+drive, which pushes the drawer 0.27 m through the overlap, and passes it because the drawer moved. SimSure pulls the handle with a
+plausible force and correctly detects the jam.
+(one of 12 classes). It takes the image alone, without the 2D
+part mask that PhysForge and OmniPart take, which would
+give away the number of parts. We decode with constraints:
+at every step, a grammar lets through only the tokens that
+keep the output well formed, such as six box coordinates
+with each maximum no smaller than its minimum, then a
+parent and a joint type for each part, with exactly one fixed
+root part. A parent that points past the last decoded part or
+closes a cycle is then re-attached to the root, so the parts al-
+ways form a tree. Table S5 compares this with PhysForge’s
+protocol, which decodes freely and gives the model the 2D
+part mask. From the image alone, decoding freely changes
+every score by at most 0.006, and a malformed output then
+counts as wrong.
+Table S5. Our layout model under PhysForge’s protocol on the
+850 test objects. A malformed free output counts as wrong (2 and
+11 of 850). With the part mask, Parts is not scored.
+Input
+Decoding
+Parts↑
+Box IoU↑
+Type↑
+Parent↑
+Mass err.↓
+Material↑
+Image
+Constrained (ours)
+.668
+.526
+.876
+.928
+.601
+.693
+Image
+Free
+.668
+.525
+.873
+.924
+.600
+.690
+Image + part mask
+Constrained
+–
+.521
+.872
+.921
+.552
+.715
+Image + part mask
+Free
+–
+.518
+.856
+.908
+.550
+.715
+Articulation Field.
+For each surface voxel of a moving
+part, the field stores its displacement d when the part turns
+by θ/k, with k = ⌈θ/90◦⌉, so that no stored turn exceeds
+90◦and a 180◦hinge stays unambiguous. The field is writ-
+ten into the texture attributes that the TRELLIS.2 texture
+decoder already outputs: base color = 0.5+tanh(d/0.3)/2
+and metallic = k/4. A sliding part stores its unit direction in
+the base color and its length in the roughness. Fixed parts
+are gray. The frozen decoder carries this field, so no new
+decoder is trained.
+From field to joint.
+The joint type and the parent come
+from the layout. For a hinge, we invert the color code to
+get d per voxel and fit a rigid motion that maps the voxel
+centers x to x + d, with a weighted Kabsch fit re-weighted
+six times with robust Cauchy weights, so that stray voxels
+at part borders do not pull the fit. The rotation axis gives
+the joint axis, the fitted angle times the median k gives the
+range [0, θ], and the pivot is the point on the axis closest to
+the center of the part’s box. For a slide, the robust mean
+of the decoded direction and length gives the axis and the
+range.
+Collider Field.
+The same texture route carries the collid-
+ers, which Sec. S3.1 details.
+Given layout.
+The layout (part boxes, joint types and par-
+ents) can also be given as input. This conditions generation
+on the kinematics a user wants, e.g. a car with two doors or
+with four.
+Part generator.
+The second stage generates the shape of
+each part together with the Articulation Field and the Col-
+lider Field.
+It is the 1.3B-parameter image-conditioned
+latent flow transformer of TRELLIS.2 (30 blocks, width
+1536, DINOv3 image features), fully fine-tuned, with its in-
+put widened to 97 channels per voxel: the shape latent, the
+Articulation Field, a score channel and 32 collider channels.
+Five learned tokens per part also predict the joint type, axis,
+pivot and range, and the joint range is read from these to-
+kens.
+Training.
+Both stages train on the articulated objects of
+SimSure-100K (22,127 objects), without the validation ob-
+jects. The layout model trains for 3,885 steps at learning
+rate 2 × 10−4 and a 2,590-step continuation at 5 × 10−5
+(batch 16, cosine decay) on two GPUs, the first run in 29
+hours. The part generator trains for about 58K steps from
+19
+
+
+the TRELLIS.2 weights (batch 16, AdamW, learning rate
+10−4, then 5×10−5) on four GH200 GPUs, at about 6 s per
+step.
+S7.2. Metrics, test set and baselines
+Matching parts.
+Predicted parts are matched one-to-one
+to ground-truth parts by Hungarian assignment on the over-
+lap of their surface voxels. Prior work often pairs parts by
+the nearest box [56].
+A predicted part without a match
+counts as wrong, and so does a ground-truth part that a
+method does not predict: its material is wrong, and its mass
+gets the error of always predicting the median training mass.
+Otherwise a method could score well by predicting only the
+parts it is sure of.
+Physical properties.
+Our layout model predicts a mass
+bin and a material class for each part, and our mass labels
+are the material’s density times the part’s volume. Phys-
+Forge predicts a material and a mass per part. PhysX-Omni
+and UniPhysGen predict a material and a density, and Uni-
+PhysGen also a friction. For these two, the mass is the pre-
+dicted density times the part’s volume, voxelized at 643 and
+filled. This volume step alone gives a | log10 | mass error of
+0.46 even with the true density (219 parts), so most of Uni-
+PhysGen’s mass error (0.56) comes from it, and its density
+error alone is 0.42 (PhysX-Omni: 0.25). URDF-Anything+
+predicts no physical properties.
+Joints.
+A joint is right when its axis is within 10◦, its pivot
+within 0.1 of the part’s size, and its range within 20◦for a
+hinge or 0.1 of the travel for a slide. Joint accuracy is the
+share of objects whose every joint is right. Motion error is
+the median error of each part’s predicted motion, relative to
+the part’s size. Both joint metrics accept a hinge mirrored
+on a mirror-symmetric part.
+Test set.
+The 850 test objects are held-out articulated ob-
+jects from SimSure-100K, drawn from every source across
+121 categories for diversity, with 137 from the two hard-
+est sources, SimReadyCentral and Palatial.
+Two vision-
+language model judges check each joint. We remove from
+training every object within Chamfer distance 0.015 of a
+test object (4,460 objects), and no test object has a UniPhys-
+40K counterpart, since UniPhysGen’s released weights saw
+all of UniPhys-40K.
+Baselines.
+PhysX-Omni is the released model. PhysForge
+is not released, so we implement it on the released code of
+OmniPart [56], which comes from the same group, and train
+it on SimSure-100K. Its part boxes come from OmniPart’s
+pipeline on SAM [21] image masks, and its joint types, par-
+ents, masses and materials from our layout model, matched
+by box. A box without a match becomes a fixed part. Uni-
+PhysGen requires the ground-truth parts as input, so it is
+compared only in that setting.
+URDF-Anything+.
+We run the released weights on the
+image alone, with 3 seeds, and decimate its meshes to at
+most 100k faces after the model runs. We score its con-
+tinuous joint axis, because its URDF writer snaps the axis
+to the nearest coordinate axis and drops the sign. Its met-
+ric size comes from the ground-truth normalization, as for
+PhysForge. It predicts a revolute joint for about 98% of
+links, so most prismatic joints get the wrong type.
+Joint-token ablation.
+The joint-token ablation uses the
+same part generator and training data, but zeroes the Artic-
+ulation Field in its input, so each joint comes only from the
+five learned tokens of its part, which predict the joint type
+and eight continuous values for axis, pivot and range. It
+predicts no colliders.
+Training-data
+ablation.
+Training
+both
+stages
+on
+UniPhys-40K instead of SimSure-100K also lowers the
+share of objects with the right number of parts from 67%
+to 56%. For 48 of the 850 test objects, the layout model
+trained on UniPhys-40K predicts more than the 50 parts the
+generator allows, and these count as failures.
+S7.3. Qualitative examples
+Figure S5 shows more generated assets from our model and
+the baselines.
+S8. Robot task generation
+Robot capabilities.
+Each robot is described by a capabil-
+ity card measured in simulation: the widest box its gripper
+holds reliably, the heaviest box it lifts, the force it can pull
+with before a handle slips from its fingers, and its reach.
+Payload and pulling force depend on how well the gripper
+holds, so the card gives them at two friction coefficients and
+interpolates or extrapolates linearly to the object’s friction.
+For the Franka with a Robotiq 2F-85 gripper, the jaw holds
+up to 8 cm, the payload is 6.0 kg at friction 1.0 and 3.0 kg at
+0.5, and the pulling force is 92 N and 44 N. For the RBY1,
+they are 8.5 cm, 5.0 and 2.5 kg, and 119 N and 51 N.
+Matching.
+For each object and robot, the matcher com-
+putes dimensionless margins, with 1.0 at the robot’s limit.
+For pick and place, it compares the object’s narrowest gras-
+pable width with the jaw and its mass with the payload at the
+object’s lowest friction. For opening, it compares the handle
+width with the jaw, the force to open with the pulling force,
+and the height of the handle with the robot’s reach. For
+tabletop tasks, the object’s largest extent must also fit the
+table cell (0.6 m for tabletop opening). The force to open is
+the effort interval from the interaction profile, turned into a
+force at the handle for hinges. An object is feasible when
+every margin is known and at most 1. It is infeasible when
+a margin exceeds 1, where for force the whole interval must
+exceed it, or when it has no usable handle, and uncertain
+20
+
+
+Input
+PhysX-Omni
+URDF-Anything+
+PhysForge
+UniPhysGen
+(GT parts)
+Ours: joints
+Ours: colliders
+Ground truth
+toolbox
+can
+wall cabinet
+kitchen cabinet
+waste bin
+storage cabinet
+Figure S5. Image-to-3D generation examples. For each input image, the outputs of PhysX-Omni, URDF-Anything+, PhysForge, Uni-
+PhysGen (given the ground-truth parts), ours, and the ground truth, opened along their joints. Ours and the ground truth are shown with
+colliders, one color per convex collider.
+when the force interval straddles 1. Only feasible objects
+become tasks, ordered from easy to hard. An object whose
+force to open is too high when standing free can be fixed to
+the table.
+Metrics.
+A task is physically feasible when a grasp ex-
+ists, the robot reaches it and, for pick and place, the mass
+is within the payload. Expert-doable is the share of expert
+tries that succeed. Policies are tested on 30 held-out objects
+with 10 episodes each. Pick and place succeeds when the
+object lies on the tray, tabletop opening when the part opens
+at least 15% of its range, and mobile opening when the part
+stays at least 40% open for 0.5 s after the gripper lets go,
+with the body tilted by at most 10◦and moved by at most
+0.1 m. At test time, each predicted action is interpolated
+over k control steps, with k=4 for the Franka and k=8 for
+the RBY1, for all object pools. Confidence intervals come
+from a bootstrap over test objects.
+Policy.
+Every object pool trains the same policy, a diffu-
+sion transformer (LeRobot multi-task DiT, 6 layers, width
+512, 8 heads) with DDIM, using 100 training and 10 infer-
+ence steps. A CLIP ViT-B/16 [39], shared across cameras
+and fine-tuned at 0.1× the learning rate, encodes each im-
+age, and the frozen CLIP text encoder encodes the instruc-
+tion. The policy sees two observation steps and predicts
+16 actions at 15 Hz: joint and end-effector targets with a
+binary gripper for the Franka, and base, torso and arm tar-
+gets with a binary gripper for the RBY1. Pick and place
+uses a wrist camera and two exterior cameras placed anew
+in each episode, tabletop opening a wrist camera and one
+fixed exterior camera, and mobile opening the head, wrist
+and a base-mounted camera, with randomized lighting and
+textures. For the opening tasks, a marker on the target han-
+dle in every image shows which part to open. Each policy
+trains for 80K steps with batch size 32 and Adam (learning
+21
+
+
+Tabletop pick and place · Franka
+Object → task matching
+Expert demo generation
+Asset source: Source datasets
+Sampling: category
+Asset source: SimSure-100K
+Sampling: interaction profile
+✕ mass too high
+16.0 kg > 3.6 kg
+robot payload
+✕ size too large
+167 mm > 80 mm
+robot jaw
+✓ feasible pick
+51 mm ≤ 80 mm
+robot jaw
+✓ feasible pick
+49 mm ≤ 80 mm
+robot jaw
+interaction profile + expert planner =
+pick and place demonstration
+Learned policy rollouts
+✓ duck placed
+✓ pipe placed
+✕ knocks the clock over
+Tabletop open · Franka
+Object → task matching
+Expert demo generation
+Asset source: Source datasets
+Sampling: category
+Asset source: SimSure-100K
+Sampling: interaction profile
+✕ no handle
+nothing to grasp
+✕ size too large
+0.74 m > 0.60 m max size
+✓ feasible opening
+29 N ≤ 53 N robot limit
+handle 3.2 cm proud
+✓ feasible opening
+46 N ≤ 53 N robot limit
+handle 4.5 cm proud
+interaction profile + expert planner =
+door opening demonstration
+Learned policy rollouts
+✓ drawer opened
+✓ door opened
+✕ slips off fridge handle
+Mobile open · RBY1
+Object → task matching
+Expert demo generation
+Asset source: Source datasets
+Sampling: category
+Asset source: SimSure-100K
+Sampling: interaction profile
+✕ handle too low
+0.26 m < 0.35 m
+robot reach
+✕ force too high
+≥ 55 N > 41 N
+robot limit
+✓ feasible opening
+21 N ≤ 41 N
+robot limit
+✓ feasible opening
+50 N ≤ 65 N
+robot limit
+interaction profile + expert planner =
+drawer opening demonstration
+Learned policy rollouts
+✓ door opened
+✓ drawer opened
+✕ misses grasp and pushes cabinet-sink
+Figure S6. Robot task generation examples. For each task, object→task matching: objects sampled by category from the source datasets
+that the matcher rejects and objects it keeps from SimSure-100K by their interaction profile, with the deciding value against the robot’s
+limit at the object’s friction; expert demo generation: the demonstration that the expert planner produces from the interaction profile;
+learned policy rollouts: two successes and one failure of our policy (episode start and end).
+22
+
+
+rate 10−4, cosine decay) on one GPU, in 8–14 hours.
+Expert planners.
+Our experts build on the planners of
+MolmoBot [15]. Pick and place uses its planner unchanged.
+For tabletop opening, the hand pulls a drawer along its joint
+axis and swings a door along its hinge arc, through way-
+points every 10◦checked by inverse kinematics, where the
+original plan moves in a straight line to a third of the arc.
+The hand also grasps 1 cm deeper on the handle and closes
+the gripper more slowly, which raises the success of tries on
+hinged doors from 56% to 67%. For the RBY1, we imple-
+ment a mobile opener that moves the base, torso and arm
+together. When a finger misses the handle, it re-grasps side-
+ways and deeper, and when it loses its grip during the pull,
+it grasps the handle again where it now is. It stops pulling
+at about half the travel, so that free-standing furniture is not
+dragged or tipped over. Compared with its first version, this
+doubles its success on hinged doors (29 against 15 of 60
+tries).
+Demonstrations.
+Each pool gets 300 objects × 20 expert
+tries, and every successful try is kept.
+Results.
+For tabletop pick and place, our policy completes
+45% of test episodes (95% CI 36–54) and grasps the object
+in 64%, against 23% and 38% for UniPhys-40K. Our as-
+sets drawn by category reach 23% (95% CI 16–30), and our
+assets with only the number of objects and demonstrations
+of UniPhys-40K reach 32% (95% CI 24–40). For tabletop
+opening, all policies grasp the handle in most episodes (86–
+93%), but few complete the pull. Ours opens the part in
+18% of test episodes (95% CI 13–24), against 9% and 3%,
+and a full opening stays rare (7%, 3% and 0%). For mobile
+opening, our policy opens the door or drawer in 11% of test
+episodes (95% CI 5–19), against 4% for our assets drawn
+by category and 5% for UniPhys-40K. In mobile opening,
+most failures come when the arm must rotate fully to turn
+the gripper by about 180◦, which is hard for the policy and
+for the scripted expert.
+S8.1. Qualitative examples
+Figure S6 shows, for each task, objects that the matcher re-
+jects and keeps, an expert demonstration, and rollouts of our
+policy.
+23

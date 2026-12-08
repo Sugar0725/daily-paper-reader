@@ -1,6 +1,378 @@
 {
-  "generated_at": "2026-03-06T19:11:18.471356+00:00",
-  "updated_date": "20260306",
+  "generated_at": "2026-12-08T15:00:41.642929+00:00",
+  "updated_date": "20261129-20261208",
   "carryover_days": 9,
-  "items": []
+  "tag_states": {
+    "cau": {
+      "updated_date": "20261129-20261208",
+      "carryover_days": 9,
+      "items": [
+        {
+          "id": "2612.08352v1",
+          "source": "arxiv",
+          "title": "Expanded Capabilities of Isoperimetric Robots through Eulerian Routing",
+          "abstract": "Isoperimetric truss robots are soft robots that change shape by redistributing edge length using roller actuators located on their nodes while conserving perimeter. Current construction methods route structural members into triangles, limiting material transfer to individual planar faces, and restricting designs to graphs composed of triangles sharing no edges. We propose Eulerian routing for isoperimetric robots, which allows individual tubes to span multiple nonplanar edges. For minimally rigid graphs with 4 to 8 nodes, Eulerian routing increases the number of constructable graphs from 6 to 406. Inverse-kinematics simulations show that isoperimetric robots made with fewer total tubes can achieve a larger reachable workspace and that routing also affects manipulability of an end effector. We characterize how torsion affects tube stiffness and build a double-tube tetrahedron that performs punctuated rolling locomotion, demonstrating the feasibility of Eulerian-routed robots. We also construct a single-tube octahedron and compare it with a discrete-triangle octahedron. The single-tube octahedron achieves greater shape change but requires greater motor torque to overcome tube twisting and carries less load because of structural asymmetry and added weight. Eulerian routing enables more diversity in both the robots that can be constructed and the reachable shapes for individual robots.",
+          "authors": [
+            "Jacob Ledesma",
+            "Mihai Stanciu",
+            "Spencer Stowell",
+            "Kaden Paxton",
+            "Nathan Usevitch"
+          ],
+          "primary_category": "cs.RO",
+          "categories": [
+            "cs.RO"
+          ],
+          "published": "2026-12-04T21:55:42+00:00",
+          "link": "https://arxiv.org/pdf/2612.08352v1",
+          "tags": [
+            "keyword:cau",
+            "keyword:mgr",
+            "keyword:ms",
+            "query:cau",
+            "query:mgr",
+            "query:ms"
+          ],
+          "llm_score": 8.0,
+          "llm_evidence_en": "Synthesizes constructible reconfigurable truss topologies and evaluates reachable workspace through inverse kinematics.",
+          "llm_evidence_cn": "综合可构造的可变形桁架拓扑，并用逆运动学评估可达工作空间。",
+          "llm_evidence": "综合可构造的可变形桁架拓扑，并用逆运动学评估可达工作空间。",
+          "canonical_evidence": "综合可构造的可变形桁架拓扑，并用逆运动学评估可达工作空间。",
+          "llm_tldr_en": "Eulerian routing lets isoperimetric truss tubes span nonplanar edges, raising constructible minimally rigid graph counts from 6 to 406; inverse-kinematics simulations show larger reachable workspaces with fewer tubes.",
+          "llm_tldr_cn": "等周桁架机器人靠在周长不变的条件下重新分配边长来改变形状，但传统三角形布管限制了可构造拓扑和跨面材料转移。论文提出欧拉布管，使一根管材能连续跨越多条不共面的边。对于四至八节点的最小刚性图，可构造图的数量从六种增至四百零六种；逆运动学仿真表明，部分设计可用更少的管材实现更大的可达工作空间。这为可变形桁架机构的拓扑综合提供了新的构造选择。",
+          "llm_tldr": "等周桁架机器人靠在周长不变的条件下重新分配边长来改变形状，但传统三角形布管限制了可构造拓扑和跨面材料转移。论文提出欧拉布管，使一根管材能连续跨越多条不共面的边。对于四至八节点的最小刚性图，可构造图的数量从六种增至四百零六种；逆运动学仿真表明，部分设计可用更少的管材实现更大的可达工作空间。这为可变形桁架机构的拓扑综合提供了新的构造选择。",
+          "llm_title_zh": "通过欧拉布管扩展等周机器人的能力",
+          "llm_motivation_cn": "传统三角形布管将材料转移限制在各个平面三角面内，压缩了等周桁架的可构造拓扑空间。",
+          "llm_method_cn": "采用欧拉路径规划管材走向，使单根管材跨越多条不共面的边，并通过逆运动学比较工作空间。",
+          "llm_result_cn": "四至八节点的可构造最小刚性图从六种增至四百零六种，仿真显示较少管材也可实现更大工作空间。",
+          "llm_conclusion_cn": "放宽管材的布设约束能扩展可变形桁架的设计空间，并使拓扑选择与可达性分析相结合。",
+          "llm_tags": [
+            "query:ms"
+          ],
+          "matched_query_tag": "query:ms",
+          "matched_query_text": "mechanism synthesis",
+          "matched_requirement_id": "req-13",
+          "selection_source": "carryover_cache",
+          "paper_id": "2612.08352v1",
+          "carry_days": 1
+        },
+        {
+          "id": "2612.06259v1",
+          "source": "arxiv",
+          "title": "Language to Co-Design (L2D): Towards Self Evolving Robots",
+          "abstract": "Designing a robot requires expertise in both complex mechanics and control, and relies on slow cycles of guessing, prototyping, and testing to find where design and behavior align. This raises a fundamental question: can robot design be made as simple as describing what we want a robot to do? We present Language to Co-Design (L2D), a training-free co-design framework that turns a prompt and a starting robot into an optimized design and controller, along with manufacturable parts. L2D introduces 1) prompt-to-design proposals grounded in measured physics, where language decides what to change and simulation decides how much; 2) a general co-design space across arms, grippers, hands, quadrupeds, and humanoids, spanning kinematics, motors, added joints, and continuous contact shapes; and 3) a training-free path from prompt to fabrication, in which added parts are optimized under simulated loads, 3D printed, and deployed on hardware. We demonstrate L2D on 15 tasks across five robot families, with two tasks on real hardware. Real and simulation results are available on our project website.",
+          "authors": [
+            "Kehlani Fay",
+            "Michael Tolley",
+            "Sha Yi",
+            "Xiaolong Wang"
+          ],
+          "primary_category": "cs.RO",
+          "categories": [
+            "cs.RO",
+            "cs.AI"
+          ],
+          "published": "2026-12-03T18:46:26+00:00",
+          "link": "https://arxiv.org/pdf/2612.06259v1",
+          "tags": [
+            "keyword:cad-agents",
+            "keyword:cau",
+            "keyword:mgr",
+            "keyword:ms",
+            "query:cad-agents",
+            "query:cau",
+            "query:ms"
+          ],
+          "llm_score": 8.0,
+          "llm_evidence_en": "Derives robot kinematic redesigns from functional prompts via simulation-guided joint and parameter changes",
+          "llm_evidence_cn": "从功能提示出发，通过仿真优化关节修改与运动学参数",
+          "llm_evidence": "从功能提示出发，通过仿真优化关节修改与运动学参数",
+          "canonical_evidence": "从功能提示出发，通过仿真优化关节修改与运动学参数",
+          "llm_tldr_en": "L2D turns a functional prompt and an existing robot into a revised design, controller, and manufacturable parts by proposing changes in language and tuning them in simulation.",
+          "llm_tldr_cn": "机器人机械结构与控制器相互影响，按任务需求改造机器人往往依赖反复试制和测试。L2D 从功能提示与初始机器人出发，让语言模型提出结构或部件修改，再由物理仿真确定参数调整幅度，并协同优化控制器。设计空间适用于机械臂、夹爪、灵巧手、四足和人形机器人，覆盖运动学、电机与新增关节，框架可输出可制造零件。它贴近功能驱动的运动学综合，但从现有机器人改造出发，未展示闭链连杆的从头生成。",
+          "llm_tldr": "机器人机械结构与控制器相互影响，按任务需求改造机器人往往依赖反复试制和测试。L2D 从功能提示与初始机器人出发，让语言模型提出结构或部件修改，再由物理仿真确定参数调整幅度，并协同优化控制器。设计空间适用于机械臂、夹爪、灵巧手、四足和人形机器人，覆盖运动学、电机与新增关节，框架可输出可制造零件。它贴近功能驱动的运动学综合，但从现有机器人改造出发，未展示闭链连杆的从头生成。",
+          "llm_title_zh": "从语言到协同设计：迈向自演化机器人",
+          "llm_motivation_cn": "机器人机械结构与控制策略高度耦合，依靠反复试制来匹配任务行为既耗时又依赖专家。",
+          "llm_method_cn": "从功能提示和初始机器人出发，由语言模型提出修改选项，再用物理仿真优化参数和控制器。",
+          "llm_result_cn": "框架可输出优化后的机器人设计、控制器和可制造零件，设计空间支持多种形态及新增关节。",
+          "llm_conclusion_cn": "语言提出结构调整、仿真确定参数幅度的分工支持功能驱动改造，但尚不能据此认定支持闭链综合。",
+          "llm_tags": [
+            "query:ms"
+          ],
+          "matched_query_tag": "query:ms",
+          "matched_query_text": "kinematic synthesis",
+          "matched_requirement_id": "req-14",
+          "selection_source": "carryover_cache",
+          "paper_id": "2612.06259v1",
+          "carry_days": 1
+        }
+      ]
+    },
+    "mgr": {
+      "updated_date": "20261129-20261208",
+      "carryover_days": 9,
+      "items": [
+        {
+          "id": "2612.08352v1",
+          "source": "arxiv",
+          "title": "Expanded Capabilities of Isoperimetric Robots through Eulerian Routing",
+          "abstract": "Isoperimetric truss robots are soft robots that change shape by redistributing edge length using roller actuators located on their nodes while conserving perimeter. Current construction methods route structural members into triangles, limiting material transfer to individual planar faces, and restricting designs to graphs composed of triangles sharing no edges. We propose Eulerian routing for isoperimetric robots, which allows individual tubes to span multiple nonplanar edges. For minimally rigid graphs with 4 to 8 nodes, Eulerian routing increases the number of constructable graphs from 6 to 406. Inverse-kinematics simulations show that isoperimetric robots made with fewer total tubes can achieve a larger reachable workspace and that routing also affects manipulability of an end effector. We characterize how torsion affects tube stiffness and build a double-tube tetrahedron that performs punctuated rolling locomotion, demonstrating the feasibility of Eulerian-routed robots. We also construct a single-tube octahedron and compare it with a discrete-triangle octahedron. The single-tube octahedron achieves greater shape change but requires greater motor torque to overcome tube twisting and carries less load because of structural asymmetry and added weight. Eulerian routing enables more diversity in both the robots that can be constructed and the reachable shapes for individual robots.",
+          "authors": [
+            "Jacob Ledesma",
+            "Mihai Stanciu",
+            "Spencer Stowell",
+            "Kaden Paxton",
+            "Nathan Usevitch"
+          ],
+          "primary_category": "cs.RO",
+          "categories": [
+            "cs.RO"
+          ],
+          "published": "2026-12-04T21:55:42+00:00",
+          "link": "https://arxiv.org/pdf/2612.08352v1",
+          "tags": [
+            "keyword:cau",
+            "keyword:mgr",
+            "keyword:ms",
+            "query:cau",
+            "query:mgr",
+            "query:ms"
+          ],
+          "llm_score": 8.0,
+          "llm_evidence_en": "Synthesizes constructible reconfigurable truss topologies and evaluates reachable workspace through inverse kinematics.",
+          "llm_evidence_cn": "综合可构造的可变形桁架拓扑，并用逆运动学评估可达工作空间。",
+          "llm_evidence": "综合可构造的可变形桁架拓扑，并用逆运动学评估可达工作空间。",
+          "canonical_evidence": "综合可构造的可变形桁架拓扑，并用逆运动学评估可达工作空间。",
+          "llm_tldr_en": "Eulerian routing lets isoperimetric truss tubes span nonplanar edges, raising constructible minimally rigid graph counts from 6 to 406; inverse-kinematics simulations show larger reachable workspaces with fewer tubes.",
+          "llm_tldr_cn": "等周桁架机器人靠在周长不变的条件下重新分配边长来改变形状，但传统三角形布管限制了可构造拓扑和跨面材料转移。论文提出欧拉布管，使一根管材能连续跨越多条不共面的边。对于四至八节点的最小刚性图，可构造图的数量从六种增至四百零六种；逆运动学仿真表明，部分设计可用更少的管材实现更大的可达工作空间。这为可变形桁架机构的拓扑综合提供了新的构造选择。",
+          "llm_tldr": "等周桁架机器人靠在周长不变的条件下重新分配边长来改变形状，但传统三角形布管限制了可构造拓扑和跨面材料转移。论文提出欧拉布管，使一根管材能连续跨越多条不共面的边。对于四至八节点的最小刚性图，可构造图的数量从六种增至四百零六种；逆运动学仿真表明，部分设计可用更少的管材实现更大的可达工作空间。这为可变形桁架机构的拓扑综合提供了新的构造选择。",
+          "llm_title_zh": "通过欧拉布管扩展等周机器人的能力",
+          "llm_motivation_cn": "传统三角形布管将材料转移限制在各个平面三角面内，压缩了等周桁架的可构造拓扑空间。",
+          "llm_method_cn": "采用欧拉路径规划管材走向，使单根管材跨越多条不共面的边，并通过逆运动学比较工作空间。",
+          "llm_result_cn": "四至八节点的可构造最小刚性图从六种增至四百零六种，仿真显示较少管材也可实现更大工作空间。",
+          "llm_conclusion_cn": "放宽管材的布设约束能扩展可变形桁架的设计空间，并使拓扑选择与可达性分析相结合。",
+          "llm_tags": [
+            "query:ms"
+          ],
+          "matched_query_tag": "query:ms",
+          "matched_query_text": "mechanism synthesis",
+          "matched_requirement_id": "req-13",
+          "selection_source": "carryover_cache",
+          "paper_id": "2612.08352v1",
+          "carry_days": 1
+        },
+        {
+          "id": "2612.06259v1",
+          "source": "arxiv",
+          "title": "Language to Co-Design (L2D): Towards Self Evolving Robots",
+          "abstract": "Designing a robot requires expertise in both complex mechanics and control, and relies on slow cycles of guessing, prototyping, and testing to find where design and behavior align. This raises a fundamental question: can robot design be made as simple as describing what we want a robot to do? We present Language to Co-Design (L2D), a training-free co-design framework that turns a prompt and a starting robot into an optimized design and controller, along with manufacturable parts. L2D introduces 1) prompt-to-design proposals grounded in measured physics, where language decides what to change and simulation decides how much; 2) a general co-design space across arms, grippers, hands, quadrupeds, and humanoids, spanning kinematics, motors, added joints, and continuous contact shapes; and 3) a training-free path from prompt to fabrication, in which added parts are optimized under simulated loads, 3D printed, and deployed on hardware. We demonstrate L2D on 15 tasks across five robot families, with two tasks on real hardware. Real and simulation results are available on our project website.",
+          "authors": [
+            "Kehlani Fay",
+            "Michael Tolley",
+            "Sha Yi",
+            "Xiaolong Wang"
+          ],
+          "primary_category": "cs.RO",
+          "categories": [
+            "cs.RO",
+            "cs.AI"
+          ],
+          "published": "2026-12-03T18:46:26+00:00",
+          "link": "https://arxiv.org/pdf/2612.06259v1",
+          "tags": [
+            "keyword:cad-agents",
+            "keyword:cau",
+            "keyword:mgr",
+            "keyword:ms",
+            "query:cad-agents",
+            "query:cau",
+            "query:ms"
+          ],
+          "llm_score": 8.0,
+          "llm_evidence_en": "Derives robot kinematic redesigns from functional prompts via simulation-guided joint and parameter changes",
+          "llm_evidence_cn": "从功能提示出发，通过仿真优化关节修改与运动学参数",
+          "llm_evidence": "从功能提示出发，通过仿真优化关节修改与运动学参数",
+          "canonical_evidence": "从功能提示出发，通过仿真优化关节修改与运动学参数",
+          "llm_tldr_en": "L2D turns a functional prompt and an existing robot into a revised design, controller, and manufacturable parts by proposing changes in language and tuning them in simulation.",
+          "llm_tldr_cn": "机器人机械结构与控制器相互影响，按任务需求改造机器人往往依赖反复试制和测试。L2D 从功能提示与初始机器人出发，让语言模型提出结构或部件修改，再由物理仿真确定参数调整幅度，并协同优化控制器。设计空间适用于机械臂、夹爪、灵巧手、四足和人形机器人，覆盖运动学、电机与新增关节，框架可输出可制造零件。它贴近功能驱动的运动学综合，但从现有机器人改造出发，未展示闭链连杆的从头生成。",
+          "llm_tldr": "机器人机械结构与控制器相互影响，按任务需求改造机器人往往依赖反复试制和测试。L2D 从功能提示与初始机器人出发，让语言模型提出结构或部件修改，再由物理仿真确定参数调整幅度，并协同优化控制器。设计空间适用于机械臂、夹爪、灵巧手、四足和人形机器人，覆盖运动学、电机与新增关节，框架可输出可制造零件。它贴近功能驱动的运动学综合，但从现有机器人改造出发，未展示闭链连杆的从头生成。",
+          "llm_title_zh": "从语言到协同设计：迈向自演化机器人",
+          "llm_motivation_cn": "机器人机械结构与控制策略高度耦合，依靠反复试制来匹配任务行为既耗时又依赖专家。",
+          "llm_method_cn": "从功能提示和初始机器人出发，由语言模型提出修改选项，再用物理仿真优化参数和控制器。",
+          "llm_result_cn": "框架可输出优化后的机器人设计、控制器和可制造零件，设计空间支持多种形态及新增关节。",
+          "llm_conclusion_cn": "语言提出结构调整、仿真确定参数幅度的分工支持功能驱动改造，但尚不能据此认定支持闭链综合。",
+          "llm_tags": [
+            "query:ms"
+          ],
+          "matched_query_tag": "query:ms",
+          "matched_query_text": "kinematic synthesis",
+          "matched_requirement_id": "req-14",
+          "selection_source": "carryover_cache",
+          "paper_id": "2612.06259v1",
+          "carry_days": 1
+        }
+      ]
+    },
+    "ms": {
+      "updated_date": "20261129-20261208",
+      "carryover_days": 9,
+      "items": [
+        {
+          "id": "2612.08352v1",
+          "source": "arxiv",
+          "title": "Expanded Capabilities of Isoperimetric Robots through Eulerian Routing",
+          "abstract": "Isoperimetric truss robots are soft robots that change shape by redistributing edge length using roller actuators located on their nodes while conserving perimeter. Current construction methods route structural members into triangles, limiting material transfer to individual planar faces, and restricting designs to graphs composed of triangles sharing no edges. We propose Eulerian routing for isoperimetric robots, which allows individual tubes to span multiple nonplanar edges. For minimally rigid graphs with 4 to 8 nodes, Eulerian routing increases the number of constructable graphs from 6 to 406. Inverse-kinematics simulations show that isoperimetric robots made with fewer total tubes can achieve a larger reachable workspace and that routing also affects manipulability of an end effector. We characterize how torsion affects tube stiffness and build a double-tube tetrahedron that performs punctuated rolling locomotion, demonstrating the feasibility of Eulerian-routed robots. We also construct a single-tube octahedron and compare it with a discrete-triangle octahedron. The single-tube octahedron achieves greater shape change but requires greater motor torque to overcome tube twisting and carries less load because of structural asymmetry and added weight. Eulerian routing enables more diversity in both the robots that can be constructed and the reachable shapes for individual robots.",
+          "authors": [
+            "Jacob Ledesma",
+            "Mihai Stanciu",
+            "Spencer Stowell",
+            "Kaden Paxton",
+            "Nathan Usevitch"
+          ],
+          "primary_category": "cs.RO",
+          "categories": [
+            "cs.RO"
+          ],
+          "published": "2026-12-04T21:55:42+00:00",
+          "link": "https://arxiv.org/pdf/2612.08352v1",
+          "tags": [
+            "keyword:cau",
+            "keyword:mgr",
+            "keyword:ms",
+            "query:cau",
+            "query:mgr",
+            "query:ms"
+          ],
+          "llm_score": 8.0,
+          "llm_evidence_en": "Synthesizes constructible reconfigurable truss topologies and evaluates reachable workspace through inverse kinematics.",
+          "llm_evidence_cn": "综合可构造的可变形桁架拓扑，并用逆运动学评估可达工作空间。",
+          "llm_evidence": "综合可构造的可变形桁架拓扑，并用逆运动学评估可达工作空间。",
+          "canonical_evidence": "综合可构造的可变形桁架拓扑，并用逆运动学评估可达工作空间。",
+          "llm_tldr_en": "Eulerian routing lets isoperimetric truss tubes span nonplanar edges, raising constructible minimally rigid graph counts from 6 to 406; inverse-kinematics simulations show larger reachable workspaces with fewer tubes.",
+          "llm_tldr_cn": "等周桁架机器人靠在周长不变的条件下重新分配边长来改变形状，但传统三角形布管限制了可构造拓扑和跨面材料转移。论文提出欧拉布管，使一根管材能连续跨越多条不共面的边。对于四至八节点的最小刚性图，可构造图的数量从六种增至四百零六种；逆运动学仿真表明，部分设计可用更少的管材实现更大的可达工作空间。这为可变形桁架机构的拓扑综合提供了新的构造选择。",
+          "llm_tldr": "等周桁架机器人靠在周长不变的条件下重新分配边长来改变形状，但传统三角形布管限制了可构造拓扑和跨面材料转移。论文提出欧拉布管，使一根管材能连续跨越多条不共面的边。对于四至八节点的最小刚性图，可构造图的数量从六种增至四百零六种；逆运动学仿真表明，部分设计可用更少的管材实现更大的可达工作空间。这为可变形桁架机构的拓扑综合提供了新的构造选择。",
+          "llm_title_zh": "通过欧拉布管扩展等周机器人的能力",
+          "llm_motivation_cn": "传统三角形布管将材料转移限制在各个平面三角面内，压缩了等周桁架的可构造拓扑空间。",
+          "llm_method_cn": "采用欧拉路径规划管材走向，使单根管材跨越多条不共面的边，并通过逆运动学比较工作空间。",
+          "llm_result_cn": "四至八节点的可构造最小刚性图从六种增至四百零六种，仿真显示较少管材也可实现更大工作空间。",
+          "llm_conclusion_cn": "放宽管材的布设约束能扩展可变形桁架的设计空间，并使拓扑选择与可达性分析相结合。",
+          "llm_tags": [
+            "query:ms"
+          ],
+          "matched_query_tag": "query:ms",
+          "matched_query_text": "mechanism synthesis",
+          "matched_requirement_id": "req-13",
+          "selection_source": "carryover_cache",
+          "paper_id": "2612.08352v1",
+          "carry_days": 1
+        },
+        {
+          "id": "2612.06259v1",
+          "source": "arxiv",
+          "title": "Language to Co-Design (L2D): Towards Self Evolving Robots",
+          "abstract": "Designing a robot requires expertise in both complex mechanics and control, and relies on slow cycles of guessing, prototyping, and testing to find where design and behavior align. This raises a fundamental question: can robot design be made as simple as describing what we want a robot to do? We present Language to Co-Design (L2D), a training-free co-design framework that turns a prompt and a starting robot into an optimized design and controller, along with manufacturable parts. L2D introduces 1) prompt-to-design proposals grounded in measured physics, where language decides what to change and simulation decides how much; 2) a general co-design space across arms, grippers, hands, quadrupeds, and humanoids, spanning kinematics, motors, added joints, and continuous contact shapes; and 3) a training-free path from prompt to fabrication, in which added parts are optimized under simulated loads, 3D printed, and deployed on hardware. We demonstrate L2D on 15 tasks across five robot families, with two tasks on real hardware. Real and simulation results are available on our project website.",
+          "authors": [
+            "Kehlani Fay",
+            "Michael Tolley",
+            "Sha Yi",
+            "Xiaolong Wang"
+          ],
+          "primary_category": "cs.RO",
+          "categories": [
+            "cs.RO",
+            "cs.AI"
+          ],
+          "published": "2026-12-03T18:46:26+00:00",
+          "link": "https://arxiv.org/pdf/2612.06259v1",
+          "tags": [
+            "keyword:cad-agents",
+            "keyword:cau",
+            "keyword:mgr",
+            "keyword:ms",
+            "query:cad-agents",
+            "query:cau",
+            "query:ms"
+          ],
+          "llm_score": 8.0,
+          "llm_evidence_en": "Derives robot kinematic redesigns from functional prompts via simulation-guided joint and parameter changes",
+          "llm_evidence_cn": "从功能提示出发，通过仿真优化关节修改与运动学参数",
+          "llm_evidence": "从功能提示出发，通过仿真优化关节修改与运动学参数",
+          "canonical_evidence": "从功能提示出发，通过仿真优化关节修改与运动学参数",
+          "llm_tldr_en": "L2D turns a functional prompt and an existing robot into a revised design, controller, and manufacturable parts by proposing changes in language and tuning them in simulation.",
+          "llm_tldr_cn": "机器人机械结构与控制器相互影响，按任务需求改造机器人往往依赖反复试制和测试。L2D 从功能提示与初始机器人出发，让语言模型提出结构或部件修改，再由物理仿真确定参数调整幅度，并协同优化控制器。设计空间适用于机械臂、夹爪、灵巧手、四足和人形机器人，覆盖运动学、电机与新增关节，框架可输出可制造零件。它贴近功能驱动的运动学综合，但从现有机器人改造出发，未展示闭链连杆的从头生成。",
+          "llm_tldr": "机器人机械结构与控制器相互影响，按任务需求改造机器人往往依赖反复试制和测试。L2D 从功能提示与初始机器人出发，让语言模型提出结构或部件修改，再由物理仿真确定参数调整幅度，并协同优化控制器。设计空间适用于机械臂、夹爪、灵巧手、四足和人形机器人，覆盖运动学、电机与新增关节，框架可输出可制造零件。它贴近功能驱动的运动学综合，但从现有机器人改造出发，未展示闭链连杆的从头生成。",
+          "llm_title_zh": "从语言到协同设计：迈向自演化机器人",
+          "llm_motivation_cn": "机器人机械结构与控制策略高度耦合，依靠反复试制来匹配任务行为既耗时又依赖专家。",
+          "llm_method_cn": "从功能提示和初始机器人出发，由语言模型提出修改选项，再用物理仿真优化参数和控制器。",
+          "llm_result_cn": "框架可输出优化后的机器人设计、控制器和可制造零件，设计空间支持多种形态及新增关节。",
+          "llm_conclusion_cn": "语言提出结构调整、仿真确定参数幅度的分工支持功能驱动改造，但尚不能据此认定支持闭链综合。",
+          "llm_tags": [
+            "query:ms"
+          ],
+          "matched_query_tag": "query:ms",
+          "matched_query_text": "kinematic synthesis",
+          "matched_requirement_id": "req-14",
+          "selection_source": "carryover_cache",
+          "paper_id": "2612.06259v1",
+          "carry_days": 1
+        }
+      ]
+    },
+    "cad-agents": {
+      "updated_date": "20261129-20261208",
+      "carryover_days": 9,
+      "items": [
+        {
+          "id": "2612.06259v1",
+          "source": "arxiv",
+          "title": "Language to Co-Design (L2D): Towards Self Evolving Robots",
+          "abstract": "Designing a robot requires expertise in both complex mechanics and control, and relies on slow cycles of guessing, prototyping, and testing to find where design and behavior align. This raises a fundamental question: can robot design be made as simple as describing what we want a robot to do? We present Language to Co-Design (L2D), a training-free co-design framework that turns a prompt and a starting robot into an optimized design and controller, along with manufacturable parts. L2D introduces 1) prompt-to-design proposals grounded in measured physics, where language decides what to change and simulation decides how much; 2) a general co-design space across arms, grippers, hands, quadrupeds, and humanoids, spanning kinematics, motors, added joints, and continuous contact shapes; and 3) a training-free path from prompt to fabrication, in which added parts are optimized under simulated loads, 3D printed, and deployed on hardware. We demonstrate L2D on 15 tasks across five robot families, with two tasks on real hardware. Real and simulation results are available on our project website.",
+          "authors": [
+            "Kehlani Fay",
+            "Michael Tolley",
+            "Sha Yi",
+            "Xiaolong Wang"
+          ],
+          "primary_category": "cs.RO",
+          "categories": [
+            "cs.RO",
+            "cs.AI"
+          ],
+          "published": "2026-12-03T18:46:26+00:00",
+          "link": "https://arxiv.org/pdf/2612.06259v1",
+          "tags": [
+            "keyword:cad-agents",
+            "keyword:cau",
+            "keyword:mgr",
+            "keyword:ms",
+            "query:cad-agents",
+            "query:cau",
+            "query:ms"
+          ],
+          "llm_score": 8.0,
+          "llm_evidence_en": "Derives robot kinematic redesigns from functional prompts via simulation-guided joint and parameter changes",
+          "llm_evidence_cn": "从功能提示出发，通过仿真优化关节修改与运动学参数",
+          "llm_evidence": "从功能提示出发，通过仿真优化关节修改与运动学参数",
+          "canonical_evidence": "从功能提示出发，通过仿真优化关节修改与运动学参数",
+          "llm_tldr_en": "L2D turns a functional prompt and an existing robot into a revised design, controller, and manufacturable parts by proposing changes in language and tuning them in simulation.",
+          "llm_tldr_cn": "机器人机械结构与控制器相互影响，按任务需求改造机器人往往依赖反复试制和测试。L2D 从功能提示与初始机器人出发，让语言模型提出结构或部件修改，再由物理仿真确定参数调整幅度，并协同优化控制器。设计空间适用于机械臂、夹爪、灵巧手、四足和人形机器人，覆盖运动学、电机与新增关节，框架可输出可制造零件。它贴近功能驱动的运动学综合，但从现有机器人改造出发，未展示闭链连杆的从头生成。",
+          "llm_tldr": "机器人机械结构与控制器相互影响，按任务需求改造机器人往往依赖反复试制和测试。L2D 从功能提示与初始机器人出发，让语言模型提出结构或部件修改，再由物理仿真确定参数调整幅度，并协同优化控制器。设计空间适用于机械臂、夹爪、灵巧手、四足和人形机器人，覆盖运动学、电机与新增关节，框架可输出可制造零件。它贴近功能驱动的运动学综合，但从现有机器人改造出发，未展示闭链连杆的从头生成。",
+          "llm_title_zh": "从语言到协同设计：迈向自演化机器人",
+          "llm_motivation_cn": "机器人机械结构与控制策略高度耦合，依靠反复试制来匹配任务行为既耗时又依赖专家。",
+          "llm_method_cn": "从功能提示和初始机器人出发，由语言模型提出修改选项，再用物理仿真优化参数和控制器。",
+          "llm_result_cn": "框架可输出优化后的机器人设计、控制器和可制造零件，设计空间支持多种形态及新增关节。",
+          "llm_conclusion_cn": "语言提出结构调整、仿真确定参数幅度的分工支持功能驱动改造，但尚不能据此认定支持闭链综合。",
+          "llm_tags": [
+            "query:ms"
+          ],
+          "matched_query_tag": "query:ms",
+          "matched_query_text": "kinematic synthesis",
+          "matched_requirement_id": "req-14",
+          "selection_source": "carryover_cache",
+          "paper_id": "2612.06259v1",
+          "carry_days": 1
+        }
+      ]
+    }
+  }
 }

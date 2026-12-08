@@ -1,0 +1,3087 @@
+RealMobility-117K: A Realistic Articulated Object Dataset via Aligning Video
+Motion with 3D Generation
+Puxin Yan1,2,3,4
+Hui-Ze Tan2,5
+Yuanzheng Zhao7
+Liu Liu4
+Hongyi Chen1,6
+Badi Li2
+Ruicheng Zhang8
+Sicheng Yu9,4
+Zhizhong Su4
+Wei Sui3
+Yi Ma1,2,5
+Yuan Liu6
+Yizhou Yu1,2
+Shenghua Gao1,2,5,†
+1Shenzhen Loop Area Institute
+2The University of Hong Kong
+3D-Robotics
+4Horizon Robotics
+5TranscEngram
+6The Hong Kong University of Science and Technology
+7Sun Yat-sen University
+8Tsinghua University
+9The Hong Kong University of Science and Technology (Guangzhou)
+†Corresponding author
+Cabinet
+PartNet-Mobility
+Articraft-10K
+RealMobility-117K
+Refrigerator
+PartNet-Mobility
+Articraft-10K RealMobility-117K
+Washing machine
+PartNet-Mobility
+Articraft-10K RealMobility-117K
+Visual realism comparison with existing datasets
+Figure 1. RealMobility-117K. Top: articulated assets from RealMobility-117K. Bottom: visual comparison with PartNet-Mobility and
+Articraft-10K on the same categories.
+Abstract
+Articulated objects are important for games, virtual reality,
+and robotic interaction, which require assets with both cor-
+rect motion structures and realistic appearance. Existing
+methods struggle to achieve both at scale: manual model-
+ing is costly, learning-based generation is limited by scarce
+training data, and agent-based procedural modeling lacks
+realistic textures and details. Our key insight is that video
+generators can show how parts move, while 3D genera-
+tors can produce detailed geometry and textures. We thus
+propose RealMobility, a training-free framework that aligns
+video motion with 3D generation: a pixel-aligned 3D gen-
+erator reconstructs keyframes of a generated motion video
+1
+arXiv:2611.41540v1  [cs.CV]  30 Nov 2026
+
+
+as sparse voxels, where changes across states reveal mov-
+able parts and joints, and then decodes detailed textured
+meshes. With RealMobility, we build RealMobility-117K,
+117,130 articulated assets from 89 everyday categories, the
+largest human-verified articulated object dataset to date,
+with structural, semantic, and physical property annota-
+tions.
+Experiments show that RealMobility outperforms
+single-image articulated generation methods on ACD-135
+across all metrics and receives 76.9% and 79.7% of the
+votes for input fidelity and texture quality in a user study.
+Particulate trained on about 10K of our assets reaches a
+rest-state gIoU of 0.452 on ACD-135, higher than 0.295 and
+0.171 when trained on PartNet-Mobility and Articraft-10K.
+1. Introduction
+Articulated objects are common in everyday environments
+and are important for games, virtual reality, and robotic in-
+teraction. These applications require assets not only to have
+correct motion structures, but also to look like real objects:
+immersive virtual environments rely on realistic geometry
+and textures, and robot models trained in simulation also
+need realistic object appearance to reduce the visual gap be-
+tween simulation and the real world [13, 35].
+However, existing construction approaches struggle to
+achieve both realism and scale.
+Manually modeling ar-
+ticulated assets [12, 13, 42] is costly and hard to scale.
+Learning-based 3D generation methods [19, 25–27] au-
+tomatically generate articulated assets by learning object
+shapes, appearances, and part relationships, but they are
+limited by scarce articulated training data and generalize
+poorly to unseen objects. Recently, Articraft [48] and USD-
+Craft [45] use agents to automatically write modeling pro-
+grams, greatly improving scalability. However, procedural
+modeling struggles to reproduce the rich textures and fine
+local structures of real objects, so the resulting assets still
+have limited visual realism. This leads to our central ques-
+tion: how can we build visually realistic articulated assets
+at scale while keeping their motion structures reliable?
+Our key insight is that pretrained 3D generators can al-
+ready produce detailed geometry and rich textures [10, 43,
+46], while video generators contain rich world knowledge
+and can show how articulated parts move [37, 44]. A natu-
+ral idea is to combine the two: by connecting motion with
+geometry, we can turn motion cues in videos into 3D parts
+and joint structures, making assets movable while preserv-
+ing their geometric and texture details.
+To this end, we propose RealMobility, a training-free
+framework for articulated asset generation. Given an im-
+age, RealMobility first generates a video of part motion and
+uses a pixel-aligned 3D generator [10] to establish corre-
+spondences between keyframes and sparse voxels. We then
+identify movable parts from geometric changes across states
+and map tracking correspondences from the video [15, 16]
+to the 3D positions of these parts to estimate joint parame-
+ters. Based on this structure, we design a rule-based algo-
+rithm to complete missing interior part structures. Finally,
+the sparse voxels are decoded into detailed textured meshes,
+producing articulated assets with both visual realism and
+movability.
+Using
+RealMobility,
+we
+build
+RealMobility-117K
+(Fig. 1), a more visually realistic articulated object dataset
+with 117,130 objects from 89 everyday categories. We man-
+ually inspect every object in RealMobility-117K to ensure
+that it has a correct motion structure as well as detailed ge-
+ometry and textures.
+To support downstream learning and simulation, we fur-
+ther provide two types of annotations for each object: struc-
+tural and semantic annotations, and physical property an-
+notations. Structural and semantic annotations include the
+motion structure, part names, and part function descriptions.
+Physical property annotations include the real-world scale
+of the object, the material, mass, and friction and restitution
+coefficients of each part, and the damping and friction of
+each joint. Based on these annotations, we build collision
+geometry for each part, compute centers of mass and iner-
+tia, and provide conversion tools for one-click import into
+mainstream simulators such as MuJoCo [36], Genesis [8],
+SAPIEN [42], and Isaac Sim [32]. As shown in Table 1,
+RealMobility-117K is the largest articulated object dataset
+in which every object is verified by humans, and the only
+one that provides all of these annotations.
+We conduct extensive experiments on both the method
+and the dataset.
+For the method, RealMobility outper-
+forms all eight single-image articulated generation meth-
+ods on ACD-135 [11]. In a user study covering 25 cate-
+gories, assets generated by RealMobility are preferred over
+those of two agent-based modeling methods in 76.9% of
+votes for input fidelity and 79.7% for texture realism. For
+the dataset, we use Particulate [23] as the model and com-
+pare different sources of training data. At the same training
+scale as Articraft-10K, the model trained on RealMobility-
+117K achieves a rest-state gIoU of 0.452 on ACD-135, sub-
+stantially higher than 0.171 with Articraft-10K and 0.295
+with PartNet-Mobility. This shows that RealMobility-117K
+provides more effective supervision for learning articulated
+structures. We also demonstrate the use of RealMobility-
+117K in robot simulation.
+Our main contributions are as follows:
+• We propose RealMobility, which turns motion cues in
+videos into 3D parts and joint structures and generates
+visually realistic articulated assets without training.
+• We build RealMobility-117K, a visually realistic articu-
+lated asset dataset with 117,130 objects, providing rich
+textures, detailed geometry, human-verified motion struc-
+tures, and rich semantic and physical property annota-
+2
+
+
+Structure & semantics
+Physical properties
+Dataset
+Geometry
+source
+Human
+verified
+Joints
+Part
+names
+Function
+text
+Metric
+scale
+Material
+Mass
+Friction
+Joint
+damping
+Collision
+geometry
+#Objects
+#Cat.
+PartNet-Mobility [42]
+Manual modeling
+✓
+✓
+✓
+×
+×
+×
+×
+×
+×
+×
+2,346
+46
+ArtVIP [13]
+Manual modeling
+✓
+✓
+✓
+×
+✓
+×
+△
+△
+✓
+△
+992
+37
+PhysX-Mobility [3]
+Manual modeling
+✓
+✓
+✓
+✓
+✓
+✓
+✓
+×
+×
+×
+2,024
+47
+Artiverse [12]
+Manual modeling
+✓
+✓
+✓
+×
+✓
+✓
+✓
+×
+×
+△
+5,402
+88
+Infinigen-Articulated [14]
+Procedural
+×
+✓
+✓
+×
+✓
+×
+✓
+✓
+✓
+✓
+8,226
+17
+Articraft-10K [48]
+Procedural
+✓
+✓
+✓
+×
+✓
+×
+△
+×
+△
+×
+10,018
+245
+USDCraft-10K [45]
+Procedural
+×
+✓
+✓
+×
+✓
+✓
+✓
+✓
+✓
+✓
+10,000
+500+
+RFW-A-400K [29]
+Procedural
+×
+✓
+✓
+✓
+✓
+✓
+✓
+✓
+△
+×
+402,410
+531
+RealMobility-117K (ours)
+3D generation
+✓
+✓
+✓
+✓
+✓
+✓
+✓
+✓
+✓
+✓
+117,130
+89
+Table 1. Comparison with existing articulated object datasets. Procedural: rule-based generators or LLM-written modeling programs.
+Human verified: every asset is modeled, annotated, or inspected by humans. Function text: per-part function description. Material: per-
+part material category. Mass: per-part mass or density. Friction: surface friction. Collision geometry: simplified colliders (convex pieces
+or primitives), not the visual mesh. #Objects follow each paper, or the public release when no exact count is given. △: only a subset of
+assets. RealMobility-117K is the largest human-verified dataset and the only one with all annotations.
+tions.
+• We conduct experiments showing that RealMobility out-
+performs single-image articulated generation methods in
+motion structure recovery and agent-based methods in vi-
+sual quality, and that RealMobility-117K provides more
+effective supervision for articulation learning than exist-
+ing datasets and can be used in robot simulation.
+Our code and data are available at https://github.
+com/yypxyypx/RealMobility-117K.
+2. Related Work
+Articulated asset construction.
+Constructing articulated
+assets requires obtaining both part geometry and motion
+relationships. Learning-based methods learn this connec-
+tion from existing articulated data and generate parts and
+joints from inputs such as images [3, 4, 6, 19, 20, 25–
+27, 40, 41, 47]. For example, SINGAPO [26] first predicts
+a part connectivity graph and then retrieves part geometry,
+and PAct [27] generates part geometry with a 3D generator.
+However, limited by scarce articulated training data, these
+methods generalize poorly to unseen objects. Articraft [48]
+and related methods [17, 29, 30, 45] instead use agents to
+write modeling programs that explicitly define geometry,
+parts, and joints, which makes the motion structure easy to
+control and check. However, programmatic representations
+struggle to reproduce rich textures and fine local structures.
+RealMobility does not rely on articulated training data: it
+obtains geometry and appearance from pretrained 3D gen-
+erators and recovers parts and joints from generated videos,
+combining visual realism with movability.
+Articulated object datasets.
+Different construction ap-
+proaches have produced articulated datasets that dif-
+fer in scale, visual quality, and annotations.
+PartNet-
+Mobility [42], Shape2Motion [38], and GAPartNet [9]
+provide widely used part and motion annotations, while
+ArtVIP [13] and Artiverse [12] further focus on visual qual-
+ity, interior structures, or physical properties, extending the
+use of these assets in fine-grained understanding and in-
+teraction tasks. With the development of automatic con-
+struction methods [24], datasets such as Articraft-10K [48],
+USDCraft-10K [45], and RFW-A [29] have further ex-
+panded the scale of available articulated assets. However,
+manually curated and annotated datasets are hard to keep
+scaling, while large procedurally constructed collections
+still lack rich textures and local geometric details, which
+limits their visual realism. RealMobility-117K uses gener-
+ative priors to provide richer textures and finer local geom-
+etry, improving the visual realism of articulated assets. It is
+the largest articulated object dataset in which every object is
+verified by humans, and it provides structural, semantic, and
+physical property annotations to support articulation learn-
+ing and robot simulation.
+Articulation recovery from generative priors.
+Pre-
+trained video and 3D generative models provide motion and
+appearance priors for constructing articulated assets [21,
+22]. DreamArt [28] combines generated videos with differ-
+entiable rendering optimization to recover motion structure,
+Rest2Art [18] associates 3D anchors on a rest-state mesh
+with video tracks to estimate joints, and FreeArt3D [5]
+jointly optimizes geometry and motion parameters through
+score distillation. In contrast, RealMobility uses the pixel–
+geometry correspondences provided by CUPID [10] to lift
+part motion from generated videos directly into its sparse
+voxels, recovers parts and joints there, and then decodes
+3
+
+
+Image Input
+VLM
+VLM Output:
+Object:
+Movable Part:
+Joint Type:
+Motion State:
+Motion range:
+Video Prompt:
+storage box
+top lid
+revolute
+closed
+0-90
+......
+Video Generator
+......
+Extracted keyframes
+CUPID (step 1)
+Sparse Voxels
+(1) 
+UV Maps
+(2) 
+Video Tracking
+(3) 
+CUPID (step 2)
+（1）Base Alignment via UV Maps
+（2）Cross-state Voting
+（3）Axis fitting via tracking
+（1）Base Alignment via UV Maps：
+（2）Cross-state Voting （for every voxel x）：
+（3）Axis fitting via tracking：
+Same UV coordinates 
+Voxel pairs via UV maps
+base overlaps ✔  lid ❌
+UV
+RANSAC
+Aligned voxels
+Segmented Parts
+Fitted Joint Axis
+Articulated Asset
+Video motion
+（from tracking）
+UV
+lifting to 
+voxel space
+Fitted Joint Axis
+query
+x1
+x2
+x1
+x2
+side view
+state 0
+x1✓x2 ✗
+state 2
+state 5
+···
+Any voxel within εv of x in the other states?
+vote
+x1 (vote: 5/5)
+is base part
+x2 (vote: 0/5)
+is moving part
+x1✓
+x2 ✗
+x1✓x2 ✗
+state 1
+Figure 2. Overview of RealMobility. A VLM recognizes the joints and prompts a video generator. CUPID reconstructs the keyframes as
+sparse voxels with UV maps, which are (1) aligned via UV maps, (2) segmented by cross-state voting, and (3) used to fit joint axes from
+video tracking. The second step of CUPID then decodes the articulated asset.
+the completed structure into a detailed asset, so that struc-
+ture recovery and detail generation are performed in a single
+pipeline.
+3. RealMobility: Articulated Asset Generation
+RealMobility takes a single object image as input and gen-
+erates an articulated asset in three steps (Fig. 2): joint recog-
+nition and motion video generation (Sec. 3.1), part segmen-
+tation and axis fitting (Sec. 3.2), and interior completion and
+detailed asset generation (Sec. 3.3).
+3.1. Joint Recognition and Motion Generation
+Recognizing joints and generating motion.
+We consider
+three joint types: revolute, prismatic, and free. Given an
+input image I, a vision-language model (VLM) identifies
+all joints of the object with a recognition prompt Prec:
+A = VLM(I, Prec) = {(ℓk, jk, sk, rk)}M
+k=1,
+(1)
+where, for the k-th of M joints, ℓk describes the name and
+location of its part, jk is the joint type, sk ∈{closed, open}
+is the initial state, and rk is the motion range (e.g., 0–90◦).
+The motion range is directly used as the open limit of the
+joint, and the other cues decide which parts move and how;
+3D joint parameters such as the axis are estimated by the
+later geometric steps.
+We group the joints by type and generate one motion
+video per group with a pretrained video model, MiniMax
+H3 [31]. The groups are processed as chained stages: the
+last frame of one stage is the input image of the next. If a
+joint is initially closed, the video shows it opening; if it is
+initially open, the video shows it closing. The prompt keeps
+the camera, the base (the static part of the object), and non-
+target parts still, so that changes in each video come only
+from the target joints of the stage.
+Selecting keyframes.
+Generated motion often pauses or
+changes speed, so we sample frames by motion progress in-
+stead of time. CoWTracker [16] estimates the overall pixel
+displacement between adjacent frames, whose normalized
+cumulative sum gives the motion progress of each frame;
+we take six evenly spaced progress values in [0, 1] and use
+the first frames that reach them as keyframes.
+3.2. Part Segmentation and Axis Fitting
+Per-state
+voxel
+reconstruction.
+We
+order
+the
+six
+keyframes of a stage by openness and denote them as states
+0 to 5, where state 0 is closed and state 5 is the most open;
+for videos with closing motion, the order is reversed. Each
+state is reconstructed by the first step of the pixel-aligned
+3D generator CUPID [10] into a sparse voxel set Vt, in
+which each voxel x carries its UV coordinate πt(x) on the
+image of state t. The following steps operate in voxel space
+within each stage, and their results are finally merged onto
+a reference state.
+Base alignment via UV maps.
+Independently recon-
+structed voxel sets differ in scale, position, and orientation.
+We align all states of a stage to state 0, so that the base
+coincides across states while movable parts lie at differ-
+ent positions. Since the camera and base stay still in the
+video, the same UV coordinate on the base corresponds to
+the same surface point in every state. We therefore sample
+a set of UV coordinates U, take the voxels xt(u) ∈Vt and
+x0(u) ∈V0 with UV coordinate u as correspondences, and
+use RANSAC [7] to find the similarity transform T(x) =
+sRx + b that aligns the most of them:
+T ⋆
+t = arg max
+T
+X
+u∈U
+I[∥T(xt(u)) −x0(u)∥2 < εa] ,
+(2)
+4
+
+
+where I[·] is the indicator function. Under the strict thresh-
+old εa, correspondences on movable parts or occluded re-
+gions are not counted, so T ⋆
+t is determined by the base. We
+denote the aligned voxels as eVt = T ⋆
+t (Vt) and discard states
+with too few aligned correspondences.
+Cross-state voting and part segmentation.
+After align-
+ment, base voxels appear at the same position in most states,
+whereas voxels of movable parts do not. For each valid state
+t and each voxel x ∈eVt, we count the other states that have
+a voxel nearby:
+ct(x) =
+X
+t′∈S
+t′̸=t
+I
+h
+d(x, eVt′) < εv
+i
+,
+(3)
+where S is the set of valid states and d is the distance to
+the nearest voxel. Voxels with fewer than η votes become
+movable-part candidates.
+We cluster the candidates and
+keep the n largest clusters as movable parts, where n is the
+number of joints in the stage given by the VLM; the remain-
+ing voxels belong to the base. When n > 1, clusters are
+matched one-to-one across states by their contact locations
+with the base, which stay nearly fixed during motion.
+Axis fitting.
+For revolute joints, CoWTracker provides
+the UV coordinates of tracked surface points p in each
+keyframe, and looking them up within the segmented part
+gives their aligned 3D positions xp
+t . Since the rotation axis
+is shared by all states while the angle varies, we solve
+min
+a,c,{θtt′}
+X
+t,t′
+X
+p
+∥R(a, θtt′)(xp
+t −c) + c −xp
+t′∥2
+2 ,
+(4)
+where a is the axis direction, c is a point on the axis, θtt′
+is the rotation angle between states t and t′, and unreliable
+tracks are removed beforehand. For flat parts such as door
+panels, the axis can also be obtained more cheaply as the
+common intersection of the part planes across states; the
+system chooses between the two ways automatically to sup-
+port large-scale construction (details in Appendix A.3). Af-
+ter obtaining the axis, we use the fitted angle between states
+5 and 0 to rotate the part back to state 0, which defines the
+zero (closed) position of the joint, and take the motion range
+rk from the VLM as the open limit. For prismatic joints,
+the sliding direction follows the part displacement between
+states 0 and 5, the zero position is the closed position, and
+the travel is set by a fixed pull-out ratio of the drawer length
+after interior completion (Sec. 3.3). For free parts, we only
+record the parent part and put the part back at its closed po-
+sition; free parts have no motion axis or motion range.
+Merging onto the reference state.
+The final asset is gen-
+erated in a reference state, namely state 5 of the last stage,
+where inner surfaces and cavities are most exposed and free
+parts are lifted off. For mixed-joint objects with multi-stage
+motion videos, we align all stages to the reference state and
+label its voxels by voting stage by stage in reverse order,
+starting from the last stage; voxels that are already labeled
+do not take part in later votes. Since the stages are chained,
+parts moved in earlier stages remain at their moved posi-
+tions in the reference state and are still identified. The joint
+parameters of all stages are transformed into the reference
+state accordingly.
+3.3. Interior Completion and Asset Generation
+Completing interior structures.
+Although drawers in
+the reference state are pulled out, the generated result often
+contains only the front panel and incomplete side, bottom,
+and back panels; the inside of the base is also often filled
+with solid voxels, leaving no space for the drawer to slide
+in, so decoding it directly would give drawers that cannot
+open or close properly. We therefore complete the draw-
+ers with rules in voxel space: taking the front panel as the
+cross-section, we complete the drawer box inward along the
+sliding direction up to 0.95 of the base depth and carve the
+corresponding cavity in the base.
+Generating detailed geometry and textures.
+Condi-
+tioned on the keyframe image of the reference state, the
+second step of CUPID generates sparse latent features for
+the whole object at the completed voxels, which are split
+by part labels and decoded into textured meshes. Sharing
+one set of latent features keeps the details consistent and
+the seams aligned, while each part remains a separate mesh
+driven by its joint parameters.
+4. RealMobility-117K: Dataset Building
+We build RealMobility-117K in two stages (Fig. 3): turn-
+ing 509,672 web images into 117,130 human-verified ar-
+ticulated assets, and adding sim-ready annotations to each
+asset.
+Reference image preparation.
+We collect 509,672 ob-
+ject images from the public internet. These images often
+contain cluttered backgrounds, multiple objects, or incom-
+plete views, so we first filter them with a vision-language
+model (VLM), Qwen [1], keeping images with a clear cat-
+egory, an identifiable target object, and movable parts. For
+each kept image, the VLM extracts a description of the ob-
+ject’s shape and appearance and rewrites it into a genera-
+tion prompt, and FLUX [2] then regenerates an image with
+a clean background and a complete object. The VLM then
+filters and re-classifies the regenerated images, checking the
+category, structural completeness, and visual quality, which
+yields 198,453 reference images.
+5
+
+
+VLM
+filtering
+Image
+regeneration
+VLM re-filtering
+& re-classification
+RealMobility
+(Our Method)
+Human
+inspection
+Web images  (509,672)
+Regenerated
+Reference images  (198,453)
+Verified assets
+(117,130)
+vintage trunk
+Physical
+estimation
+Two-round physics check
+(1) Per asset
+rules · material priors ·
+hull-based mass bounds
+(2) Per category
+robust z-score of
+size · mass · density
+Object:
+Classical hinged chest
+Trunk Lid:
+hardwood · 1.5 kg · μ 0.55
+Trunk Body: hardwood · 6.5 kg · μ 0.55
+Hinge:
+damping 0.25 · friction 0.12
+Function:
+"Top cover that swings open to access the interior"
+visual mesh + collision mesh  →  MuJoCo · SAPIEN · Genesis · Isaac Sim
+···
+···
+Sim-Ready Annotation
+Figure 3. Construction of RealMobility-117K. Web images are filtered and regenerated into clean reference images, from which Real-
+Mobility generates assets that are manually inspected. A VLM then estimates physical properties, which pass two rounds of checks to form
+sim-ready annotations. Numbers are the counts kept at each step.
+Asset generation and human inspection.
+We feed the
+reference images into RealMobility to generate articulated
+assets and manually inspect every asset.
+The inspection
+covers three aspects: the motion structure, including part
+segmentation, the position and direction of joint axes, and
+whether the opening and closing are plausible; the overall
+geometry, including overall proportions, the quality of in-
+terior structures, floating fragments, and residual geometry
+on the back of the object; and the textures, including their
+completeness and visual quality. Assets with defects in ge-
+ometry, interior structures, or textures are discarded rather
+than repaired, leaving 117,130 verified assets. Manual edits
+are limited to refining joint parameters, namely the axes and
+part segmentation of revolute joints and the closed positions
+of movable parts (Appendix E.1).
+Structural and semantic annotations.
+The motion struc-
+ture is generated by RealMobility and checked during hu-
+man inspection, where the joint parameters are refined as
+described above when needed. It records the connections
+between parts, the type of each joint, and the axis and mo-
+tion range of each revolute or prismatic joint. On top of
+this, GPT-6 Astra [34] generates part names and function
+descriptions from rendered images of the asset; for exam-
+ple, the lid in Fig. 3 is described as “top cover that swings
+open to access the interior.”
+Physical property annotations.
+The physical properties
+include the real-world scale of the object, the material,
+mass, friction coefficient, and restitution coefficient of each
+part, and the damping and friction of each joint. GPT-6 As-
+tra estimates them from multi-view renderings of the whole
+object and renderings that highlight each part. The esti-
+mates must pass two rounds of checks: per-asset checks
+based on rules, material priors, and convex-hull-based mass
+bounds, and per-category checks that compute robust z-
+scores of size, mass, and density within each category to
+find outliers. Assets that fail the checks are sent back to
+GPT-6 Astra with the specific reasons for re-estimation.
+Based on the verified properties, we build collision geom-
+etry for each part with CoACD [39] convex decomposition
+and compute centers of mass and inertia from the masses.
+We also provide conversion tools that import the visual and
+collision meshes into mainstream simulators such as Mu-
+JoCo, SAPIEN, Genesis, and Isaac Sim with one click.
+Dataset statistics.
+RealMobility-117K contains 117,130
+articulated assets from 89 common everyday categories,
+covering furniture, household appliances, containers, and
+more. The dataset contains 216,508 joints, including 72,290
+revolute joints (33.4%), 125,007 prismatic joints (57.7%),
+and 19,211 free joints (8.9%). The full category list and
+per-category counts, as well as more details on dataset con-
+struction, human inspection, and physical property estima-
+tion, are provided in Appendices B and E.
+5. Evaluating RealMobility
+We first evaluate RealMobility and focus on two questions:
+(1) compared with existing single-image articulated genera-
+tion methods, can RealMobility generate more accurate part
+structures, geometry, and motion? (2) compared with agent-
+based modeling methods, can RealMobility generate assets
+that are more faithful to the input and have more realistic
+textures while keeping the motion correct? All results of
+RealMobility in this section are generated fully automati-
+cally, without any human involvement.
+5.1. Motion Structure Recovery
+Experiment details.
+We evaluate on ACD-135 [11] us-
+ing the test split and evaluation protocol of SINGAPO [26],
+6
+
+
+Table 2. Articulated asset generation on ACD-135 under the SIN-
+GAPO protocol. Lower is better for all metrics. The best result in
+each column is in bold and the second best is underlined.
+Reconstruction quality ↓
+Collision
+Method
+RS-dgIoU
+AS-dgIoU
+RS-dcDist
+AS-dcDist
+AOR ↓
+URDF-Anything+
+0.622
+0.626
+0.143
+0.197
+0.1940
+PAct
+0.632
+0.640
+0.093
+0.129
+0.0516
+MonoArt
+0.644
+0.648
+0.168
+0.225
+0.3667
+SINGAPO
+0.671
+0.674
+0.101
+0.124
+0.0129
+Articulate-Anything
+0.876
+0.883
+0.157
+0.190
+0.0118
+PWM-ArtGen
+1.095
+1.091
+0.266
+0.253
+0.0929
+PhysX-Omni
+1.119
+1.125
+0.204
+0.253
+0.0082
+PhysX-Anything
+1.255
+1.256
+0.238
+0.279
+0.0077
+RealMobility (ours)
+0.517
+0.525
+0.060
+0.072
+0.0041
+and reproduce eight single-image articulated generation
+methods under the same setting as baselines:
+URDF-
+Anything+ [41], PAct [27], MonoArt [20], SINGAPO [26],
+Articulate-Anything [17],
+PWM-ArtGen [47],
+PhysX-
+Omni [4], and PhysX-Anything [3]. All baselines are run
+with their official code. For fairness, all methods that use
+a general-purpose vision-language model, including Real-
+Mobility, use GPT-6 Astra [34]. The metrics are dgIoU and
+dcDist in the rest state (RS) and articulated states (AS), to-
+gether with AOR, which measures interpenetration between
+parts; lower is better for all metrics.
+Results.
+As shown in Table 2, RealMobility achieves the
+best results on all five metrics. On dgIoU, which reflects
+part structure, RealMobility reaches an RS-dgIoU of 0.517,
+about 17% lower than the second-best method. For geo-
+metric accuracy, its RS-dcDist is 0.060, about 35% lower
+than the second-best method. The AS-dcDist grows with er-
+rors in joint axes and motion ranges. RealMobility achieves
+an AS-dcDist of 0.072, about 42% lower than the second-
+best method, and this margin is larger than in the rest state,
+indicating more accurate joint estimation. Meanwhile, its
+AOR is only 0.0041, showing almost no interpenetration
+between parts. Qualitative results, analysis, and ablations
+of the key components of RealMobility are provided in Ap-
+pendices C.1 and D.2.
+5.2. Visual Fidelity
+Experiment details.
+This experiment evaluates whether
+RealMobility achieves higher fidelity than agent-based
+modeling methods while keeping a reliable motion struc-
+ture.
+Through a user study, we compare RealMobility
+with two agent-based modeling methods: GPT-6 Astra +
+Codex [33] and GPT-6 Astra + Articraft [48]. The study
+covers 25 everyday categories from real life with five sam-
+ples per category, and all three methods take the same ref-
+erence image as input. We invite 30 participants; each re-
+ceives one randomly drawn sample from every category, for
+Table 3. User study on 125 objects from 25 categories (%). Mo-
+tion correctness is the fraction of assets judged to move correctly;
+fidelity and texture are the shares of votes each method receives.
+The best result in each column is in bold and the second best is
+underlined.
+Motion
+Visual preference ↑
+Method
+Correct ↑
+Fidelity
+Texture
+GPT-6 Astra + Codex
+87.7
+4.8
+4.8
+GPT-6 Astra + Articraft
+88.8
+18.3
+15.5
+RealMobility (ours)
+86.1
+76.9
+79.7
+Input Image
+Articraft-Astra
+Codex-Astra
+Ours (closed)
+Ours (open)
+Figure 4. Qualitative comparison with agent-based modeling on
+user-study samples. Agent-based methods produce simplified ge-
+ometry with plain colors, whereas RealMobility preserves the
+shape and texture of the input image.
+25 questions in total. Participants view the anonymized re-
+sults of the three methods in an interactive 3D viewer and
+evaluate them in three aspects. Motion correctness is judged
+for each result independently: a result is correct only if the
+number and types of joints and the positions and directions
+of the axes are all correct, and the parts are accurately seg-
+mented.
+Input fidelity and texture quality are three-way
+choices: for the former, participants select the result most
+similar to the reference image; for the latter, they ignore the
+reference image and select the result with the best-looking
+textures. More experiment details and results are provided
+in Appendix C.2.
+Results.
+As shown in Table 3, RealMobility reaches
+86.1% motion correctness, within 3 percentage points of
+the agent-based methods at 88.8% and 87.7%. For input fi-
+delity and texture quality, RealMobility receives 76.9% and
+79.7% of the votes, versus 18.3% and 15.5% for Articraft
+and 4.8% each for Codex. RealMobility thus comes close
+to agent-based methods in motion correctness while leading
+by a large margin in fidelity and texture quality. Qualitative
+examples are shown in Fig. 4.
+7
+
+
+Articraft-10K
+PartNet-Mobility
+RealMobility-117K
+GT
+Figure 5. Qualitative results of Particulate on ACD-135 trained
+with different data. All joints are opened to the upper limit of their
+predicted ranges. Predicted parts take the color of the ground-
+truth part they are matched to, and yellow lines mark the predicted
+rotation axes and sliding directions.
+6. Evaluating RealMobility-117K
+In this section, we further evaluate RealMobility-117K with
+two questions: (1) as training data, can RealMobility-117K
+provide more effective supervision for articulation learning
+than existing datasets? (2) can its assets and annotations be
+used for robot interaction in simulation?
+6.1. Articulation Learning
+Experiment details.
+We use Particulate [23] as the
+downstream model to evaluate the training value of
+RealMobility-117K. We compare three groups of training
+data: all 2,087 PartNet-Mobility [42] assets in the official
+training list of Particulate, all 9,854 eligible assets from
+Articraft-10K [48], and the same number of 9,854 assets
+sampled from RealMobility-117K. For sampling, each cate-
+gory receives a quota proportional to its share in the dataset,
+and assets are drawn randomly within each category. Only
+the training data differ across the three groups; the model
+architecture, hyperparameters, and training steps are identi-
+cal. We also test on ACD-135 with the official evaluation
+code of Particulate. The metrics are gIoU, mIoU, and PC in
+the rest state, and gIoU, PC, and OC in the open state.
+Results.
+As shown in Table 4, the model trained on
+RealMobility-117K achieves the best results on all six met-
+rics. For part structure, its rest-state gIoU reaches 0.452,
+2.6 times that of Articraft-10K (0.171) and 53% higher than
+that of PartNet-Mobility (0.295). Its mIoU is 0.578, higher
+than 0.464 for PartNet-Mobility and 0.390 for Articraft-
+10K, and its rest-state PC is 0.071, 35% lower than that of
+PartNet-Mobility (0.109). The open-state PC and OC reflect
+whether parts are placed correctly after motion. Training
+Table 4. Particulate results on ACD-135 with different training
+data. Our training set matches Articraft-10K in size. The best
+result in each column is in bold and the second best is underlined.
+Rest state
+Open state
+Training data
+gIoU ↑
+PC ↓
+mIoU ↑
+gIoU ↑
+PC ↓
+OC ↓
+PartNet-Mobility
+0.295
+0.109
+0.464
+0.282
+0.166
+0.0071
+Articraft-10K
+0.171
+0.130
+0.390
+0.164
+0.199
+0.0076
+RealMobility-117K
+0.452
+0.071
+0.578
+0.439
+0.143
+0.0059
+Drawer
+(MuJoCo)
+Door
+(SAPIEN)
+Lid
+(Genesis)
+Figure 6.
+Robot interaction with RealMobility-117K assets in
+three simulators.
+on RealMobility-117K reduces the open-state PC to 0.143,
+14% and 28% lower than PartNet-Mobility and Articraft-
+10K, and the OC to 0.0059, 17% and 22% lower, respec-
+tively. This indicates that the model learns not only more
+accurate part segmentation but also more accurate part mo-
+tion. Notably, among the 16 categories of ACD-135, the
+model trained on RealMobility-117K achieves the highest
+rest-state and open-state gIoU in 14 of them. This shows
+that the gain does not come from a few categories but holds
+for most everyday objects, reflecting the broad category and
+structure coverage of the dataset; full per-category metrics
+are provided in Appendix C.3. Qualitative results are shown
+in Fig. 5. These results show that RealMobility-117K pro-
+vides more effective supervision for articulation learning
+than existing datasets.
+6.2. Robot Simulation
+We export assets to URDF and MJCF with our conversion
+tools and load them into MuJoCo, SAPIEN, and Genesis.
+For each asset, we plan a target trajectory for one movable
+part and use inverse kinematics to drive a Franka arm that
+grasps the handle and operates the part, holding it by fric-
+tion alone. As shown in Fig. 6, the arm pulls out a drawer
+in MuJoCo, opens a wardrobe door in SAPIEN, and lifts a
+8
+
+
+teapot lid in Genesis, and all three types of movable parts
+are operated successfully. These examples demonstrate the
+usability of RealMobility-117K in robot simulation.
+7. Conclusion
+We present RealMobility, a training-free framework that
+uses a pixel-aligned 3D generator to turn motion in
+generated videos into part and joint structures while
+keeping detailed geometry and textures.
+Using it, we
+build RealMobility-117K, which contains 117,130 human-
+verified articulated assets with structural, semantic, and
+physical property annotations.
+Experiments show that
+RealMobility outperforms single-image articulated genera-
+tion methods in motion structure recovery and agent-based
+methods in visual quality, and that RealMobility-117K pro-
+vides more effective supervision for articulation learning
+than existing datasets and is usable in robot simulation.
+Acknowledgments
+This work is supported by the Shenzhen Loop Area Institute
+under grant FPF10120260001.
+References
+[1] Shuai Bai, Yuxuan Cai, Ruizhe Chen, Keqin Chen, Xionghui
+Chen, Zesen Cheng, Lianghao Deng, Wei Ding, Chang Gao,
+Chunjiang Ge, Wenbin Ge, Zhifang Guo, Qidong Huang,
+Jie Huang, Fei Huang, Binyuan Hui, Shutong Jiang, Zhao-
+hai Li, Mingsheng Li, Mei Li, Kaixin Li, Zicheng Lin, Jun-
+yang Lin, Xuejing Liu, Jiawei Liu, Chenglong Liu, Yang Liu,
+Dayiheng Liu, Shixuan Liu, Dunjie Lu, Ruilin Luo, Chenxu
+Lv, Rui Men, Lingchen Meng, Xuancheng Ren, Xingzhang
+Ren, Sibo Song, Yuchong Sun, Jun Tang, Jianhong Tu, Jian-
+qiang Wan, Peng Wang, Pengfei Wang, Qiuyue Wang, Yux-
+uan Wang, Tianbao Xie, Yiheng Xu, Haiyang Xu, Jin Xu,
+Zhibo Yang, Mingkun Yang, Jianxin Yang, An Yang, Bowen
+Yu, Fei Zhang, Hang Zhang, Xi Zhang, Bo Zheng, Humen
+Zhong, Jingren Zhou, Fan Zhou, Jing Zhou, Yuanzhi Zhu,
+and Ke Zhu. Qwen3-VL Technical Report. arXiv preprint
+arXiv:2511.21631, 2025. 5
+[2] Black Forest Labs.
+FLUX.
+https://github.com/
+black-forest-labs/flux, 2024. 5, 15
+[3] Ziang Cao, Fangzhou Hong, Zhaoxi Chen, Liang Pan, and
+Ziwei Liu. PhysX-Anything: Simulation-Ready Physical 3D
+Assets from Single Image. arXiv preprint arXiv:2511.13648,
+2025. 3, 7, 16
+[4] Ziang Cao, Yinghao Liu, Haitian Li, Runmao Yao, Fangzhou
+Hong, Zhaoxi Chen, Liang Pan, and Ziwei Liu.
+PhysX-
+Omni: Unified Simulation-Ready Physical 3D Generation
+for Rigid, Deformable, and Articulated Objects.
+arXiv
+preprint arXiv:2605.21572, 2026. 3, 7, 16
+[5] Chuhao Chen, Isabella Liu, Xinyue Wei, Hao Su, and
+Minghua Liu.
+FreeArt3D: Training-Free Articulated Ob-
+ject Generation using 3D Diffusion.
+arXiv preprint
+arXiv:2510.25765, 2025. 3, 18, 19
+[6] Zoey Chen, Aaron Walsman, Marius Memmel, Kaichun Mo,
+Alex Fang, Karthikeya Vemuri, Alan Wu, Dieter Fox, and
+Abhishek Gupta. URDFormer: A Pipeline for Constructing
+Articulated Simulation Environments from Real-World Im-
+ages. In RSS, 2024. 3
+[7] Martin A. Fischler and Robert C. Bolles. Random Sample
+Consensus: A Paradigm for Model Fitting with Applications
+to Image Analysis and Automated Cartography. Communi-
+cations of the ACM, 24(6):381–395, 1981. 4
+[8] Genesis Authors.
+Genesis: A Generative and Universal
+Physics Engine for Robotics and Beyond.
+https://
+github.com/Genesis- Embodied- AI/Genesis,
+2024. 2, 23
+[9] Haoran Geng, Helin Xu, Chengyang Zhao, Chao Xu, Li Yi,
+Siyuan Huang, and He Wang. GAPartNet: Cross-Category
+Domain-Generalizable Object Perception and Manipulation
+via Generalizable and Actionable Parts. In CVPR, 2023. 3
+[10] Binbin Huang, Haobin Duan, Yiqun Zhao, Zibo Zhao, Yi
+Ma, and Shenghua Gao.
+CUPID: Generative 3D Recon-
+struction via Joint Object and Pose Modeling. arXiv preprint
+arXiv:2510.20776, 2025. 2, 3, 4, 12
+[11] Denys Iliash, Hanxiao Jiang, Yiming Zhang, Manolis Savva,
+and Angel X. Chang. S2O: Static to Openable Enhancement
+for Articulated 3D Objects. In WACV, 2026. 2, 6, 18
+[12] Denys Iliash, Jiayi Liu, Egor Fokin, Qirui Wu, Ali Mahdavi-
+Amiri, Manolis Savva, and Angel X. Chang.
+Artiverse:
+A Diverse and Physically Grounded Dataset for Articulated
+Objects. In CVPR, 2026. 2, 3
+[13] Zhao Jin, Zhengping Che, Tao Li, Zhen Zhao, Kun Wu,
+Yuheng Zhang, Yinuo Zhao, Zehui Liu, Qiang Zhang, Xi-
+aozhu Ju, Jing Tian, Yousong Xue, and Jian Tang. ArtVIP:
+Articulated Digital Assets of Visual Realism, Modular Inter-
+action, and Physical Fidelity for Robot Learning. In ICLR,
+2026. 2, 3
+[14] Abhishek Joshi, Beining Han, Jack Nugent, Max Gonzalez
+Saez-Diez, Yiming Zuo, Jonathan Liu, Hongyu Wen, Stama-
+tis Alexandropoulos, Karhan Kayan, Anna Calveri, Tao Sun,
+Gaowen Liu, Yi Shao, Alexander Raistrick, and Jia Deng.
+Procedural Generation of Articulated Simulation-Ready As-
+sets. arXiv preprint arXiv:2505.10755, 2025. 3
+[15] Nikita Karaev, Ignacio Rocco, Benjamin Graham, Natalia
+Neverova, Andrea Vedaldi, and Christian Rupprecht. Co-
+Tracker: It is Better to Track Together. In ECCV, 2024. 2
+[16] Zihang Lai, Eldar Insafutdinov, Edgar Sucar, and Andrea
+Vedaldi. CoWTracker: Tracking by Warping instead of Cor-
+relation. arXiv preprint arXiv:2602.04877, 2026. 2, 4, 12
+[17] Long Le, Jason Xie, William Liang, Hung-Ju Wang, Yue
+Yang, Yecheng Jason Ma, Kyle Vedder, Arjun Krishna,
+Dinesh Jayaraman, and Eric Eaton.
+Articulate-Anything:
+Automatic Modeling of Articulated Objects via a Vision-
+Language Foundation Model. In ICLR, 2025. 3, 7, 16
+[18] Daeun Lee, Jaeah Lee, Woosung Kim, Haebeom Jung, and
+Jaesik Park. Articulated Object Reconstruction from Rest-
+State Observation. In ECCV, 2026. 3, 18
+[19] Jiahui Lei, Congyue Deng, Bokui Shen, Leonidas Guibas,
+and Kostas Daniilidis. NAP: Neural 3D Articulation Prior.
+In NeurIPS, 2023. 2, 3
+9
+
+
+[20] Haitian Li, Haozhe Xie, Junxiang Xu, Beichen Wen,
+Fangzhou Hong, and Ziwei Liu.
+MonoArt: Progressive
+Structural Reasoning for Monocular Articulated 3D Recon-
+struction. arXiv preprint arXiv:2603.19231, 2026. 3, 7, 16
+[21] Ruining Li, Chuanxia Zheng, Christian Rupprecht, and An-
+drea Vedaldi.
+DragAPart: Learning a Part-Level Motion
+Prior for Articulated Objects. In ECCV, 2024. 3
+[22] Ruining Li, Chuanxia Zheng, Christian Rupprecht, and An-
+drea Vedaldi. Puppet-Master: Scaling Interactive Video Gen-
+eration as a Motion Prior for Part-Level Dynamics. In ICCV,
+2025. 3
+[23] Ruining Li, Yuxin Yao, Chuanxia Zheng, Christian Rup-
+precht, Joan Lasenby, Shangzhe Wu, and Andrea Vedaldi.
+Particulate: Feed-Forward 3D Object Articulation. In CVPR,
+2026. 2, 8, 18
+[24] Xinyu Lian, Zichao Yu, Ruiming Liang, Yitong Wang,
+Li Ray Luo, Kaixu Chen, Yuanzhen Zhou, Qihong Tang,
+Xudong Xu, Zhaoyang Lyu, Bo Dai, and Jiangmiao Pang.
+Infinite Mobility: Scalable High-Fidelity Synthesis of Ar-
+ticulated Objects via Procedural Generation. arXiv preprint
+arXiv:2503.13424, 2025. 3
+[25] Jiayi Liu, Hou In Ivan Tam, Ali Mahdavi-Amiri, and Mano-
+lis Savva. CAGE: Controllable Articulation GEneration. In
+CVPR, 2024. 2, 3
+[26] Jiayi Liu, Denys Iliash, Angel X. Chang, Manolis Savva, and
+Ali Mahdavi-Amiri.
+SINGAPO: Single Image Controlled
+Generation of Articulated Parts in Objects. In ICLR, 2025.
+3, 6, 7, 14, 16
+[27] Qingming Liu, Xinyue Yao, Shuyuan Zhang, Yueci Deng,
+Guiliang Liu, Zhen Liu, and Kui Jia.
+PAct:
+Part-
+Decomposed Single-View Articulated Object Generation.
+arXiv preprint arXiv:2602.14965, 2026. 2, 3, 7, 16
+[28] Ruijie Lu, Yu Liu, Jiaxiang Tang, Junfeng Ni, Yuxiang
+Wang, Diwen Wan, Gang Zeng, Yixin Chen, and Siyuan
+Huang. DreamArt: Generating Interactable Articulated Ob-
+jects from a Single Image. arXiv preprint arXiv:2507.05763,
+2025. 3, 18
+[29] Yuanbo Lyu, Changjian Pan, Saining Zhang, Yi Yang,
+Peishuo Li, Zhiheng Li, Jialu Liu, Junhao Chen, Jiawei
+Weng, Yupeng Gao, Weiqing Xiao, Wenyi Li, Jiarui Guo,
+Rui Zhang, Jingrun Du, Weiyi Lin, Zenan Meng, Hu
+Wei, Lin Qu, Zongzheng Zhang, Hao Zhao, and Chao-
+jian Li. RFW-A: Agentic Procedural Generation of 400K
+Articulated Assets over 500 Categories.
+arXiv preprint
+arXiv:2610.40333, 2026. 3
+[30] Zhao Mandi, Yijia Weng, Dominik Bauer, and Shuran Song.
+Real2Code: Reconstruct Articulated Objects via Code Gen-
+eration. arXiv preprint arXiv:2406.08474, 2024. 3
+[31] MiniMax.
+MiniMax H3: An Open Model Breaking the
+Boundaries Between Tasks and Modalities.
+https://
+www.minimax.io/blog/minimax-h3, 2026. 4
+[32] NVIDIA. Isaac Sim. https://developer.nvidia.
+com/isaac/sim, 2025. 2, 23
+[33] OpenAI.
+Codex.
+https://openai.com/codex/,
+2025. 7, 16
+[34] OpenAI.
+GPT-6 Astra System Card.
+https : / /
+deploymentsafety.openai.com/, 2026. 6, 7, 16,
+22
+[35] Josh Tobin, Rachel Fong, Alex Ray, Jonas Schneider, Woj-
+ciech Zaremba, and Pieter Abbeel. Domain Randomization
+for Transferring Deep Neural Networks from Simulation to
+the Real World. In IROS, 2017. 2
+[36] Emanuel Todorov, Tom Erez, and Yuval Tassa. MuJoCo: A
+Physics Engine for Model-Based Control. In IROS, pages
+5026–5033, 2012. 2, 23
+[37] Team Wan, Ang Wang, Baole Ai, Bin Wen, Chaojie Mao,
+Chen-Wei Xie, Di Chen, Feiwu Yu, Haiming Zhao, Jianx-
+iao Yang, Jianyuan Zeng, Jiayu Wang, Jingfeng Zhang, Jin-
+gren Zhou, Jinkai Wang, Jixuan Chen, Kai Zhu, Kang Zhao,
+Keyu Yan, Lianghua Huang, Mengyang Feng, Ningyi Zhang,
+Pandeng Li, Pingyu Wu, Ruihang Chu, Ruili Feng, Shiwei
+Zhang, Siyang Sun, Tao Fang, Tianxing Wang, Tianyi Gui,
+Tingyu Weng, Tong Shen, Wei Lin, Wei Wang, Wei Wang,
+Wenmeng Zhou, Wente Wang, Wenting Shen, Wenyuan Yu,
+Xianzhong Shi, Xiaoming Huang, Xin Xu, Yan Kou, Yangyu
+Lv, Yifei Li, Yijing Liu, Yiming Wang, Yingya Zhang, Yi-
+tong Huang, Yong Li, You Wu, Yu Liu, Yulin Pan, Yun
+Zheng, Yuntao Hong, Yupeng Shi, Yutong Feng, Zeyinzi
+Jiang, Zhen Han, Zhi-Fan Wu, and Ziyu Liu. Wan: Open
+and Advanced Large-Scale Video Generative Models. arXiv
+preprint arXiv:2503.20314, 2025. 2
+[38] Xiaogang Wang, Bin Zhou, Yahao Shi, Xiaowu Chen, Qin-
+ping Zhao, and Kai Xu. Shape2Motion: Joint Analysis of
+Motion Parts and Attributes from 3D Shapes.
+In CVPR,
+2019. 3
+[39] Xinyue Wei, Minghua Liu, Zhan Ling, and Hao Su. Approx-
+imate Convex Decomposition for 3D Meshes with Collision-
+Aware Concavity and Tree Search. ACM TOG, 41(4), 2022.
+6, 23
+[40] Ruiqi Wu, Xinjie Wang, Liu Liu, Chunle Guo, Jiaxiong Qiu,
+Chongyi Li, Lichao Huang, Zhizhong Su, and Ming-Ming
+Cheng.
+DIPO: Dual-State Images Controlled Articulated
+Object Generation Powered by Diverse Data. arXiv preprint
+arXiv:2505.20460, 2025. 3
+[41] Zhuangzhe Wu, Yue Xin, Chengkai Hou, Minghao Chen,
+Yaoxu Lyu, Jieyu Zhang, and Shanghang Zhang. URDF-
+Anything+: End-to-End Generation for Simulation-Ready
+Articulated Assets. arXiv preprint arXiv:2603.14010, 2026.
+3, 7, 16
+[42] Fanbo Xiang, Yuzhe Qin, Kaichun Mo, Yikuan Xia, Hao
+Zhu, Fangchen Liu, Minghua Liu, Hanxiao Jiang, Yifu Yuan,
+He Wang, Li Yi, Angel X. Chang, Leonidas J. Guibas, and
+Hao Su. SAPIEN: A SimulAted Part-based Interactive EN-
+vironment. In CVPR, 2020. 2, 3, 8, 18, 23
+[43] Jianfeng Xiang, Zelong Lv, Sicheng Xu, Yu Deng, Ruicheng
+Wang, Bowen Zhang, Dong Chen, Xin Tong, and Jiaolong
+Yang. Structured 3D Latents for Scalable and Versatile 3D
+Generation. In CVPR, 2025. 2
+[44] Zhuoyi Yang, Jiayan Teng, Wendi Zheng, Ming Ding, Shiyu
+Huang, et al. CogVideoX: Text-to-Video Diffusion Models
+with An Expert Transformer. In ICLR, 2025. 2
+[45] Chuanrui Zhang, Zaijia Yang, Duomin Wang, Lu Shi,
+Daquan Zhou, Ruihua Zhang, and Ziwei Wang.
+USD-
+Craft:
+Geometrically Grounded Programmatic Modeling
+of Articulated 3D Assets for Simulation.
+arXiv preprint
+arXiv:2610.11322, 2026. 2, 3
+10
+
+
+[46] Zibo Zhao, Zeqiang Lai, Qingxiang Lin, Yunfei Zhao,
+Haolin Liu, et al. Hunyuan3D 2.0: Scaling Diffusion Models
+for High Resolution Textured 3D Assets Generation. arXiv
+preprint arXiv:2501.12202, 2025. 2
+[47] Wentao Zheng and Ancong Wu. PWM-ArtGen: Part World
+Model for Articulated Object Generation.
+arXiv preprint
+arXiv:2607.02045, 2026. 3, 7, 16
+[48] Matt Zhou, Ruining Li, Xiaoyang Lyu, Zhaomou Song,
+Zhening Huang, Chuanxia Zheng, Christian Rupprecht, An-
+drea Vedaldi, and Shangzhe Wu. Articraft: An Agentic Sys-
+tem for Scalable Articulated 3D Asset Generation.
+arXiv
+preprint arXiv:2605.15187, 2026. 2, 3, 7, 8, 16, 18
+11
+
+
+Appendix
+This appendix provides additional experiments and more
+details on the main text. All experiments use RealMobil-
+ity and RealMobility-117K exactly as in the main text; no
+component is re-tuned. Table S1 lists where to find the con-
+tent referenced in the main text.
+Table S1. Where to find the content referenced in the main text
+(Main) and additional content in this appendix (App.).
+Content
+Main
+App.
+Choice of the axis-fitting method
+Sec. 3.2
+A.3
+Interior completion of drawers
+Sec. 3.3
+A.5
+Inspection and physical properties
+Sec. 4
+E
+Full category list and counts
+Sec. 4
+B
+Ablation study
+Sec. 5.1
+D.2
+Motion structure recovery details
+Sec. 5.1
+C.1
+User study details
+Sec. 5.2
+C.2
+Per-category learning results
+Sec. 6.1
+C.3
+Comparison with FreeArt3D
+–
+D.1
+More dataset examples
+–
+F
+A. More Details on RealMobility
+This section gives more details on five parts of RealMobil-
+ity (Sec. 3): keyframe selection (Sec. A.1), cross-state vot-
+ing and part segmentation (Sec. A.2), axis fitting for rev-
+olute joints (Sec. A.3), the choice of the reference state
+(Sec. A.4), and interior completion of drawers (Sec. A.5).
+All distances in voxel space are measured in voxels of the
+643 grid of CUPID [10].
+A.1. Keyframe Selection
+In a generated video, a part may barely move in the first
+few seconds and then open quickly. If frames are sampled
+uniformly in time, most keyframes fall in the slow stages,
+where adjacent states are almost the same, while the fast
+stage is skipped.
+To select keyframes by motion progress (Sec. 3.1), we
+use CoWTracker [16] to track pixels through the N frames
+of the video. Pixels with large displacements form the mov-
+ing region, and the other reliably tracked pixels form the
+static region. Let di be the median displacement of the mov-
+ing region from frame i −1 to frame i minus the median
+displacement of the static region; negative values are set
+to zero, and di is smoothed over five frames. The motion
+progress of frame i is
+pi =
+Pi
+j=1 dj
+PN−1
+j=1 dj
+,
+p0 = 0.
+(5)
+We take six evenly spaced progress values k/5, k
+=
+0, . . . , 5, and use the first frame that reaches each value as
+the k-th keyframe:
+ik = min{ i : pi ≥k/5 }.
+(6)
+Each keyframe may also move by up to two frames, to a
+frame with higher tracking confidence at almost the same
+progress. For videos of closing motions, the order of the
+keyframes is reversed so that state 0 is the closed state. The
+resulting keyframes are evenly distributed over the motion,
+and adjacent states differ by clear motion. This gives stable
+inputs for cross-state voting and axis fitting.
+A.2. Cross-state Voting and Part Segmentation
+Cross-state voting (Eq. (3)) assumes that the base stays the
+same across states.
+However, the interior of an object can change a lot with
+its motion state, which disturbs the voting. Take a cabinet
+as an example: when the door is closed, CUPID often re-
+constructs the inside of the cabinet as solid voxels; after the
+door opens, the cavity is exposed and the reconstruction be-
+comes hollow. These interior voxels appear only in some
+states and thus receive few votes. They are then mistaken
+for movable-part candidates and contaminate the segmented
+movable parts.
+States, alignment, and voting.
+In the experiments, the
+parts are open in the input image, and the generated video
+closes them, so the keyframes are reversed (Sec. A.1). For
+the alignment (Eq. (2)), the UV coordinates are sampled on
+a 20 × 20 image grid. A state is discarded if its number of
+inliers is below 0.7 times the average over the states.
+Interior filtering.
+We remove interior structures at two
+points. Before clustering, we estimate the front of the base
+from the bounding box of the closed state, and remove the
+candidates in the open states that lie more than 2 voxels
+behind this front: opened doors and pulled-out drawers lie
+in front of the base, while interior structures lie behind it.
+After clustering, a cluster is regarded as interior and skipped
+if its centroid, projected along the vertical axis, lies within
+1.5 voxels of the footprint of the closed state. A drawer
+cluster must also stick out from the base by at least 2 voxels.
+Clustering.
+In each state, the remaining candidates are
+clustered with DBSCAN (radius 1.5, at least 10 neighbors).
+A point is also a core point if at least 8 of its neighbors lie
+on one plane with a thickness of at most 0.3, so that door
+panels only one voxel thick are not lost.
+A.3. Axis Fitting for Revolute Joints
+RealMobility obtains the axis of a revolute joint in one of
+two ways. Both solve for the axis direction a and a point
+c on the axis in Eq. (4). Since CUPID reconstructs objects
+12
+
+
+upright and the axes of furniture and appliances are parallel
+to the coordinate axes, in practice we choose a only among
+the three coordinate axes.
+Tracking-based fitting.
+This approach works for parts of
+any shape but depends on the tracking quality: tracks be-
+come unreliable when the part has little texture or is oc-
+cluded during the motion. CoWTracker tracks the keyframe
+of each valid state to every other valid state. Pixels with
+visibility above 0.1 are mapped onto the segmented part
+through the UV maps, which gives the positions (xp
+t , xp
+t′)
+of the same part point in two states. Correspondences that
+move less than 5 voxels are removed, since they carry little
+information about the rotation. If the axis is correct, ev-
+ery correspondence satisfies Eq. (4): rotating xp
+t about the
+axis (a, c) by the angle θtt′ brings it to xp
+t′. For each candi-
+date direction a, we first estimate c and θtt′ for each pair of
+states with RANSAC and remove the correspondences with
+errors above 1 voxel. We then solve Eq. (4) jointly on the
+remaining correspondences.
+Plane intersection.
+A flat part such as a door panel is
+approximately a plane in each state. These planes rotate
+about the same axis, so their common intersection line is
+the axis. This approach does not rely on tracking and only
+requires fitting planes. The closed state, in which the part
+touches the base, is not used. Since the axis lies in the plane
+of the panel, the panel becomes a line in every state when
+viewed along the axis. Therefore, for each coordinate axis,
+we project the part points of each state along this axis onto
+2D and fit a line for each state; the coordinate axis with the
+smallest line-fitting error is taken as a. In this 2D plane, the
+lines of different states should meet at one point, which is
+the position c of the axis. In practice, the intersection points
+do not coincide exactly. We choose the state whose inter-
+sections with the other states are the most concentrated, and
+take the mean of its intersection points as c.
+Automatic choice.
+Plane intersection relies on two con-
+ditions: the part is a flat panel, and the axis lies in the panel,
+so that the orientation of the panel changes during the rota-
+tion. Otherwise, it cannot give a reliable axis. For example,
+the lid of a swivel lighter rotates within its own plane, about
+an axis perpendicular to the lid. Ideally, the lid planes of
+all states are the same plane, so no intersection line can be
+found. For thick or curved parts, the fitted planes them-
+selves are unreliable. Therefore, for each revolute joint, we
+use plane intersection only if the part is a flat panel and its
+plane does rotate: the median ratio of the smallest to the
+second-largest PCA eigenvalue of the part points over the
+valid states is below 0.15, and the panel normal turns by at
+least 15◦between some pair of states. Otherwise, we use
+tracking-based fitting. In the ACD-135 experiments, 165
+revolute joints are processed: 118 (72%) use plane intersec-
+tion, and 47 (28%) are passed to tracking-based fitting.
+A.4. Choice of the Reference State
+RealMobility accepts input images with parts either closed
+or open.
+Note that the reference state here differs from the align-
+ment target in Sec. 3.2. Within a stage, all states are aligned
+to state 0, whereas the reference state is the state used to
+generate the final asset: its voxels are labeled by part and
+decoded into textured meshes.
+By default, we use the most open state, i.e., state 5 of the
+last stage, as the reference state instead of the closed state,
+for two reasons.
+Parts are hard to segment in the closed state.
+When
+closed, a movable part touches the base, and their voxels
+stick together. The voxel resolution of CUPID is 64 × 64 ×
+64, and thin parts such as cabinet doors are often only one
+voxel thick; in the closed state, their voxels overlap with or
+directly neighbor those of the front of the base and cannot
+be cleanly separated. Once opened, the movable part leaves
+the base, so the two are spatially separated and the segmen-
+tation is more accurate.
+The most open state provides the most reference for the
+interior. It exposes the most interior structures, such as the
+inner walls of cabinets and the cavities of drawers. Since
+the second step of CUPID generates geometry and textures
+conditioned on the keyframe of the reference state, choosing
+this state provides the most reference for generating interior
+structures.
+A.5. Interior Completion of Drawers
+In the generated open state, only part of the drawer front is
+visible, and the inside of the base is often reconstructed as
+solid. If used directly, a drawer is only the part that sticks
+out, and the base has no space to hold it. We therefore com-
+plete the drawer box on the voxels of the reference state
+and carve a matching cavity in the base (Sec. 3.3). Fig. S1
+shows an example.
+(a) Segmented reference state
+(b) After interior completion
+(c) Final asset (open)
+Base
+Segmented drawer
+Completed drawer
+Cleared interior
+Figure S1. Example of interior completion of drawers.
+Closed position and depth.
+Both are measured in the
+aligned closed state 0. We map each column covered by the
+13
+
+
+drawer front to state 0 and take the outermost base voxel
+along the sliding direction; the mode over all columns gives
+the position of the drawer front when it is closed. We use
+the mode so that the handle does not bias the result. The
+depth of the base is measured in a similar way, as the length
+of the base of state 0 along the sliding direction. If the local
+depth within the cross-section of a drawer is less than 0.8
+times this length, we use the local depth instead, e.g., for a
+small cabinet on a desk.
+Completion.
+The drawer box extends inward from the
+front by 0.95 times the depth and consists of a bottom, two
+side panels, and a back panel. In the base, we carve a cavity
+of the same depth along the cross-section of the drawer and
+add the base walls around the cavity. The base voxels swept
+by the drawer when it opens are also removed. Multiple
+drawers are processed one by one, each with its own closed
+position.
+Motion range.
+In the closed position, the drawer front is
+flush with the front of the base. In the fully open position,
+the drawer is pulled out from the closed position by 0.65
+times the box length. The pull-out distance of the drawer in
+the generated frames is not used.
+B. More Details on RealMobility-117K
+RealMobility-117K contains 117,130 assets from 89 cate-
+gories, with 216,508 joints in total: 72,290 revolute joints
+(33.4%), 125,007 prismatic joints (57.7%), and 19,211 free
+joints (8.9%). We group the 89 categories into eight super-
+categories (Table S2), and Table S3 lists all categories and
+their numbers of assets.
+Table S2. Super-categories of RealMobility-117K.
+Super-category
+#Categories
+#Assets
+Share (%)
+Cabinets & storage
+21
+44,373
+37.9
+Large appliances
+10
+16,437
+14.0
+Containers & bins
+11
+15,282
+13.0
+Kitchen appliances
+13
+12,117
+10.3
+Tables, beds & doors
+8
+10,944
+9.3
+Cookware & drinkware
+9
+7,579
+6.5
+Boxes & cases
+10
+5,216
+4.5
+Electronics & gadgets
+7
+5,182
+4.4
+Total
+89
+117,130
+100.0
+The number of assets per category ranges from 61 (ice
+maker) to 4,612 (chest of drawers), with a median of 868.
+Forty-two categories have more than 1,000 assets, and only
+three have fewer than 100. The ten largest categories ac-
+count for only 29.8% of all assets, so the data are not con-
+centrated in a few categories.
+More visualizations of the assets are shown in Sec. F.
+C. More Details on Experiments
+This section provides more details on three experiments of
+the main text: motion structure recovery (Sec. C.1), visual
+fidelity (Sec. C.2), and articulation learning (Sec. C.3).
+C.1. Motion Structure Recovery
+Metrics.
+We use the evaluation code of SINGAPO [26].
+Each part is represented by its bounding box. dgIoU is de-
+fined as 1 −gIoU and measures the difference between the
+bounding boxes of the predicted and ground-truth parts;
+dcDist measures the distance between their centers.
+Pre-
+dicted and ground-truth parts are matched one-to-one with
+the Hungarian algorithm, and each metric is computed both
+from the prediction to the ground truth and from the ground
+truth to the prediction, and then averaged. RS reflects the
+static part segmentation and geometry. AS moves each part
+with its own joint and averages over five evenly spaced
+states, so it also reflects errors in the joint axes and mo-
+tion ranges. AOR takes ten states of the same motion, com-
+putes the overlap ratio between the bounding boxes of sib-
+ling parts under the same parent, and averages them to mea-
+sure interpenetration between parts.
+Input state.
+RealMobility accepts an input image with
+parts either open or closed, but in both cases the open state is
+used as the reference when the second step of CUPID gen-
+erates the final result (Sec. A.4). To compare with a closed-
+state ground truth, the parts would first have to be moved
+back to the closed pose with the predicted joint axes, which
+would add axis errors to RS. RS is a static segmentation
+metric that does not involve the joint axes, and axis errors
+are measured by AS. We therefore use open-state inputs for
+RealMobility, so that its output and the ground truth are in
+the same pose and RS evaluates only the static segmenta-
+tion. For the other methods, we test both open-state and
+closed-state inputs, and Table 2 reports the better of the two
+inputs for each metric separately. Table S4 lists the results
+of each method with both inputs.
+Failed samples.
+If a method does not output a valid ar-
+ticulated object for a sample, the sample is counted as a
+failure and assigned the worst values, i.e., dgIoU = 2 and
+dcDist = 1, so the denominator is always all 135 samples;
+AOR is averaged over the successful samples only. Real-
+Mobility succeeds on all 135 samples. Table S5 reports the
+results computed only on the successful samples of each
+method. Even without counting the failures, RealMobility
+remains the best on all metrics.
+14
+
+
+Table S3. All 89 categories of RealMobility-117K and their numbers of assets (117,130 in total). Super-categories are in bold, followed by
+their total numbers of assets.
+Category
+#Assets
+Category
+#Assets
+Category
+#Assets
+Cabinets & storage
+44,373
+Containers & bins
+15,282
+kids’ desk
+580
+chest of drawers
+4,612
+tea canister
+3,052
+double entry door
+570
+nightstand
+3,889
+trash can
+2,517
+Cookware & drinkware
+7,579
+bathroom vanity
+3,698
+screw-cap jar
+2,308
+soup pot
+3,110
+dresser
+3,292
+wheelie bin
+1,859
+teapot
+1,520
+single-door cabinet
+3,250
+ashtray
+1,548
+insulated tumbler
+1,424
+multi-drawer cabinet
+2,852
+mailbox
+1,212
+mug
+463
+filing cabinet
+2,728
+stoppered bottle
+777
+baby bottle
+405
+bookcase
+2,691
+fermentation crock
+659
+food cloche
+337
+bedroom storage cabinet
+2,649
+beverage bottle
+621
+wok
+136
+safe
+2,531
+file box
+377
+thermal jug
+114
+wardrobe
+2,174
+storage bin
+352
+sports bottle
+70
+TV stand
+1,802
+Kitchen appliances
+12,117
+Boxes & cases
+5,216
+rolling drawer cart
+1,614
+oven
+3,436
+watch box
+820
+storage ottoman
+1,312
+microwave oven
+3,277
+small wooden box
+637
+fire equipment cabinet
+1,272
+rice cooker
+2,192
+shoebox
+619
+display cabinet
+1,006
+air fryer
+1,146
+soap dish box
+566
+kitchen base cabinet
+981
+electric kettle
+520
+sewing box
+553
+kitchen wall cabinet
+973
+sandwich maker
+323
+jewelry box
+501
+mirror cabinet
+640
+food dehydrator
+301
+powder compact
+416
+shoe cabinet
+229
+juicer
+227
+vintage trunk
+378
+wine cabinet
+178
+blender
+208
+cigar box
+373
+Large appliances
+16,437
+soymilk maker
+198
+glasses case
+353
+top-load washer
+3,321
+waffle maker
+152
+Electronics & gadgets
+5,182
+front-load washer
+2,808
+clamshell grill
+76
+lighter
+1,516
+dehumidifier
+1,953
+ice maker
+61
+laptop
+1,314
+refrigerator
+1,801
+Tables, beds & doors
+10,944
+paper shredder
+868
+dish sterilizer
+1,738
+interior door
+2,719
+printer
+715
+chest freezer
+1,695
+desk with drawers
+2,383
+record player
+339
+clothes dryer
+1,112
+coffee table
+1,661
+foldable phone
+218
+dishwasher
+804
+dressing table
+1,545
+flip phone
+212
+pet dryer box
+784
+side table
+792
+mini washer
+421
+storage bed
+694
+More qualitative results and analysis.
+Fig. S2 shows
+more qualitative comparisons on ACD-135. The retrieval-
+based methods, SINGAPO and Articulate-Anything, of-
+ten produce shapes that do not match the input; the parts
+of MonoArt barely move in the articulated state; PhysX-
+Anything sometimes generates objects of the wrong cate-
+gory; and PAct may produce extra movable parts. In con-
+trast, RealMobility produces geometry and textures consis-
+tent with the input and recovers the motion of all movable
+parts.
+C.2. Visual Fidelity
+Samples.
+We choose 25 common categories and, for each
+category, collect five images of objects with different struc-
+tures from the Internet.
+Web images often contain clut-
+tered backgrounds, other objects, and items inside contain-
+ers such as cabinets and drawers. We therefore regenerate
+each image with FLUX [2] to obtain an image with a clean
+background, no other objects, and no items inside contain-
+ers. All three methods take the regenerated images as input.
+Evaluation rules.
+Each trial shows a reference image and
+three 3D models, whose order is shuffled in every trial. Par-
+ticipants can rotate a model by dragging, zoom with the
+scroll wheel, and view its motion from closed to open with a
+slider or a play button. Before the study, an instruction page
+lists the following three questions and their criteria, which
+are answered in this order in every trial:
+1. Motion correctness. Participants drag the slider to view
+the opening and closing motion of each model, mark the
+models whose motion is incorrect, and choose a reason;
+if all models are correct, they go to the next question.
+They can go on only after viewing the motion of all three
+models. The criteria are:
+15
+
+
+Table S4. Results on ACD-135 with open-state and closed-state inputs under the SINGAPO protocol. Lower is better for all metrics. For
+each baseline, Table 2 reports the better of the two inputs for each metric separately (underlined). MonoArt and URDF-Anything+ output
+meshes in the observed pose with zero joint values. With open-state inputs, it is unknown how far each part is opened, so AS and AOR are
+undefined (–).
+Method
+Input
+RS-dgIoU
+AS-dgIoU
+RS-dcDist
+AS-dcDist
+AOR
+URDF-Anything+ [41]
+Open
+0.775
+–
+0.211
+–
+–
+Closed
+0.622
+0.626
+0.143
+0.197
+0.1940
+PAct [27]
+Open
+1.007
+0.998
+0.180
+0.161
+0.0656
+Closed
+0.632
+0.640
+0.093
+0.129
+0.0516
+MonoArt [20]
+Open
+0.856
+–
+0.250
+–
+–
+Closed
+0.644
+0.648
+0.168
+0.225
+0.3667
+SINGAPO [26]
+Open
+0.912
+0.906
+0.155
+0.138
+0.0257
+Closed
+0.671
+0.674
+0.101
+0.124
+0.0129
+Articulate-Anything [17]
+Open
+1.048
+1.037
+0.210
+0.190
+0.0118
+Closed
+0.876
+0.883
+0.157
+0.202
+0.0171
+PWM-ArtGen [47]
+Open
+1.095
+1.091
+0.266
+0.253
+0.0929
+Closed
+1.127
+1.132
+0.336
+0.354
+0.1348
+PhysX-Omni [4]
+Open
+1.313
+1.308
+0.343
+0.298
+0.0082
+Closed
+1.119
+1.125
+0.204
+0.253
+0.0140
+PhysX-Anything [3]
+Open
+1.341
+1.339
+0.365
+0.320
+0.0079
+Closed
+1.255
+1.256
+0.238
+0.279
+0.0077
+RealMobility (ours)
+Open
+0.517
+0.525
+0.060
+0.072
+0.0041
+Table S5. Results on ACD-135 computed only on the success-
+ful samples of each method. Lower is better for all metrics. For
+each baseline and each metric, the better of the two inputs on the
+successful samples is taken. Succ.: number of successful samples
+with closed / open inputs (out of 135). AOR in Table 2 is already
+averaged over the successful samples and is omitted here.
+Method
+Succ.
+RS-dgIoU
+AS-dgIoU
+RS-dcDist
+AS-dcDist
+URDF-Anything+
+135 / 135
+0.622
+0.626
+0.143
+0.197
+PAct
+135 / 133
+0.632
+0.640
+0.093
+0.129
+MonoArt
+135 / 135
+0.644
+0.648
+0.168
+0.225
+SINGAPO
+135 / 135
+0.671
+0.674
+0.101
+0.124
+Articulate-Anything 134 / 134
+0.868
+0.875
+0.151
+0.184
+PWM-ArtGen
+104 / 122
+0.867
+0.873
+0.138
+0.162
+PhysX-Omni
+132 / 127
+1.099
+1.105
+0.186
+0.236
+PhysX-Anything
+129 / 128
+1.221
+1.222
+0.203
+0.246
+RealMobility (ours)
+– / 135
+0.517
+0.525
+0.060
+0.072
+• Joint type: whether the type (rotating, sliding, or de-
+tachable) is correct;
+• Axis: whether the position and direction of the axis
+are accurate, e.g., a door should rotate about the hinge
+on its edge;
+• Moving part: whether the whole part moves, without
+extra or missing pieces;
+• Joint count: whether any movable joint is missing or
+any extra motion appears.
+A model that is not marked as incorrect is counted as
+moving correctly.
+2. Fidelity. Ignoring the joint motion and considering only
+the structure and texture of the reference image and the
+3D models, participants choose the 3D model that is the
+most similar to the reference image.
+3. Texture quality. Regardless of the similarity to the refer-
+ence image, participants choose the 3D model with the
+most appealing colors, materials, and patterns.
+The fidelity and texture questions provide a “cannot decide”
+option, which is not counted in the vote shares.
+Procedure.
+Each participant first completes one practice
+trial, which is not counted. Participants are told that the
+study contains attention checks, but not which trials they
+are. In the attention-check trial, one of the three models is
+deliberately broken by rotating its joint axis by 90◦, which
+verifies that participants answer carefully.
+Agent-based baselines.
+Both agent-based methods, GPT-
+6 Astra [34] + Codex [33] and GPT-6 Astra + Articraft [48],
+use the same prompt, “Please reconstruct the articulated ob-
+ject in the image. The articulation structure should be cor-
+rect, realistic, and visually appealing.”, together with the
+reference image as input. We do not limit the number of re-
+quests, and both methods successfully generate results for
+16
+
+
+GT
+Ours
+PAct
+MonoArt
+SINGAPO
+Articulate-Anything
+PhysX-Anything
+GT
+Ours
+PAct
+MonoArt
+SINGAPO
+Articulate-Anything
+PhysX-Anything
+GT
+Ours
+PAct
+MonoArt
+SINGAPO
+Articulate-Anything
+PhysX-Anything
+GT
+Ours
+PAct
+MonoArt
+SINGAPO
+Articulate-Anything
+PhysX-Anything
+Figure S2. More qualitative comparisons on ACD-135. Each object takes two rows: the first row shows the ground truth, RealMobility,
+PAct, and MonoArt, and the second row shows SINGAPO, Articulate-Anything, and PhysX-Anything. For each method, the left and right
+images show the rest state and the articulated state, respectively. RealMobility keeps the shape and texture of the input and moves all
+movable parts, while the baselines often produce mismatched shapes, wrong categories, or parts that do not move.
+17
+
+
+all samples.
+Statistics.
+Table S6 summarizes the statistics of the study.
+The 95% confidence intervals are obtained by resampling
+participants with replacement 10,000 times and recomput-
+ing the metrics each time. All 30 participants mark the bro-
+ken model in the attention-check trial as incorrect.
+Table S6. Statistics of the user study (%). Codex and Articraft de-
+note GPT-6 Astra + Codex and GPT-6 Astra + Articraft. Brackets:
+95% confidence intervals. Agreement: share of participant pairs
+that choose the same method for the same sample. p vs. chance:
+binomial test of the vote share of Ours against the chance level of
+1/3.
+Motion
+Fidelity
+Texture
+Codex
+87.7 [85.2, 90.1]
+4.8 [3.1, 6.9]
+4.8 [2.9, 7.0]
+Articraft
+88.8 [85.6, 91.5]
+18.3 [13.2, 23.9]
+15.5 [10.1, 21.5]
+Ours
+86.1 [82.3, 89.4]
+76.9 [71.0, 82.4]
+79.7 [72.9, 85.6]
+Agreement
+–
+67.9
+72.2
+p vs. chance
+–
+< 10−100
+< 10−100
+C.3. Articulation Learning
+Data processing.
+All data are processed with the offi-
+cial preprocessing scripts of Particulate [23]. For PartNet-
+Mobility [42], we use the official processed list of Partic-
+ulate. For Articraft-10K [48], we exclude the assets that
+the scripts do not support, mostly those with more than 16
+parts, leaving 9,854 assets. For RealMobility-117K, we re-
+move all objects with free joints and, from the remaining
+assets, draw 9,854 assets, the same number as for Articraft-
+10K, with each category receiving a quota proportional to
+its share.
+Training and evaluation.
+All training parameters and
+evaluation metrics follow the official definitions and code
+of Particulate.
+Per-category results.
+Table S7 reports all six metrics on
+each of the 16 categories of ACD-135 for the three training
+sets. Training on RealMobility-117K gives the best rest-
+state gIoU, open-state gIoU, and rest-state mIoU on 14 of
+the 16 categories each, and the best rest-state PC on 12 cat-
+egories, showing that its advantage holds across most cate-
+gories rather than coming from a few of them.
+D. Additional Experiments
+This section reports two additional experiments on ACD-
+135 [11] under the same protocol as Sec. 5.1: a compari-
+son with FreeArt3D [5] (Sec. D.1) and an ablation study of
+RealMobility (Sec. D.2). Both use RealMobility with the
+same settings as in the main text.
+D.1. Comparison with FreeArt3D
+Besides FreeArt3D [5], DreamArt [28] and Rest2Art [18],
+discussed in Sec. 2, also use pretrained generative models to
+recover articulation. However, neither of them has released
+its code at the time of writing, so we cannot run them under
+the same setting. We therefore compare RealMobility with
+FreeArt3D.
+Setup.
+FreeArt3D takes as input a set of images of the
+same object in several motion states. Its official evaluation
+code renders these images directly from the ground-truth
+model: six states evenly spaced from closed to fully open
+within the joint range, with a disk at the same position un-
+der the object in every state. The disk is needed because
+FreeArt3D reconstructs each state separately and does not
+estimate the relative poses between the states. Since the disk
+appears at the same position in every image, it serves as a
+shared static reference for aligning all states to one coordi-
+nate frame.
+We prepare the inputs of FreeArt3D following its offi-
+cial code. We render six motion states from the ground-
+truth models of ACD-135 and add the disk with the official
+code. For objects with multiple joints, we follow the offi-
+cial multi-joint code: we render one set of states for each
+joint with the other joints closed, plus one image with all
+joints open. Also following the official code, the number
+and types of joints are given by the ground truth. In con-
+trast, RealMobility takes only a single open-state image as
+input, and the number and types of joints are recognized by
+the VLM.
+FreeArt3D outputs one mesh for each state. We use the
+mesh of the fully open state and the predicted joints as its
+result. As with RealMobility, we compute its metrics in the
+fully open state under the SINGAPO protocol.
+Results.
+FreeArt3D uses extra information that is not
+available in practice:
+ground-truth images of multiple
+states, the ground-truth number and types of joints, and
+the disk for aligning the states. RealMobility uses only a
+single image. Even so, RealMobility clearly outperforms
+FreeArt3D on both all objects and the single-joint subset
+(Table S8). On all 135 objects, RealMobility is better on
+all five metrics. Its RS-dgIoU is 0.517 vs. 0.802, about 36%
+lower; its RS-dcDist is 0.060 vs. 0.172, about 65% lower;
+and its AS-dcDist and AOR are about 59% and 78% lower.
+Per object, RealMobility has a lower RS-dgIoU on 116 of the
+135 objects.
+We also report the 25 objects in ACD-135 with a single
+movable joint, which is the setting targeted by the test set of
+FreeArt3D. On this subset, the RS-dgIoU of RealMobility is
+0.350 vs. 0.527, about 34% lower, and its RS-dcDist is 0.044
+vs. 0.134, about 67% lower.
+18
+
+
+Table S7. Per-category results of Particulate on ACD-135 with different training data. PM: PartNet-Mobility. AC: Articraft-10K. Ours:
+RealMobility-117K. The number of test objects of each category is in parentheses, and leading zeros are omitted. The best result of each
+category is in bold. The “All” row is the same as Table 4.
+Category
+Rest gIoU ↑
+Rest PC ↓
+Rest mIoU ↑
+Open gIoU ↑
+Open PC ↓
+Open OC ↓
+PM
+AC
+Ours
+PM
+AC
+Ours
+PM
+AC
+Ours
+PM
+AC
+Ours
+PM
+AC
+Ours
+PM
+AC
+Ours
+armoire (19)
+.334 .170
+.360
+.093 .103 .096
+.491 .375 .519
+.329 .165
+.348
+.221 .236 .177
+.0128 .0139 .0069
+chest of drawers (16) .349 .253
+.482
+.066 .084 .052
+.455 .442 .575
+.322 .234
+.466
+.078 .087 .083
+.0053 .0020 .0024
+desk (12)
+.341 .116
+.353
+.073 .099 .105
+.453 .287 .554
+.323 .110
+.337
+.091 .116 .137
+.0029 .0026 .0012
+nightstand (11)
+.362 .271
+.756
+.117 .151 .016
+.506 .458 .772
+.346 .269
+.730
+.161 .188 .017
+.0114 .0116 .0013
+bookcase (10)
+.167 .065
+.263
+.079 .128 .107
+.342 .288 .425
+.158 .062
+.252
+.116 .162 .134
+.0032 .0029 .0017
+oven (9)
+.030 -.092 .266
+.232 .245 .130
+.347 .301 .512
+.027 -.097 .254
+.287 .328 .263
+.0057 .0066 .0091
+sink cabinet (9)
+.266 .049
+.391
+.093 .130 .084
+.411 .295 .552
+.244 .042
+.366
+.170 .210 .150
+.0077 .0073 .0061
+washer (8)
+.158 .193
+.808
+.224 .205 .000
+.458 .477 .808
+.151 .191
+.805
+.339 .319 .181
+.0046 .0088 .0142
+hanging cabinet (7)
+.569 .405
+.598
+.059 .081 .033
+.667 .559 .652
+.552 .395
+.594
+.210 .244 .107
+.0120 .0128 .0038
+TV stand (6)
+.224 .181
+.515
+.114 .133 .046
+.392 .399 .597
+.210 .176
+.487
+.141 .178 .051
+.0015 .0030 .0005
+kitchen cabinet (6)
+.261 .171
+.223
+.087 .106 .108
+.421 .380 .456
+.254 .166
+.213
+.120 .169 .204
+.0084 .0061 .0070
+microwave (6)
+.435 .242
+.668
+.116 .154 .025
+.609 .464 .707
+.431 .239
+.661
+.143 .338 .196
+.0098 .0159 .0142
+table (6)
+.238 .147
+.204
+.133 .124 .111
+.449 .332 .407
+.219 .141
+.196
+.137 .141 .128
+.0017 .0019 .0021
+refrigerator (5)
+.275 .149
+.409
+.113 .138 .082
+.501 .377 .542
+.267 .146
+.405
+.178 .179 .140
+.0078 .0054 .0099
+cabinet (3)
+.177 .258
+.416
+.127 .127 .057
+.425 .445 .509
+.169 .240
+.402
+.129 .144 .400
+.0055 .0061 .0293
+dishwasher (2)
+.665 .385
+.900
+.062 .193 .004
+.749 .656 .900
+.664 .385
+.900
+.072 .299 .072
+.0081 .0280 .0087
+All (135)
+.295 .171
+.452
+.109 .130 .071
+.464 .390 .578
+.282 .164
+.439
+.166 .199 .143
+.0071 .0076 .0059
+Table S8. Comparison with FreeArt3D. Lower is better for all
+metrics. The numbers of RealMobility on all 135 objects are the
+same as in Table 2. AOR is not reported for single-joint objects,
+since it needs at least two movable parts.
+Method
+dgIoU
+dcDist
+AOR
+RS
+AS
+RS
+AS
+All objects (135)
+FreeArt3D [5]
+0.802
+0.803
+0.172
+0.174
+0.0185
+RealMobility (ours)
+0.517
+0.525
+0.060
+0.072
+0.0041
+Single-joint objects (25)
+FreeArt3D [5]
+0.527
+0.526
+0.134
+0.129
+–
+RealMobility (ours)
+0.350
+0.354
+0.044
+0.050
+–
+The more joints an object has, the larger the gap. When
+we group the objects by the number of ground-truth joints,
+the RS-dgIoU gap between the two methods grows from
+0.177 for one joint (0.350 vs. 0.527) to 0.225 for two or
+three joints (0.503 vs. 0.728), and to 0.411 for four or more
+joints (0.618 vs. 1.029). This shows that the advantage of
+RealMobility is larger on objects with more complex struc-
+tures. Qualitative results are shown in Fig. S3.
+D.2. Ablation Study
+As referenced in Sec. 5.1, we ablate the key components of
+RealMobility on ACD-135, under the same evaluation pro-
+tocol as the main text. Each variant replaces only one com-
+ponent and keeps all other settings unchanged. All variants
+reuse the motion videos generated for the main-paper ex-
+periments, so the differences come only from the ablated
+Input
+FreeArt3D
+Ours
+GT
+Figure S3. Qualitative comparison with FreeArt3D [5] on a single-
+joint object (top) and a multi-joint object (bottom) of ACD-135, in
+the open state. Each movable part takes the color of the ground-
+truth part it is matched to, and the base is shown in gray.
+component. Table S9 summarizes the results.
+Keyframe selection.
+We replace keyframe selection by
+motion progress (Sec. A.1) with frames sampled uniformly
+in time over the whole video. RS-dgIoU increases from 0.517
+to 0.527, and AS-dgIoU and AS-dcDist also become worse. In
+some generated videos, the motion speed is not uniform:
+the part barely moves at first and then opens quickly. With
+uniform sampling in time, most keyframes fall in the slow
+stages, where adjacent states are almost the same, while the
+fast stage is skipped. As a result, cross-state voting and
+axis fitting get less useful motion information. Sampling
+by motion progress instead makes every two adjacent states
+differ by a clear motion. Fig. S4 compares the two sampling
+19
+
+
+Table S9. Ablation study of RealMobility on ACD-135. Lower is better for all metrics.
+Component
+Variant
+dgIoU
+dcDist
+AOR
+RS
+AS
+RS
+AS
+–
+Full method
+0.517
+0.525
+0.060
+0.072
+0.0041
+Keyframe selection
+Uniform in time
+0.527
+0.534
+0.060
+0.074
+0.0051
+State alignment
+No alignment (CUPID poses)
+0.894
+0.901
+0.235
+0.252
+0.0090
+Least squares, w/o RANSAC
+0.716
+0.720
+0.140
+0.153
+0.0074
+Axis fitting
+Tracking only
+0.515
+0.522
+0.059
+0.072
+0.0044
+Plane intersection only
+0.634
+0.641
+0.128
+0.137
+0.0059
+Interior completion
+w/o interior completion
+0.605
+0.610
+0.081
+0.090
+0.0057
+Uniform
+in time
+p=0.0
+p=0.0
+p=0.2
+p=0.7
+p=1.0
+p=1.0
+Motion
+progress
+p=0.0
+p=0.2
+p=0.4
+p=0.6
+p=0.8
+p=1.0
+0
+1
+0
+1
+progress p
+time
+Uniform in time
+Motion progress
+Figure S4. Comparison of sampling keyframes uniformly in time and by motion progress. Red boxes mark the repeated closed and fully
+open frames of uniform sampling.
+methods.
+State alignment.
+We test two variants.
+The first does
+not align the states and directly uses the poses predicted
+by CUPID. The second still aligns the states, but estimates
+the similarity transform from all UV correspondences by
+least squares, without RANSAC. Alignment is the compo-
+nent with the largest effect. Without alignment, RS-dgIoU
+increases from 0.517 to 0.894, and RS-dcDist increases from
+0.060 to 0.235, about four times larger. CUPID reconstructs
+each state independently, so the scale, position, and even the
+90◦orientation differ between states. Without alignment,
+the static base does not overlap across states. Cross-state
+voting then mistakes it for a moving part, and the follow-
+ing part segmentation and axis fitting both fail. With least
+squares, RS-dgIoU is 0.716, still clearly worse than the full
+method. The reason is that some correspondences lie on the
+moving parts and pull the least-squares fit away. RANSAC
+keeps only the consistent correspondences on the base, so
+the moving parts do not affect the alignment. Fig. S5 com-
+pares the three alignment methods.
+Axis fitting.
+We replace the automatic choice (Sec. A.3)
+by using only tracking, or only plane intersection, for all
+closed state (reference)
+fully open state, aligned to the reference
+UV + RANSAC (ours)
+RS-dgIoU 0.35
+Least squares (no RANSAC)
+RS-dgIoU 0.51
+No alignment
+RS-dgIoU 0.87
+Figure S5.
+Comparison of the three state alignment methods.
+Gray: the closed state (reference). Blue: the voxels of the fully
+open state after alignment.
+doors.
+With plane intersection only, RS-dgIoU increases
+from 0.517 to 0.634. Plane intersection requires the part
+to be a flat panel whose normal changes clearly during the
+rotation. For doors that do not meet this condition, plane in-
+tersection cannot give an axis. Examples are curved doors,
+and doors whose planes are almost parallel across states, so
+that no valid intersection can be found. In this setting, no
+axis can be fitted for any door in 9 samples, so no articulated
+object is output for them, and they are counted as failures
+with the worst values (Sec. C.1). This causes the increase
+in the metrics. With tracking only, all metrics are close to
+20
+
+
+those of the full method, because tracking works on all the
+samples that plane intersection can handle.
+Interior completion.
+We remove interior completion
+(Sec. 3.3): the drawer boxes are not completed, only the
+segmented drawer fronts are kept, and the sliding range
+stays the same. RS-dgIoU increases from 0.517 to 0.605, and
+RS-dcDist from 0.060 to 0.081. In the generated open states,
+only the drawer fronts are visible, and the inside of the base
+is often reconstructed as solid. Without interior completion,
+a predicted drawer is only a part of its front, which is very
+different from the real drawer box. With completion, each
+drawer has a complete box and the base has the matching
+cavity, so the part geometry is consistent with the real struc-
+ture.
+E. More Details on Dataset Construction
+This section provides more details on the human inspection
+(Sec. E.1) and the physical property estimation (Sec. E.2)
+of RealMobility-117K (Sec. 4).
+E.1. Human Inspection
+Human inspection is carried out by 10 teams of five people,
+each consisting of one inspector and four annotators. It has
+three stages:
+• Stage 1 works on the generated sparse voxels: annotators
+first filter out samples with poor generation quality and
+then correct the structural errors of revolute joints.
+• Stage 2: after the samples kept in Stage 1 are decoded
+into meshes, inspectors first review the results of the an-
+notators; the approved samples then have their joint mo-
+tion positions refined and their texture quality further
+screened.
+• Stage 3: the data completed in Stage 2 are accepted
+through batch-wise spot checks, and only accepted data
+enter the final dataset.
+All inspection steps are performed on an in-house data in-
+spection platform with a graphical user interface. As stated
+in Sec. 4, samples with defects in the generated geometry,
+interior structure, or textures are discarded directly by the
+inspectors and are never repaired. Manual edits are limited
+to refining joint parameters: the axes and part segmentation
+of revolute joints (Stage 1) and the closed positions of mov-
+able parts (Stage 2).
+Stage 1: voxel stage (annotators).
+Filtering. This step
+removes unusable samples as early as possible, so that no
+correction effort is wasted on them. Annotators check the
+overall generation quality of each sample. The main reasons
+for rejection include:
+• obvious errors in the axes or part segmentation;
+• implausible interior structures;
+• incorrect numbers or types of joints;
+• floating debris, or debris on invisible regions such as the
+back of the object;
+• incorrect overall geometry;
+• objects other than the target articulated object in the gen-
+erated voxels.
+Samples that fail are filtered out in this step.
+Refining joint axes and part segmentation. This step re-
+fines the joint parameters of the samples that pass the fil-
+tering. In this step, annotators only correct revolute joints
+and leave prismatic and free joints unchanged: they check
+the position and orientation of each axis and the accuracy of
+the part segmentation, and manually adjust inaccurate axes
+and segmentations.
+Stage 2: mesh stage (inspectors).
+Reviewing the voxel-
+stage results. This step checks the work of the annotators
+and sends problems back to their source. Inspectors first
+screen the overall quality of the decoded meshes. For a sam-
+ple that fails, the inspector reviews the voxel-stage result of
+the annotator, identifies the problem, and writes down the
+reason. If the problem lies in the joint axes or the part seg-
+mentation, the sample is returned to the annotator for cor-
+rection; otherwise, it is discarded. Only approved samples
+proceed to the next two steps.
+Refining motion positions.
+Because the resolution of
+sparse voxels is low, the closed positions of movable parts
+obtained in Stage 1 often have small errors, which appear
+on the mesh as parts that are not fully closed or that pene-
+trate the base. Inspectors therefore check the full motion of
+every joint and correct the closed positions of revolute and
+prismatic joints.
+Texture selection and screening. To obtain cleaner and
+more appealing textures, we generate four textures for each
+object with four random seeds, and the inspector selects the
+cleanest and most appealing one. If all textures or the over-
+all appearance are poor, the sample is discarded. The data
+completed by the inspectors then enter the acceptance stage.
+Stage 3: acceptance.
+The data approved by each inspec-
+tor are grouped into batches of 400 and spot-checked batch
+by batch: 10% of each batch is sampled, and batches with
+a pass rate of at least 95% enter the accepted pool.
+A
+batch that fails is returned to the inspector as a whole for
+self-checking: problematic samples whose joint parame-
+ters are wrong are corrected as in Stages 1 and 2, and the
+other problematic samples are discarded. The batch is then
+spot-checked again, and this process repeats until the batch
+passes.
+Table S10 reports the acceptance results of each team.
+The average pass rate of the first spot checks is 82.1%, and
+after the corrections, the average pass rate at the end of ac-
+ceptance is 96.4%.
+21
+
+
+Table S10. Acceptance results of each team. First: average pass
+rate of the first spot check of each batch. Final: average pass rate
+when all acceptance is finished.
+Team
+Batches
+First (%)
+Final (%)
+Team 1
+28
+80.2
+97.7
+Team 2
+30
+79.8
+95.4
+Team 3
+29
+81.3
+97.3
+Team 4
+29
+81.0
+96.6
+Team 5
+29
+77.9
+97.2
+Team 6
+31
+84.6
+95.8
+Team 7
+30
+78.7
+96.3
+Team 8
+33
+86.2
+97.1
+Team 9
+30
+80.2
+95.6
+Team 10
+29
+91.0
+95.4
+Total
+298
+82.1
+96.4
+E.2. Physical Property Estimation
+Generated assets only have geometry and textures; to be
+used in simulation, they also need physical properties such
+as scale, mass, and friction. We estimate these properties
+automatically for every asset in four steps: we first render
+whole-object views and part-highlight views; GPT-6 As-
+tra [34] then estimates the object scale and the physical
+properties of each part and joint from the renderings; the
+estimates then pass two rounds of checks, per asset and per
+category, and failed ones are re-estimated with their spe-
+cific problems; finally, we build collision geometry for each
+part, compute the centers of mass and inertia, and export
+the assets to formats that simulators can load directly. We
+describe each step below.
+Rendering.
+Each object is rendered with all parts closed
+by Blender Cycles with 32 samples per pixel, denoising,
+and a resolution of 600 × 600. There are two kinds of ren-
+derings:
+• Whole-object views: four views, one from the top and
+three from the sides at an elevation of 30◦. Each view
+overlays the axis-aligned bounding box of the object and
+the RGB coordinate axes, with a caption that gives the as-
+pect ratio of the bounding box and the axis of its longest
+edge.
+• Part-highlight views: one view per part, from the camera
+that sees the part best: a drawer is viewed from the side
+it slides out to, and other parts from the front. The tar-
+get part keeps its original texture, and the other parts are
+rendered in gray.
+Estimated properties.
+The whole-object views, the part-
+highlight views, the category name, the part list, and the
+annotated joints are given to GPT-6 Astra, which estimates
+the properties in Table S11. Centers of mass and inertia are
+not estimated by the VLM but computed from the mesh and
+the part masses. Materials are chosen from 12 categories
+(Table S12).
+Table S11. Physical properties estimated by the VLM. The real-
+world scale is given by the real length of the longest edge of the
+bounding box.
+Level
+Property
+Type / unit
+Object
+Real-world scale
+cm
+Part
+Name
+text
+Function description
+text
+Material
+category (Table S12)
+Mass
+kg
+Static / dynamic friction
+coefficient
+Restitution
+coefficient
+Joint
+Damping (revolute)
+N m s/rad
+Damping (prismatic)
+N s/m
+Friction (revolute)
+N m
+Friction (prismatic)
+N
+Table S12. Material categories and their prior ranges of density
+and static friction, used in the per-asset checks.
+Material
+Density (kg/m3)
+Friction
+Metal
+2600–8960
+0.15–0.8
+Plastic
+850–1500
+0.15–0.7
+Fabric
+100–1500
+0.3–1.2
+Leather
+600–1100
+0.4–1.0
+Foam
+15–300
+0.3–1.0
+Rubber
+900–1500
+0.5–1.6
+Glass
+2200–2800
+0.2–0.9
+Stone
+2200–3100
+0.4–1.2
+Ceramics
+1800–6000
+0.3–1.0
+Wood
+300–1100
+0.3–0.9
+Concrete
+1800–2600
+0.5–1.1
+Other
+50–3000
+0.1–1.2
+First round: per-asset checks.
+Each estimate is checked
+as soon as it is returned, and clearly impossible or invalid
+values are marked as errors that require re-estimation:
+• Value ranges: the longest edge is outside 1–600 cm; the
+density is outside 0.01–22 g/cm3; a friction coefficient is
+outside 0.02–2, or the dynamic friction exceeds the static
+friction; the restitution coefficient is outside 0–1; or the
+material category is unknown.
+• Convex-hull-based mass bounds: let V and A be the
+convex-hull volume and the surface area of a part, and
+[ρmin, ρmax] the density range of its material (Table S12).
+22
+
+
+The mass m of the part must satisfy
+0.8 ρmin
+A
+2 t ≤m ≤1.2 ρmax V,
+t = 0.3 mm,
+(7)
+that is, a part can be neither heavier than its convex hull
+filled with the densest version of its material, nor lighter
+than a 0.3 mm shell over half of its surface area.
+Second round: per-category checks.
+After all objects
+are estimated, we compute, within each category, the robust
+z-scores of the logarithms of size, mass, and density (mass
+divided by convex-hull volume):
+z =
+log x −median
+max (1.4826 · MAD, floor),
+(8)
+where the median and the median absolute deviation
+(MAD) are computed within the category, and the floor
+prevents a tiny denominator when the values in a category
+are concentrated. Objects in the same category can differ
+greatly; for example, both a small desktop shelf and a two-
+meter bookcase are bookcases. We therefore re-estimate
+only clear outliers, whose |z| > 3 and whose values also
+deviate from the category median by a large factor (4× for
+size and 8× for mass and density).
+Re-estimation.
+A failed estimate is re-queried with the
+same images and prompt, together with the previous answer
+and a textual description of its specific problems. The de-
+scription contains no bounds, category medians, or values
+of other samples; it only asks the model to re-check and to
+keep a value if the images clearly support it. The new an-
+swer is adopted only if it has fewer problems. Objects that
+deviate only in the per-category statistics and keep their val-
+ues after re-checking retain their original estimates.
+Collision geometry, inertia, and export.
+• Collision geometry: each part is decomposed into convex
+pieces by CoACD [39]. The input is first simplified to
+at most 20,000 faces, the threshold is 0.05, and the base
+and each other part have at most 48 and 16 pieces, re-
+spectively. The collision geometry is stored as the second
+scene of the released object.glb.
+• Centers of mass and inertia: recomputed by distributing
+the mass of each part uniformly over its convex pieces,
+and written to object.json.
+• Release format: all assets use meters, +Z as the up axis,
+the bottom at z = 0, and the closed state; the visual
+meshes are simplified to about 120k faces with re-baked
+textures.
+• Export: our conversion tool exports the released files to
+URDF or MJCF in one step, which can be loaded directly
+into simulators such as MuJoCo [36], SAPIEN [42], Gen-
+esis [8], and Isaac Sim [32].
+F. More Dataset Examples
+Figs. S6–S10 show 90 assets of RealMobility-117K. For
+each asset, the left image shows the closed state and the
+right image shows the open state.
+23
+
+
+Figure S6. Examples of RealMobility-117K (1/5). For each asset, the left image shows the closed state and the right image shows the open
+state.
+24
+
+
+Figure S7. Examples of RealMobility-117K (2/5). For each asset, the left image shows the closed state and the right image shows the open
+state.
+25
+
+
+Figure S8. Examples of RealMobility-117K (3/5). For each asset, the left image shows the closed state and the right image shows the open
+state.
+26
+
+
+Figure S9. Examples of RealMobility-117K (4/5). For each asset, the left image shows the closed state and the right image shows the open
+state.
+27
+
+
+Figure S10. Examples of RealMobility-117K (5/5). For each asset, the left image shows the closed state and the right image shows the
+open state.
+28

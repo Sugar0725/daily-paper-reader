@@ -1,0 +1,3442 @@
+SPLAGENT: 3DGS-Guided Agentic Discovery and Reconstruction of
+Compositional Indoor Scenes
+Xuqian Ren1
+Hao Li2,3
+Yalun Dai2,3
+Fangzhou Hong2,3
+Zhaoxi Chen2,3
+Kim-Hui Yap2
+Juho Kannala4,5
+Minye Wu6
+Ziwei Liu2,3
+1Tampere University
+2Nanyang Technological University
+3Ropedia
+4University of Oulu
+5Aalto University
+6University of Derby
+https://xuqianren.github.io/Splagent/
+1
+Compared Methods
+ShapeR
+Fire3D
+LiteReality-Agent
+GPT-video+tools
+Objects correctly found
+(detected and localized)
+all objects,
+of which small
+LiteReality-Agent
+20
+ShapeR
+22
+Fire3D
+25
+WorldSculpt
+34
+GPT-video+tools
+41
+Ours
+97
+Small objects only
+found: 1 at most, ours 25
+Input
+RGB Capture
+3DGS
+close-up
+Keyframes
+coverage
+2
+Splagent
+a Procedural fallback
+photo
+generated:
+too wide
+procedural:
+matches
+b Small object (17 cm)
+photo
+ours
+c Wrong mesh: reselect views
+photo
+attempt 1:
+extra sheet
+attempt 2:
+sheet gone
+d Views rendered from the GS: pass
+4 GS renders
+with masks
+generated
+mesh
+same camera:
+matches
+Fire3D
+26
+LiteReality-Agent
+28
+ShapeR
+32
+WorldSculpt
+40
+GPT-video+tools
+43
+Ours
+104
+ 29
+2 Splagent
+Input
+RGB Capture
+3DGS
+coverage
+close-up
+Keyframes
+Figure 1. SPLAGENT uses a shared 3DGS scene to connect object discovery, measurement, and reconstruction. Left: reconstructed scenes
+and counts of reference objects found on the scene; yellow denotes small objects with a longest side below 20 cm. GPT-video+tools is the
+autonomous baseline defined in Table 4. Right: examples of procedural fallback, small-object reconstruction, view reselection after a mesh
+error, and generation from object-centric Gaussian renderings.
+Abstract
+Object-level reconstruction allows individual objects in an
+indoor scene to be edited and manipulated independently.
+Yet existing methods often miss objects that are visible in the
+input images, particularly small objects that appear in only
+a few views. We present SPLAGENT, an agentic framework
+that uses a shared 3D Gaussian Splatting (3DGS) scene
+to reconstruct indoor environments as collections of com-
+positional assets. Its vision-language agents search cali-
+brated images for objects, using full-resolution close-ups to
+help identify small instances. They use the scene geome-
+try to associate detections across views and reconcile them
+with a scene-level layout inventory. The resulting inven-
+tory links each object to its supporting observations and a
+measured 3D bounding box, guiding procedural construc-
+tion and mesh generation. When a generated asset fails
+verification against the source observations, the framework
+can revisit the same Gaussian scene to adjust its placement,
+remeasure its box, or render alternative views for regen-
+eration. On ScanNet++ and our captured indoor scenes,
+SPLAGENT outperforms the evaluated multi-view baselines
+in both overall and small-object recovery. The full pipeline
+also produces more accurate reconstruction geometry. In
+1
+arXiv:2612.03734v1  [cs.CV]  2 Dec 2026
+
+
+transfer experiments, replacing native proposals with the
+measured inventory improves foreground reconstruction for
+some backends.
+1. Introduction
+Object-level indoor scene reconstruction aims to identify
+the objects in a real environment and recover their geome-
+try and spatial arrangement. Representing them as separate,
+editable assets supports scene editing and embodied interac-
+tion. If a small object is omitted or merged with its support,
+the reconstructed scene loses a distinct item that a user may
+want to move or a robot may need to grasp.
+Building a scene-wide object inventory involves recon-
+ciling partial observations across views. A small object that
+is readily recognizable in a close-up may be overlooked
+or grouped with the surface it rests on in a wider view.
+When nearby objects look alike, it can also be difficult to
+tell whether different frames show the same instance or dis-
+tinct ones. Even with correct associations, parts of an object
+may remain occluded across the available views, leaving its
+metric size and position uncertain.
+Multi-view discovery methods identify object instances
+by associating observations across frames using appear-
+ance, geometry, or mask agreement [15, 17, 62]. The re-
+sulting masks or boxes can guide CAD retrieval and align-
+ment [2, 24, 27] or mesh generation from images or 3D ob-
+servations [6, 38, 42, 61, 71]. Recent agentic systems also
+edit scene programs initialized from scan detections [25]
+or refine multi-view instance graphs to guide asset place-
+ment [40]. Once objects have been proposed, reconstruc-
+tion often focuses on their shape and placement, with less
+attention to which instances may still be missing. Small ob-
+jects, in particular, may be overlooked or merged with their
+support across views. In backends that generate one mesh
+per proposal [43], such objects are missing from the recon-
+structed scene altogether.
+To reduce such omissions, we introduce SPLAGENT, an
+agentic framework for reconstructing indoor scenes as col-
+lections of editable 3D assets. Its vision-language model
+(VLM) agents use a shared 3D Gaussian Splatting (3DGS)
+scene [26] to build and audit an object inventory.
+This
+representation supports both geometric queries and object-
+centric rendering in a common coordinate frame. Each en-
+try in the resulting inventory links an object to its supporting
+observations and a metric 3D bounding box. The inven-
+tory guides asset construction in our pipeline and can also
+replace the native proposals used by other reconstruction
+backends.
+To build its object inventory, SPLAGENT combines
+scene-level analysis of room structure and large furniture
+with an independent search across the source images. The
+image search aims for broad coverage and includes a dedi-
+cated pass over full-resolution close-ups to help detect small
+objects. Prompted VLM agents use appearance and 3D po-
+sition to associate detections across views. During the au-
+dit, they reconcile the resulting instances with the scene-
+level inventory by merging duplicate entries, separating ob-
+jects that were grouped together, and correcting labels. The
+workflow then uses the Gaussian scene to measure a 3D
+bounding box for each retained object. It assembles ob-
+jects with regular geometry from measured primitives and
+uses image-conditioned mesh generation for more complex
+shapes. The agents check each generated asset against the
+source observations. If they find a mismatch, the workflow
+can revisit the Gaussian scene to adjust the asset’s place-
+ment, remeasure its box, or select new views for regenera-
+tion.
+Our contributions are as follows.
+• We present SPLAGENT, an agentic framework for recon-
+structing indoor scenes as collections of editable 3D as-
+sets. Its agents and geometric tools share a single 3DGS
+scene, which is used to associate observations across
+views, measure objects in a common coordinate frame,
+and render object-centric views for mesh generation and
+verification.
+• To improve object coverage before construction, we rec-
+oncile a scene-level layout inventory with instances found
+through an independent image search. This search in-
+cludes a dedicated pass over full-resolution close-ups to
+help identify small objects. In our transfer experiments,
+replacing native proposals with the resulting measured in-
+ventory improves foreground reconstruction for some of
+the evaluated backends.
+• On ScanNet++ [67] and our captured indoor scenes,
+SPLAGENT outperforms the evaluated multi-view base-
+lines in object recovery, both overall and for small ob-
+jects. The full pipeline also produces more accurate fore-
+ground reconstructions on ScanNet++.
+2. Related Work
+Holistic indoor scene reconstruction.
+Indoor scenes can
+be represented through TSDF fusion [11, 12, 34], neural
+radiance fields [33], implicit surfaces [18, 47, 48, 50, 69],
+3DGS and its geometric variants [5, 20, 26, 41, 46, 70], and
+feed-forward reconstruction models [49, 51]. These repre-
+sentations provide scene-level geometry or appearance, but
+do not by themselves provide a collection of complete, sep-
+arately editable object meshes. Instance-level decomposi-
+tions [54, 55, 65] support object separation, while comple-
+tion of unobserved geometry remains a further task.
+Compositional indoor scene reconstruction.
+Composi-
+tional methods recover a scene as separate object assets.
+CAD retrieval-and-alignment methods [2, 16, 24, 27, 68]
+2
+
+
+Input
+RGB images
+3DGS
+1
+Scene parsing and construction planning
+Layout & Large Furniture Expert
+Shell measurement
+Large furniture inspection
+Room shell
+Object list OL
+Inventory Expert
+Detection
+Segment, lift
+Grouping
+Object list OE
+Audit Expert
+Inventory review
+3D box measurement
+P
+Construction
+plan
+2
+Route-aware construction
+P
+Route
+View selection
+Generation
+MV-SAM3D
+Placement
+Joint
+verification
+Final assembly
+generate
+pass
+mesh error: reselect view, regenerate
+pose error:
+remeasure
+build
+Measurement
+GS render
+no attempt passed
+Procedural fallback
+3
+Geometric repair
+Detached
+Floating
+Intersecting
+4
+Texturing and export
+Color matching
+Material reasoning
+3DGS color transfer
+Tone check, refine
+Export
+build route
+generate route
+Construction plan
+2
+Assembled scene
+3
+4
+Editable scene
+Who acts:
+VLM
+SAM3, MV-SAM3D
+program
+data
+data flow
+feedback or fallback
+Capture
+Procedural
+geometry
+Photos, GS
+candidate
+mesh
+1
+2
+3
+4
+2
+3
+4
+Done by:
+Roles:
+Figure 2. Overview of SPLAGENT. Calibrated images and a 3DGS reconstruction provide a shared scene reference. (1) Layout analysis
+and image-based discovery produce complementary inventories; cross-view association and auditing consolidate them into measured object
+instances. (2) The construction plan assigns procedural or generative routes. The Gaussian scene supports measurement, object-centric
+view rendering, placement, and verification; feedback can trigger pose correction, box remeasurement, or view reselection. Eligible objects
+can use procedural fallback. (3) Bounded geometric repairs address detached components, support gaps, and confirmed intersections. (4)
+Appearance is assigned, and the scene is exported as separate, editable assets.
+and real-to-sim pipelines [8, 13, 36, 60] use structured as-
+sets and geometric constraints to recover scene composi-
+tion. Retrieval quality depends on the available asset collec-
+tion. Generation-based approaches instead reconstruct ob-
+jects from multi-view images or videos [29, 38, 43, 59, 61],
+or from a single image [6, 23, 32, 42, 64, 71]. Their outputs
+depend on the instances supplied for reconstruction and the
+observations available for each instance. SPLAGENT ad-
+dresses this interface by constructing a measured inventory
+from image observations and a shared 3DGS reference be-
+fore asset construction.
+Object discovery.
+Open-vocabulary 3D instance seg-
+mentation methods combine multi-view observations with
+scene geometry to identify individual objects [7, 9, 10,
+35, 62].
+ConceptGraphs organizes objects into scene
+graphs [17], while LangSplat and OpenGaussian support
+language queries over Gaussian scenes [39, 57].
+Repli-
+cateAnyScene uses a VLM to identify object categories,
+tracks segmented objects across views, and consolidates in-
+stances in 3D [15]. SPLAGENT includes a dedicated search
+for small objects in close-up views and lifts image detec-
+tions into the Gaussian scene for cross-view association. An
+audit reconciles these instances with the layout inventory
+and measures a 3D box for each object to be reconstructed.
+Agentic modeling and verification.
+Language agents
+can write procedural modeling code [19, 45] and refine 3D
+content using rendered feedback [21]. For indoor scene re-
+construction, LiteReality-Agent uses RoomPlan layouts and
+object detections to guide iterative edits to scene code [25].
+Lucida associates instances across views, prepares images
+of each object for generation, and uses a trained VLM
+policy to place the resulting assets [40].
+In SPLAGENT,
+prompted VLMs use calibrated images and an aligned
+Gaussian scene to recover the room layout and build a mea-
+sured object inventory. During construction, the system re-
+visits the Gaussian scene to check an asset’s placement, re-
+measure its box, or select new views for mesh generation.
+3. Method
+Given calibrated RGB observations I = {(Ii, Ki, Ti)}N
+i=1
+and an aligned 3DGS reconstruction G, we recover a scene
+of separate, editable object assets. Here, Ki and Ti denote
+camera intrinsics and pose. The Gaussian scene is used
+3
+
+
+throughout the pipeline as a common reference for asso-
+ciating observations, measuring objects, preparing views,
+and checking reconstruction outputs. The pipeline has four
+stages (Fig. 2): scene parsing and planning (Sec. 3.1), route-
+aware construction (Sec. 3.2), geometric repair (Sec. 3.3),
+and texturing and export (Sec. 3.4). Within a fixed work-
+flow, prompted VLMs select observations, call tools for ge-
+ometric measurement, rendering, and alignment, and eval-
+uate candidate reconstructions. Each object is assembled
+from parametric primitives or reconstructed using an image-
+conditioned mesh generator.
+3.1. Scene Parsing and Construction Planning
+Scene parsing converts image observations and scene geom-
+etry into a measured object inventory. The Layout & Large
+Furniture Expert L returns the room shell and an inventory
+OL of large furniture. Independently, the Inventory Expert
+E detects objects across views and consolidates them into
+an inventory OE using image evidence and positions lifted
+into G. The Audit Expert R reconciles the inventories and
+completes the required 3D box measurements. Each ex-
+pert is a prompted VLM with a fixed tool set, rather than
+a separately trained model. The final inventory O defines
+a construction plan P = {Po}o∈O. Each entry Po con-
+tains an instance identifier, image–mask observations, a 3D
+box Bo, and a route ro ∈{build, generate}. The build
+route assembles parametric solids; the generate route uses
+an image-conditioned mesh generator. Generate-route en-
+tries additionally record whether the object is rigid or soft
+and what supports it.
+Layout & Large Furniture Expert.
+Large furniture and
+structural surfaces are often only partially visible in indi-
+vidual images. The expert L therefore combines calibrated
+source images with the 3DGS scene G. It measures planes
+along the room axes to reconstruct the floor, ceiling, walls,
+and openings, and infers hidden surface placement where
+supported by the visible structure. It then inspects program-
+selected top-down views and source frames to identify large
+furniture, whose boxes are measured later by the audit.
+Each object receives a construction route: simple, regular
+geometry is assigned to procedural construction, and com-
+plex or irregular geometry to mesh generation. The output
+is the room shell and OL, containing object instances and
+routes.
+Inventory Expert.
+The expert E operates independently
+of L in four steps. (1) Keyframe selection. Frames are se-
+lected to cover surfaces not observed in earlier keyframes or
+to provide closer observations. A coverage keyframe is re-
+tained when at least half of its image depicts newly covered
+surface, assessed using the reconstructed scene. (2) Detec-
+tion. A VLM predicts category names and 2D boxes in the
+selected frames. A separate pass over full-resolution close-
+ups searches for small objects. (3) Segmentation and lifting.
+SAM3 [4] segments the detections, excluding thin cables
+and structural elements. For each mask, Gaussian centres
+projecting inside the mask are selected, and occluded cen-
+tres are removed using a depth test based on Gaussian radii.
+The retained centres provide spatial samples for associat-
+ing the observation with the scene. (4) Cross-view group-
+ing. The expert combines image evidence with these lifted
+3D positions to associate observations of the same physical
+object. Grouping assigns existing observations to objects:
+it may discard a detection as a false positive, or replace a
+mask that covers several objects with separate detections. It
+does not measure boxes. The consolidated entries form OE.
+Audit Expert.
+The Audit Expert R combines the layout
+inventory OL and the image-based inventory OE into a sin-
+gle scene-wide inventory. To review the entries, it examines
+frames showing the scene layout and a gallery of views and
+masks for each listed object. When needed, it can inspect
+additional frames and query the Gaussian scene G for the
+3D locations of image regions. For each entry, the expert
+decides whether to keep, rename, merge, remove, or split it.
+Merging pools the observations of the same physical object.
+When observations of different objects have been grouped
+together, the audit splits the entry by assigning each obser-
+vation to its corresponding object. The expert can also add
+an object missed by both inventories. It identifies the ob-
+ject in a source frame, then segments it and lifts the de-
+tection into 3D as in the discovery stage. The audit pro-
+duces the 3D boxes for construction using G and the cali-
+brated images I. For objects that will be generated from
+photographs, the expert identifies extremal points in at least
+two frames and uses their 3D positions to measure each box.
+For structural parts modeled during the audit, it uses planes
+fitted to the Gaussian geometry and 3D points triangulated
+from marked image locations across views. For each ob-
+ject assigned to mesh generation, the expert also records its
+body type bo and support annotation so and seeks additional
+whole-object masks when needed. The resulting measured
+inventory O guides asset construction.
+3.2. Route-aware Construction
+We construct each object according to the route recorded in
+its inventory entry, using the measured box and associated
+observations as references.
+3.2.1. Procedural Construction
+Build-route objects are assembled from parametric primi-
+tives and templates. A VLM determines the part decom-
+position and measures the required parameters using 3DGS
+scene points, supporting planes, and calibrated image corre-
+spondences. Image overlays support inspection and refine-
+4
+
+
+ment of the proposed geometry. A program then constructs
+the object directly in scene coordinates. Repeated instances
+may share geometry with separate poses.
+3.2.2. Generative Construction
+For generative construction, we use four modules: view se-
+lection and generation, placement, joint verification, and
+correction and fallback. The first two generate a candidate
+mesh from selected image–mask pairs and place it in scene
+coordinates. The latter two check its shape and placement
+against the observations and correct errors when needed. If
+generation fails, rigid objects that can be represented by a
+few parametric solids are eligible for procedural fallback.
+We describe each module below.
+View selection and generation.
+Candidate inputs include
+source images and 3DGS renderings around Bo, each paired
+with a segmentation mask. A VLM screens the candidates
+for target visibility and mask quality, then ranks them by ob-
+ject coverage, sharpness, and viewing-direction diversity. A
+program assembles the selected image–mask pairs Uo, pri-
+oritizing views that show the complete object in the initial
+attempt. Additional 3DGS views can be rendered for sub-
+sequent attempts, which increasingly favor Gaussian ren-
+derings. For beds, sofas, and armchairs, an image-editing
+model (gpt-image-2) removes objects resting on them
+and completes the occluded regions. These edited images
+are used only as generation inputs; placement and verifi-
+cation retain the original observations. MV-SAM3D [29]
+generates a candidate mesh Mo from Uo.
+Placement.
+The measured box Bo initializes object place-
+ment. For rigid objects with sufficient lifted 3DGS points,
+registration evaluates several yaw hypotheses and searches
+translation, uniform scale, and a small rotation about the
+vertical axis to minimize point-to-mesh surface distance.
+Otherwise, translation and scale are fitted to multi-view
+masks, testing the measured box orientation and its oppo-
+site. A VLM selects among the rendered placements by
+comparison with the source images.
+Joint verification.
+A VLM checks the candidate’s shape
+and placement using isolated mesh views, matched-camera
+renders compared with source images, and depth or silhou-
+ette overlays on the object masks. Clean 3DGS renderings
+provide additional references when photographs are insuf-
+ficient. Where applicable, a size check compares horizon-
+tal mesh dimensions with Bo, and a cavity check examines
+whether container openings and interior depth agree with
+the observations. A candidate passes only if it satisfies the
+visual review and all applicable checks. If no candidate
+passes within the permitted attempts, the best available at-
+tempt is retained and flagged.
+Correction and fallback.
+Verification feedback deter-
+mines the next operation. Placement errors trigger bounded
+adjustments to position, orientation, and uniform scale;
+unresolved placement is flagged without regenerating the
+mesh. Incorrect boxes are remeasured before placing the
+same mesh again. Mesh errors trigger view reselection and
+regeneration within the attempt and budget limits. If gener-
+ation fails, eligible objects are constructed procedurally and
+reviewed at their constructed pose, after which a candidate
+is selected from the generated and procedural attempts. The
+attempt limits and decision rules for view preparation, ver-
+ification, inventory processing, and routing are provided in
+the supplementary material.
+3.3. Geometric Repair
+Geometric repair applies bounded adjustments to reattach
+detached components, place objects on their supports, and
+resolve confirmed intersections. This stage does not run a
+physics simulation. The repair rules and limits are provided
+in the supplementary material.
+3.4. Texturing and Export
+With geometry fixed, we assign appearance using compar-
+isons with 3DGS renderings from calibrated viewpoints af-
+ter correcting global exposure and white balance. A VLM
+assigns material types and surface properties to object parts.
+Gaussian-scene colors are transferred to the meshes, with
+compensation for baked-in shading where this improves
+agreement with the observations. The scene is exported in
+metric coordinates as separate Blender and glTF assets. Ad-
+ditional appearance-processing details are provided in the
+supplementary material.
+4. Experiments
+4.1. Experimental Setup
+Datasets.
+We evaluate object recovery on ScanNet++ [67]
+and KReal, and scene reconstruction on ScanNet++. For
+ScanNet++, we use 20 randomly selected scenes with posed
+iPhone RGB frames and the SceneSplat [30] 3DGS recon-
+structions, with the dataset’s camera intrinsics and poses;
+reference boxes are minimum-volume yaw-oriented boxes
+fitted to the instance-annotated laser-scan meshes. KReal
+contains 15 indoor scenes captured with a handheld Kosmo
+spatial camera, with posed RGB sequences, manually anno-
+tated 3D boxes, and a 3DGS reconstruction. We treat both
+sets of boxes as pseudo ground truth. SPLAGENT runs the
+same pipeline on both datasets.
+Implementation details.
+Agent roles use GPT-6 Astra
+and object detection uses Gemini 3 Flash; SAM3 [4], MV-
+SAM3D [29], and Blender provide segmentation, meshes,
+and scene construction.
+All methods receive the same
+5
+
+
+Table 1. Object recovery on ScanNet++ and KReal, and scene reconstruction on ScanNet++, compared with multi-view baselines. De-
+tection is evaluated from boxes fitted to final reconstructed object meshes. All-object and small-object F1 are class-agnostic, computed at
+IoU 0.25 and averaged over scenes; small objects have a longest side below 0.2 m. Results average 20 ScanNet++ and 15 KReal scenes.
+Reconstruction is evaluated for the full scene and for foreground surfaces with room structure removed. Best and second-best values are
+highlighted with deep purple and light purple cell backgrounds, respectively.
+Methods
+ScanNet++
+KReal
+Object recovery
+3D Reconstruction
+Object recovery
+Full scene
+Foreground only
+All F1 (%)↑Small F1 (%)↑
+3D IoU (%)↑
+Acc (m)↓
+Comp (m)↓
+CD (m)↓
+F@5cm↑
+Acc (m)↓
+Comp (m)↓
+CD (m)↓
+F@5cm↑
+All F1 (%)↑
+Small F1 (%)↑
+3D IoU (%)↑
+Fire3D [61]
+30.81
+1.89
+29.11
+0.132
+0.063
+0.097
+47.01
+0.343
+0.049
+0.196
+32.04
+43.74
+2.60
+35.52
+WorldSculpt [38]
+36.99
+12.96
+25.87
+0.151
+0.368
+0.259
+31.07
+0.268
+0.144
+0.206
+45.06
+33.83
+8.74
+18.17
+ShapeR [43]
+33.80
+0.09
+42.73
+0.059
+0.622
+0.340
+31.09
+0.094
+0.307
+0.201
+57.02
+40.94
+1.94
+40.25
+LiteReality [24]
+32.34
+0.00
+36.02
+0.305
+0.263
+0.284
+31.83
+0.585
+0.215
+0.400
+16.19
+31.58
+1.56
+32.88
+LiteReality-Agent [25]
+29.42
+1.40
+40.83
+0.175
+0.052
+0.114
+48.05
+0.447
+0.071
+0.259
+24.48
+28.97
+0.97
+39.78
+Ours
+59.35
+34.68
+56.61
+0.096
+0.016
+0.056
+64.73
+0.079
+0.092
+0.086
+71.88
+49.77
+16.48
+62.11
+RGB Capture
+ShapeR [43]
+WorldSculpt [38]
+Fire3D [61]
+LiteReality [24]
+LiteReality-Agent [25]
+Ours
+Figure 3. Qualitative comparison on ScanNet++ (top two rows) and KReal (bottom two rows). Each row shows a captured view and the
+corresponding reconstructions. The examples illustrate differences in object recovery, geometry, and appearance. Methods differ in their
+material representations, so the images show the complete outputs rather than a geometry-only comparison.
+source RGB images plus the inputs their pipelines require;
+the cost of constructing the 3DGS is not counted. Prompts,
+thresholds, and routing rules were developed on two KReal
+scenes outside the evaluation set; settings are in the sup-
+plement, and we will release the code.
+Budgets are not
+matched, so comparisons characterize output quality, not
+efficiency.
+Metrics.
+We fit a yaw-oriented box to each predicted ob-
+ject mesh and exclude room structure from both predic-
+tions and references. We report class-agnostic F1 for all ob-
+jects and for small objects, defined by a longest side below
+0.2 m. F1 is computed at an IoU threshold of 0.25 within
+each scene and averaged across scenes. We also report 3D
+IoU, averaged across scenes. For reconstruction, we sample
+200k points from each predicted and reference mesh and
+report accuracy (Acc), completeness (Comp), Chamfer dis-
+tance (CD), and F-score at 5 cm for the full scene and for
+foreground only. These metrics measure agreement with
+the scanned surfaces; since the scans are incomplete, they
+do not verify completed, unobserved geometry.
+Baselines.
+We compare with multi-view methods that re-
+construct scenes as individual object assets: Fire3D [61],
+WorldSculpt [38], ShapeR [43], LiteReality [24], and
+LiteReality-Agent [25]. Foreground metrics are reported
+alongside full-scene metrics because ShapeR and World-
+Sculpt omit room structure.
+6
+
+
+0
+50
+100
+LR-A
+LR
+SR
+WS
+F3D
+61
+25
+12 815
+79
+14
+847
+48
+43
+818
+27
+60
+9
+676
+36
+49
+11
+761
+ScanNet++ (n)
+0
+50
+100
+61
+23
+13
+525
+75
+13 9
+527
+47
+37
+12
+463
+19
+69
+10 454
+41
+44
+13
+398
+KReal (n)
+% of the objects that Ours matches but the baseline does not
+Not found
+Merged into a larger box
+Found but misplaced
+Other
+Figure 4. Errors on objects recovered only by SPLAGENT. Fail-
+ure types of each baseline (LR: LiteReality; LR-A: LiteReality-
+Agent; SR: ShapeR; WS: WorldSculpt; F3D: Fire3D) on reference
+objects matched by SPLAGENT but not by the baseline: no corre-
+sponding box, merged into a larger box, found but misplaced, or
+other. Numbers beside bars give subset sizes; objects recovered
+only by a baseline are not included.
+4.2. Scene Reconstruction Performance
+SPLAGENT achieves the highest all-object and small-object
+F1 on both datasets, with the largest small-object gain on
+ScanNet++. On ScanNet++, it leads in full-scene and fore-
+ground Chamfer distance and F-score, as well as foreground
+accuracy (Table 1).
+For each baseline, Figure 4 breaks
+down the errors on reference objects that SPLAGENT re-
+covers but the baseline misses. For ShapeR, LiteReality,
+and LiteReality-Agent, the most common error is a missing
+detection. For Fire3D and WorldSculpt, the most common
+error is merging multiple objects into a single instance. Fig-
+ure 3 shows the reconstructed scenes from the same view-
+points as the reference images. Visual differences reflect
+both the reconstructed geometry and the materials used by
+each method.
+4.3. Object Inventory Analysis
+Transfer to other reconstruction backends.
+On Scan-
+Net++, we replace each backend’s native proposals with
+our measured inventory, keeping all other inputs fixed (Ta-
+ble 2). This lowers foreground Chamfer distance and raises
+foreground F-score for ShapeR and Fire3D. WorldSculpt
+recovers more instances (702 versus 641), but both met-
+rics worsen, possibly because our masks and boxes differ
+from its native inputs. For ShapeR, switching boxes has lit-
+tle effect on instances recovered by both inventories (rows
+A–B). Most of the foreground F-score gain comes from re-
+constructing instances missed by its native proposals (rows
+B–C).
+Inventory construction and object recovery.
+Table 3 re-
+ports object recovery on three ScanNet++ scenes, with one
+run per configuration. We compare our full pipeline with
+three alternatives: Gemini detections lifted by Boxer [14],
+MaskClustering [62] on posed RGB-D frames, and a variant
+Table 2. Transfer of our inventory to existing backends on 20
+ScanNet++ scenes: foreground CD (m) and F@5cm (%), own
+boxes →stated source. Rows A to C use ShapeR reconstructions:
+CI, the instances found with both ShapeR’s own boxes and ours,
+with meshes generated from ShapeR’s own boxes (A) or from ours
+(B); NI, the instances found only with our boxes, added in C. A to
+C contain only matched instances, so their CD is not comparable
+with the other rows.
+Backend
+CD (m)↓
+F@5cm (%)↑
+Fire3D + our inventory
+0.196 →0.159
+32.04 →42.83
+WorldSculpt + our inventory
+0.206 →0.225
+45.06 →41.20
+ShapeR + MaskClustering
+0.201 →0.143
+57.02 →45.24
+ShapeR + our inventory
+0.201 →0.082
+57.02 →68.15
+A: CI, own boxes
+0.280
+51.62
+B: CI, our boxes
+0.282
+51.41
+C: B + NI
+0.103
+68.50
+Ours
+0.086
+71.88
+Table 3. Inventory ablations on three ScanNet++ scenes. SAM3-T:
+our pipeline with SAM3 text-prompted detection (generic vocab-
+ulary).
+Variant
+All F1 ↑
+Small F1 ↑
+Matched all / small ↑
+3D IoU ↑
+Gemini+Boxer
+36.93
+18.19
+181 / 33
+42.53
+MaskClustering
+32.66
+11.73
+191 / 14
+17.53
+SAM3-T
+50.68
+34.46
+253 / 44
+56.12
+w/o close-up pass
+49.29
+34.03
+264 / 48
+57.08
+w/o verification
+54.54
+36.20
+294 / 56
+59.23
+Ours
+56.68
+38.89
+314 / 64
+61.66
+of our pipeline with vocabulary-prompted SAM3 detection
+(SAM3-T). Our full pipeline matches more reference ob-
+jects than any of the three alternatives, both overall and in
+the small-object subset. Removing the close-up pass also
+reduces both match counts.
+4.4. Comparison with Autonomous Agents
+Autonomous GPT baselines.
+We compare the fixed
+SPLAGENT
+workflow
+with
+GPT-6
+Astra
+acting
+au-
+tonomously under four configurations: GPT-video (video
+and Blender); GPT-3DGS (additionally the Gaussian scene,
+calibrated cameras, and gsplat [66]); GPT-3DGS+tools
+(also SAM3 and MV-SAM3D); and GPT-video+tools
+(these tools with video-only input).
+On the three ran-
+domly selected ScanNet++ scenes, SPLAGENT achieves
+higher object-recovery F1 and 3D IoU than these config-
+urations (Table 4). GPT-3DGS and GPT-3DGS+tools use
+the same Gaussian scene and cameras but recover fewer
+objects. Each configuration is run once, and SPLAGENT
+uses more computation, so the comparison does not isolate
+workflow structure from inference budget. Figure 5 illus-
+trates a localization difference.
+7
+
+
+Table 4. Autonomous GPT baselines and a 3DGS-replacement
+variant on three ScanNet++ scenes.
+Each configuration is run
+once; budgets are not matched.
+Method
+All F1 (%)↑
+Small F1 (%)↑
+3D IoU (%)↑
+GPT-video
+7.34
+0.00
+33.47
+GPT-3DGS
+28.54
+1.74
+49.51
+GPT-3DGS+tools
+30.11
+8.60
+41.47
+GPT-video+tools
+20.11
+0.00
+47.14
+Ours w/o 3DGS
+25.56
+10.47
+48.82
+Ours
+56.68
+38.89
+61.66
+Capture
+59.1 cm
+GPT-video
+11.9 cm
+GPT-3DGS
+15.9 cm
+GPT-3DGS+tools
+27.3 cm
+GPT-video+tools
+2.0 cm
+Ours
+Figure 5.
+Object localization example on ScanNet++ scene
+2a1b555966.
+Each reconstruction is rendered from the cap-
+ture camera with the reference box of the chair nearest the camera
+(dashed) and the reconstructed chair’s box (solid); numbers are
+box-centre distances in cm after each method’s registration to the
+ground-truth frame. It complements Table 4.
+Without the 3DGS input.
+Table 4 evaluates 3DGS as a
+shared reference for measurement and reconstruction: re-
+placing it with a point cloud fused from Pi3X [52] depth
+predictions substantially lowers the final all-object F1. This
+comparison combines the effect of changing the geometry
+with that of removing novel-view rendering. Table 5 iso-
+lates the latter: for the same first-attempt failures, with the
+inventory and regeneration seed fixed, adding 3DGS views
+to agent-selected captures modestly raises blinded accep-
+tance under both judges.
+4.5. Revisiting the 3DGS in Generation
+Revisiting the 3DGS for mesh generation.
+After a failed
+attempt, the agent revisits the 3DGS scene to render closer
+views from new directions and select generation inputs from
+these renderings and captured images (Fig. 6). We regener-
+ate each rejected object under each input condition using
+the same new seed, then present the meshes to GPT and
+Claude Sonnet in randomized order for blinded shape re-
+view (Table 5). Both judges favor agent-selected captures
+and renderings over random selection and, by a modest mar-
+gin, over regenerating from the original views. The judges
+see mesh shape only, whereas the online verifier also checks
+Table 5. View-selection ablation on 100 ScanNet++ objects whose
+first generation was rejected. Pass (%): blinded acceptance by
+GPT-6 Astra (GPT) and Claude Sonnet 5.5 (Claude); rows below
+the rule are regenerated with a new seed; Rank: mean rank under
+GPT-6 Astra. Cap: captured photos; GS: 3DGS renderings; agent,
+program, random: who selects the views. Best in bold, second-
+best underlined.
+Input views
+GPT Pass↑
+Claude Pass↑
+Rank↓
+First attempt (rejected)
+50.0
+50.0
+3.97
+Cap + GS, agent (pipeline)
+59.0
+63.0
+3.69
+Rejected views
+48.0
+55.0
+3.88
+Cap, program
+48.0
+53.0
+4.02
+Cap, agent
+54.0
+53.0
+3.75
+Cap + GS, random
+29.0
+29.0
+5.35
+Cap + GS, agent
+60.0
+64.0
+3.30
+First
+capture
+capture
+capture
+capture
+Second
+capture
+gs
+gs
+gs
+Input Views
+Generated Mesh
+Figure 6. Refining object reconstruction with Gaussian-scene
+views. After a failed first attempt, the agent renders new, closer
+views from the 3DGS scene for regeneration; the regenerated stool
+better matches the photos. All views are selected automatically.
+size and pose.
+Verification and correction.
+We show that verifying
+meshes and poses and then correcting poses, reselecting
+views, regenerating meshes, or using a procedural fallback
+as needed can also help improve quality (Table 3, bottom).
+This comparison evaluates the correction loop as a whole.
+5. Conclusion
+We presented SPLAGENT, a framework that uses a shared
+3DGS reference to connect object discovery with compo-
+sitional reconstruction. Image-based observations are asso-
+ciated and audited in the common scene frame to produce
+a measured inventory, which guides asset construction and
+placement. The same reference supports object-centric ren-
+dering and verification during reconstruction. Experiments
+show improved object recovery, particularly for small ob-
+jects on ScanNet++, and improved reconstruction under the
+reported metrics. Transferring the measured inventory to
+ShapeR and Fire3D also improves their surface reconstruc-
+tion.
+Limitations. Our method recovers more small objects, but
+its median surface error is similar to WorldSculpt’s on ob-
+8
+
+
+jects both methods recover. Most controlled comparisons
+use single runs on few scenes with unmatched budgets,
+making it difficult to separate workflow gains from the ef-
+fects of additional computation. Replacing the Gaussian
+scene changes both geometry and rendering capability. The
+view-selection study relies on VLM judgments, and incom-
+plete annotations leave some unmatched predictions unre-
+solved.
+Acknowledgement
+We acknowledge the computational resources provided by
+the Aalto Science-IT project.
+We acknowledge funding
+from the Research Council of Finland (353138, 362407,
+352788, 357301, 339730). We also thank Zanxi Ruan for
+helpful suggestions on paper writing.
+LLM Usage Statement
+Claude Opus 5.5 and Claude Sonnet 5.5 (via Claude Code)
+were used as assistants for programming (code writing and
+debugging) and for polishing the wording of the paper’s
+sentences. All research ideas, experimental design, results,
+and claims are our own, and the authors reviewed and take
+full responsibility for all code and text.
+Separately, the
+method itself calls LLMs/VLMs as pipeline components:
+GPT-6 Astra for the Layout and Audit Experts, view se-
+lection, procedural modeling, and verification, and Gem-
+ini 3 Flash for object detection and grouping in the In-
+ventory Expert (Sec. 4.1). The image model gpt-image-2
+generates textures and removes objects resting on beds, so-
+fas, and armchairs from generation inputs, and GPT-6 Astra
+and Claude Sonnet 5.5 serve as judges in the view-selection
+study.
+References
+[1] Andreea Ardelean,
+Mert
+¨Ozer,
+and Bernhard Egger.
+Gen3dsr: Generalizable 3d scene reconstruction via divide
+and conquer from a single view. In 2025 International Con-
+ference on 3D Vision (3DV), pages 616–626, 2025. 5, 6
+[2] Armen Avetisyan, Manuel Dahnert, Angela Dai, Manolis
+Savva, Angel X Chang, and Matthias Nießner. Scan2cad:
+Learning cad model alignment in rgb-d scans.
+In CVPR,
+pages 2609–2618. IEEE, 2019. 2
+[3] Armen Avetisyan, Christopher Xie, Henry Howard-Jenkins,
+Tsun-Yi Yang, Samir Aroudj, Suvam Patra, Fuyang Zhang,
+Duncan Frost, Luke Holland, Campbell Orme, Jakob Engel,
+Edward Miller, Richard Newcombe, and Vasileios Balntas.
+Scenescript: Reconstructing scenes with an autoregressive
+structured language model. In ECCV, 2024. 5, 8
+[4] Nicolas Carion, Laura Gustafson, Yuan-Ting Hu, Shoub-
+hik Debnath, Ronghang Hu, Didac Suris Coll-Vinent, Chai-
+tanya Ryali, Kalyan Vasudev Alwala, Haitham Khedr, An-
+drew Huang, et al. Sam 3: Segment anything with concepts.
+In ICLR, pages 138846–138923, 2026. 4, 5
+[5] Danpeng Chen, Hai Li, Weicai Ye, Yifan Wang, Weijian
+Xie, Shangjin Zhai, Nan Wang, Haomin Liu, Hujun Bao,
+and Guofeng Zhang. Pgsr: Planar-based gaussian splatting
+for efficient and high-fidelity surface reconstruction. IEEE
+TVCG, 31(9):6100–6111, 2024. 2
+[6] Xingyu Chen, Fu-Jen Chu, Pierre Gleize, Kevin J Liang,
+Alexander Sax, Hao Tang, Weiyao Wang, Michelle Guo,
+Thibaut Hardin, Xiang Li, et al. Sam 3d: 3dfy anything in
+images. In CVPR, pages 7220–7232, 2026. 2, 3, 5, 6
+[7] Zhimin Chen, Longlong Jing, Yingwei Li, and Bing Li.
+Bridging the domain gap: Self-supervised 3d scene under-
+standing with foundation models. NeurIPS, 36, 2024. 3
+[8] Zoey Chen, Aaron Walsman, Marius Memmel, Kaichun Mo,
+Alex Fang, Karthikeya Vemuri, Alan Wu, Dieter Fox, and
+Abhishek Gupta.
+Urdformer: A pipeline for constructing
+articulated simulation environments from real-world images.
+arXiv preprint arXiv:2405.11656, 2024. 3
+[9] Zhimin Chen, Liang Yang, Yingwei Li, Longlong Jing, and
+Bing Li. Sam-guided masked token prediction for 3d scene
+understanding. NeurIPS, 37:82962–82981, 2024. 3
+[10] Zhimin Chen, Xuewei Chen, Xiao Guo, Yingwei Li, Lon-
+glong Jing, Liang Yang, and Bing Li.
+Point cloud self-
+supervised learning via 3d to multi-view masked learner. In
+ICCV, pages 27618–27629. IEEE, 2025. 3
+[11] Brian Curless and Marc Levoy. A volumetric method for
+building complex models from range images. In Proceedings
+of the 23rd annual conference on Computer graphics and
+interactive techniques, pages 303–312, 1996. 2
+[12] Angela Dai, Matthias Nießner, Michael Zollh¨ofer, Shahram
+Izadi, and Christian Theobalt.
+Bundlefusion: Real-time
+globally consistent 3d reconstruction using on-the-fly surface
+reintegration. ACM TOG, 36(4):1, 2017. 2
+[13] Tianyuan Dai, Josiah Wong, Yunfan Jiang, Chen Wang, Cem
+Gokmen, Ruohan Zhang, Jiajun Wu, and Li Fei-Fei. Auto-
+mated creation of digital cousins for robust policy learning.
+In Conference on Robot Learning (CoRL), 2024. 3
+[14] Daniel DeTone, Tianwei Shen, Fan Zhang, Lingni Ma, Ju-
+lian Straub, Richard Newcombe, and Jakob Engel. Boxer:
+Robust lifting of open-world 2d bounding boxes to 3d. In
+ECCV, pages 38–55. Springer, 2026. 7, 5, 8
+[15] Mingyu Dong, Chong Xia, Mingyuan Jia, Weichen Lyu,
+Long Xu, Zheng Zhu, and Yueqi Duan. Replicateanyscene:
+Zero-shot video-to-3d composition via textual-visual-spatial
+alignment. arXiv preprint arXiv:2604.10789, 2026. 2, 3, 8
+[16] Daoyi Gao, D´avid Rozenberszki, Stefan Leutenegger, and
+Angela Dai. Diffcad: Weakly-supervised probabilistic cad
+model retrieval and alignment from an rgb image.
+ACM
+TOG, 43(4):1–15, 2024. 2
+[17] Qiao Gu, Ali Kuwajerwala, Sacha Morin, Krishna Murthy
+Jatavallabhula,
+Bipasha Sen,
+Aditya Agarwal,
+Corban
+Rivera, William Paul, Kirsty Ellis, Rama Chellappa, et al.
+Conceptgraphs: Open-vocabulary 3d scene graphs for per-
+ception and planning. In 2024 IEEE International Confer-
+ence on Robotics and Automation (ICRA), pages 5021–5028.
+IEEE, 2024. 2, 3
+[18] Haoyu Guo, Sida Peng, Haotong Lin, Qianqian Wang,
+Guofeng Zhang, Hujun Bao, and Xiaowei Zhou. Neural 3d
+9
+
+
+scene reconstruction with the manhattan-world assumption.
+In CVPR, pages 5501–5510. IEEE, 2022. 2
+[19] Ziniu Hu, Ahmet Iscen, Aashi Jain, Thomas Kipf, Yisong
+Yue, David A Ross, Cordelia Schmid, and Alireza Fathi.
+Scenecraft:
+An llm agent for synthesizing 3d scenes as
+blender code. In ICML, pages 19252–19282, 2024. 3
+[20] Binbin Huang, Zehao Yu, Anpei Chen, Andreas Geiger, and
+Shenghua Gao. 2d gaussian splatting for geometrically ac-
+curate radiance fields. In ACM SIGGRAPH 2024 conference
+papers, pages 1–11, 2024. 2
+[21] Ian Huang, Guandao Yang, and Leonidas Guibas. Blender-
+alchemy: Editing 3d graphics with vision-language models.
+In ECCV, pages 297–314. Springer, 2024. 3
+[22] Weikai Huang, Jieyu Zhang, Sijun Li, Jiafei Duan, Yunqian
+Cheng, Jaemin Cho, Matthew Wallingford, Rustin Soraki,
+Chris Dongjoo Kim, Shuo Liu, et al. Wilddet3d: Scaling
+promptable 3d detection in the wild. 2026. 5, 8
+[23] Zehuan Huang, Yuan-Chen Guo, Xingqiao An, Yunhan
+Yang, Yangguang Li, Zi-Xin Zou, Ding Liang, Xihui Liu,
+Yan-Pei Cao, and Lu Sheng. Midi: Multi-instance diffusion
+for single image to 3d scene generation. In CVPR, pages
+23646–23657. IEEE, 2025. 3, 5, 6
+[24] Zhening Huang, Xiaoyang Wu, Fangcheng Zhong, Heng-
+shuang Zhao, Matthias Nießner, and Joan Lasenby.
+Lite-
+reality: Graphics-ready 3d scene reconstruction from rgb-d
+scans. In NeurIPS, 2025. 2, 6, 7
+[25] Zhening Huang, Yueyan Li, Johnathan Chiu, Xiaoyang Lyu,
+Matt Zhou, Yuxin Yao, Joan Lasenby, and Shangzhe Wu.
+Litereality-agent: An agentic system for interactable 3d in-
+door scene reconstruction. arXiv preprint arXiv:2610.01863,
+2026. 2, 3, 6, 7
+[26] Bernhard Kerbl, Georgios Kopanas, Thomas Leimk¨uhler,
+George Drettakis, et al. 3d gaussian splatting for real-time
+radiance field rendering. ACM TOG, 42(4):139–1, 2023. 2
+[27] Weicheng Kuo, Anelia Angelova, Tsung-Yi Lin, and Angela
+Dai. Mask2cad: 3d shape prediction by learning to segment
+and retrieve. In ECCV, pages 260–277. Springer, 2020. 2
+[28] Justin Lazarow, David Griffiths, Gefen Kohavi, Francisco
+Crespo, and Afshin Dehghan. Cubify anything: Scaling in-
+door 3d object detection.
+In CVPR, pages 22225–22233.
+IEEE, 2025. 2
+[29] Baicheng Li, Dong Wu, Jun Li, Shunkai Zhou, Zecui Zeng,
+Lusong Li, and Hongbin Zha. Mv-sam3d: Adaptive multi-
+view fusion for layout-aware 3d generation. arXiv preprint
+arXiv:2603.11633, 2026. 3, 5
+[30] Yue Li, Qi Ma, Runyi Yang, Huapeng Li, Mengjiao Ma, Bin
+Ren, Nikola Popovic, Nicu Sebe, Ender Konukoglu, Theo
+Gevers, et al. Scenesplat: Gaussian splatting-based scene
+understanding with vision-language pretraining. In ICCV,
+2025. 5
+[31] Yongsen Mao, Junhao Zhong, Chuan Fang, Jia Zheng, Rui
+Tang, Hao Zhu, Ping Tan, and Zihan Zhou. Spatiallm: Train-
+ing large language models for structured indoor modeling. In
+NeurIPS, 2025. 5
+[32] Yanxu Meng, Haoning Wu, Ya Zhang, and Weidi Xie. Sce-
+negen: Single-image 3d scene generation in one feedforward
+pass. In 2026 International Conference on 3D Vision (3DV),
+pages 543–553. IEEE, 2026. 3, 5, 6
+[33] Ben Mildenhall, Pratul P Srinivasan, Matthew Tancik,
+Jonathan T Barron, Ravi Ramamoorthi, and Ren Ng. Nerf:
+Representing scenes as neural radiance fields for view syn-
+thesis. Communications of the ACM, 65(1):99–106, 2021.
+2
+[34] Richard A Newcombe, Shahram Izadi, Otmar Hilliges,
+David Molyneaux, David Kim, Andrew J Davison, Pushmeet
+Kohi, Jamie Shotton, Steve Hodges, and Andrew Fitzgibbon.
+Kinectfusion: Real-time dense surface mapping and track-
+ing. In 2011 10th IEEE international symposium on mixed
+and augmented reality, pages 127–136. Ieee, 2011. 2
+[35] Phuc Nguyen, Tuan Duc Ngo, Evangelos Kalogerakis,
+Chuang Gan, Anh Tran, Cuong Pham, and Khoi Nguyen.
+Open3dis: Open-vocabulary 3d instance segmentation with
+2d mask guidance. In CVPR, pages 4018–4028. IEEE, 2024.
+3
+[36] Junfeng Ni, Yixin Chen, Bohan Jing, Nan Jiang, Bin Wang,
+Bo Dai, Puhao Li, Yixin Zhu, Song-Chun Zhu, and Siyuan
+Huang. Phyrecon: Physically plausible neural scene recon-
+struction. NeurIPS, 37:25747–25780, 2024. 3
+[37] Junfeng Ni, Yu Liu, Ruijie Lu, Zirui Zhou, Song-Chun
+Zhu, Yixin Chen, and Siyuan Huang. Decompositional neu-
+ral scene reconstruction with generative diffusion prior. In
+CVPR, pages 6022–6033. IEEE, 2025. 2
+[38] Muyao Niu, Jixuan He, Ruihan Yu, Lian Fu, Yonghao Yu,
+Zheng-Hui Huang, Yifan Zhan, Fengbo Lan, Yongtao Ge,
+Yinqiang Zheng, et al.
+Worldsculpt:
+Generating com-
+positional worlds from grounded videos.
+arXiv preprint
+arXiv:2609.05416, 2026. 2, 3, 6, 7
+[39] Minghan Qin, Wanhua Li, Jiawei Zhou, Haoqian Wang, and
+Hanspeter Pfister. Langsplat: 3d language gaussian splatting.
+In CVPR, pages 20051–20060. IEEE, 2024. 3
+[40] Minghan Qin, Yuang Wang, Xiuyu Yang, Yushi Long, Yujian
+Zhang, Ruihuan Wang, Kai Ye, Yangang Zhang, and Hang
+Li. Lucida: Parse, generate, and place for composable real-
+to-sim scene modeling. arXiv preprint arXiv:2608.30821,
+2026. 2, 3
+[41] Xuqian Ren, Matias Turkulainen, Jiepeng Wang, Otto
+Seiskari, Iaroslav Melekhov, Juho Kannala, and Esa Rahtu.
+Ags-mesh: Adaptive gaussian splatting and meshing with
+geometric priors for indoor room reconstruction using smart-
+phones.
+In 2025 International Conference on 3D Vision
+(3DV), pages 1080–1090. IEEE, 2025. 2
+[42] Yukai Shi, Weiyu Li, Zihao Wang, Hongyang Li, Xingyu
+Chen, Ping Tan, and Lei Zhang. Scenemaker: Open-set 3d
+scene generation with decoupled de-occlusion and pose esti-
+mation model. In CVPR, pages 27146–27156, 2026. 2, 3, 5,
+6
+[43] Yawar Siddiqui, Duncan Frost, Samir Aroudj, Armen
+Avetisyan, Henry Howard-Jenkins, Daniel DeTone, Pierre
+Moulon, Qirui Wu, Zhengqin Li, Julian Straub, Richard
+Newcombe, and Jakob Engel. Shaper: Robust conditional
+3d shape generation from casual captures, 2026. 2, 3, 6, 7
+[44] Julian Straub, Daniel DeTone, Tianwei Shen, Nan Yang,
+Chris Sweeney, and Richard Newcombe. Efm3d: A bench-
+mark for measuring progress towards 3d egocentric founda-
+tion models. arXiv preprint arXiv:2406.10224, 2024. 5, 8
+10
+
+
+[45] Chunyi Sun, Junlin Han, Weijian Deng, Xinlong Wang, Zis-
+han Qin, and Stephen Gould. 3d-gpt: Procedural 3d model-
+ing with large language models. In 2025 International Con-
+ference on 3D Vision (3DV), pages 1253–1263. IEEE, 2025.
+3
+[46] Matias Turkulainen, Xuqian Ren, Iaroslav Melekhov, Otto
+Seiskari, Esa Rahtu, and Juho Kannala. Dn-splatter: Depth
+and normal priors for gaussian splatting and meshing.
+In
+2025 IEEE/CVF Winter Conference on Applications of Com-
+puter Vision (WACV), pages 2421–2431. IEEE, 2025. 2
+[47] Jingwen Wang, Tymoteusz Bleja, and Lourdes Agapito. Go-
+surf: Neural feature grid optimization for fast, high-fidelity
+rgb-d surface reconstruction. In 2022 International Confer-
+ence on 3D Vision (3DV), pages 433–442. IEEE, 2022. 2
+[48] Jiepeng Wang, Peng Wang, Xiaoxiao Long, Christian
+Theobalt, Taku Komura, Lingjie Liu, and Wenping Wang.
+Neuris: Neural reconstruction of indoor scenes using normal
+priors. In ECCV, pages 139–155. Springer, 2022. 2
+[49] Jianyuan Wang, Minghao Chen, Nikita Karaev, Andrea
+Vedaldi, Christian Rupprecht, and David Novotny. Vggt: Vi-
+sual geometry grounded transformer. In CVPR, pages 5294–
+5306. IEEE, 2025. 2
+[50] Peng Wang, Lingjie Liu, Yuan Liu, Christian Theobalt, Taku
+Komura, and Wenping Wang. Neus: Learning neural implicit
+surfaces by volume rendering for multi-view reconstruction.
+NeurIPS, 2021. 2
+[51] Shuzhe Wang,
+Vincent Leroy,
+Yohann Cabon,
+Boris
+Chidlovskii, and Jerome Revaud. Dust3r: Geometric 3d vi-
+sion made easy. In CVPR, pages 20697–20709. IEEE, 2024.
+2
+[52] Yifan Wang, Jianjun Zhou, Haoyi Zhu, Wenzheng Chang,
+Yang Zhou, Zizun Li, Junyi Chen, Jiangmiao Pang, Chun-
+hua Shen, and Tong He. π3: Permutation-equivariant visual
+geometry learning. In ICLR, 2026. 8, 5
+[53] Zehan Wang, Ziang Zhang, Tianyu Pang, Chao Du, Heng-
+shuang Zhao, and Zhou Zhao. Orient anything: Learning
+robust object orientation estimation from rendering 3d mod-
+els. arXiv preprint arXiv:2412.18605, 2024. 5
+[54] Qianyi Wu, Xian Liu, Yuedong Chen, Kejie Li, Chuanxia
+Zheng,
+Jianfei
+Cai,
+and
+Jianmin
+Zheng.
+Object-
+compositional neural implicit surfaces. In ECCV, pages 197–
+213. Springer, 2022. 2
+[55] Qianyi Wu, Kaisiyuan Wang, Kejie Li, Jianmin Zheng, and
+Jianfei Cai.
+Objectsdf++: Improved object-compositional
+neural implicit surfaces.
+In ICCV, pages 21707–21717.
+IEEE, 2023. 2
+[56] Tianhao Wu, Chuanxia Zheng, Frank Guan, Andrea Vedaldi,
+and Tat-Jen Cham. Amodal3r: Amodal 3d reconstruction
+from occluded 2d images. In ICCV, pages 9181–9193. IEEE,
+2025. 2
+[57] Yanmin Wu, Jiarui Meng, Haijie Li, Chenming Wu, Yahao
+Shi, Xinhua Cheng, Chen Zhao, Haocheng Feng, Errui Ding,
+Jingdong Wang, et al. Opengaussian: Towards point-level
+3d gaussian-based open vocabulary understanding. NeurIPS,
+37:19114–19138, 2024. 3
+[58] Chong Xia, Kai Zhu, Zizhuo Wang, Fangfu Liu, Zhizheng
+Zhang, and Yueqi Duan.
+Simrecon: Simready composi-
+tional scene reconstruction from real videos. arXiv preprint
+arXiv:2603.02133, 2026. 2
+[59] Hongchi Xia, Chih-Hao Lin, Hao-Yu Hsu, Quentin Leboutet,
+Katelyn Gao, Michael Paulitsch, Benjamin Ummenhofer,
+and Shenlong Wang.
+Holoscene: Simulation-ready inter-
+active 3d worlds from a single video. NeurIPS, 38:32501–
+32524, 2025. 3
+[60] Hongchi Xia, Entong Su, Marius Memmel, Arhan Jain, Ray-
+mond Yu, Numfor Mbiziwo-Tiapo, Ali Farhadi, Abhishek
+Gupta, Shenlong Wang, and Wei-Chiu Ma. Drawer: Digital
+reconstruction and articulation with environment realism. In
+CVPR, pages 21771–21782. IEEE, 2025. 3
+[61] Hongchi Xia, Tianhang Cheng, Wei-Chiu Ma, and Shenlong
+Wang.
+Fire3d: Feed-forward interactive 3d scene recon-
+struction within a minute. arXiv preprint arXiv:2609.08848,
+2026. 2, 3, 6, 7
+[62] Mi Yan, Jiazhao Zhang, Yan Zhu, and He Wang. Maskclus-
+tering: View consensus based mask graph clustering for
+open-vocabulary 3d instance segmentation. In CVPR, pages
+28274–28284. IEEE, 2024. 2, 3, 7, 8
+[63] Zesong Yang, Bangbang Yang, Wenqi Dong, Chenxuan Cao,
+Liyuan Cui, Yuewen Ma, Zhaopeng Cui, and Hujun Bao. In-
+stascene: Towards complete 3d instance decomposition and
+reconstruction from cluttered scenes. In ICCV, pages 7771–
+7781, 2025. 2
+[64] Kaixin Yao, Longwen Zhang, Xinhao Yan, Yan Zeng, Qix-
+uan Zhang, Lan Xu, Wei Yang, Jiayuan Gu, and Jingyi Yu.
+Cast: Component-aligned 3d scene reconstruction from an
+rgb image. ACM TOG, 44(4):1–19, 2025. 3
+[65] Mingqiao Ye, Martin Danelljan, Fisher Yu, and Lei Ke.
+Gaussian grouping: Segment and edit anything in 3d scenes.
+In ECCV, pages 162–179. Springer, 2024. 2
+[66] Vickie Ye, Ruilong Li, Justin Kerr, Matias Turkulainen,
+Brent Yi, Zhuoyang Pan, Otto Seiskari, Jianbo Ye, Jeffrey
+Hu, Matthew Tancik, et al. gsplat: An open-source library for
+gaussian splatting. Journal of Machine Learning Research,
+26(34):1–17, 2025. 7
+[67] Chandan Yeshwanth, Yueh-Cheng Liu, Matthias Nießner,
+and Angela Dai. Scannet++: A high-fidelity dataset of 3d
+indoor scenes. In ICCV, pages 12–22. IEEE, 2023. 2, 5
+[68] Huangyue Yu, Baoxiong Jia, Yixin Chen, Yandan Yang,
+Puhao Li, Rongpeng Su, Jiaxin Li, Qing Li, Wei Liang,
+Song-Chun Zhu, et al.
+Metascenes: Towards automated
+replica creation for real-world 3d scans.
+In CVPR, pages
+1667–1679. IEEE, 2025. 2
+[69] Zehao Yu, Songyou Peng, Michael Niemeyer, Torsten Sat-
+tler, and Andreas Geiger.
+Monosdf: Exploring monocu-
+lar geometric cues for neural implicit surface reconstruction.
+NeurIPS, 35:25018–25032, 2022. 2
+[70] Zehao Yu, Torsten Sattler, and Andreas Geiger. Gaussian
+opacity fields: Efficient adaptive surface reconstruction in
+unbounded scenes. ACM TOG, 43(6):1–13, 2024. 2
+[71] Andrii Zadaianchuk, Leonardo Barcellona, Lennard Schuen-
+emann,
+Christian
+Gumbsch,
+Zehao
+Wang,
+Muham-
+mad Zubair Irshad, Fabien Despinoy, Rahaf Aljundi, Stratis
+Gavves, and Sergey Zakharov. Reconstruction by genera-
+tion: 3d multi-object scene reconstruction from sparse ob-
+servations, 2026. 2, 3, 5, 6
+11
+
+
+SPLAGENT: 3DGS-Guided Agentic Discovery and Reconstruction of
+Compositional Indoor Scenes
+Supplementary Material
+A. Method Details
+A.1. Core Decision Rules
+Inventory and audit.
+The Inventory Expert uses Gemini
+to decide which detections across views belong to the same
+physical object. For each request, a program assigns ev-
+ery detection a unique label and overlays its SAM3 mask
+and label on the source frame. Gemini receives all frames
+containing detections in the request, together with each de-
+tection’s name and lifted 3D position. For each object type,
+it also receives the maximum number of detections of that
+type in any single frame.
+Gemini reviews each labeled detection. It can (i) assign
+the detection to an object as an observation of the whole
+object or one of its parts, (ii) reject the detection and state
+a reason, such as a reflection, duplicate box, tiny debris,
+or other false detection, or (iii) identify a mask that covers
+multiple objects and provide a separate box for each. For
+a detection observed in only one frame, Gemini checks the
+other views of the same area already included in the request.
+When Gemini splits a detection, the program discards the
+original mask, segments each new box with SAM3, and lifts
+the resulting masks into 3D. It records one entry per object
+with its supporting frames, masks, and 3DGS surface. If
+Gemini omits a label, the program assigns that detection to
+the object with the greatest overlap in 3DGS surface.
+The Audit Expert reconciles the grouped instances with
+the layout inventory. It reviews the layout frames, the full
+scene-wide list, and a gallery of views and masks for each
+entry. It can keep, rename, merge, remove, or split entries
+and add missing objects. The audit uses the aligned 3DGS
+scene and calibrated views to measure object boxes, with
+plane fitting and ray triangulation where applicable.
+Construction routes.
+The procedural route handles sim-
+ple rigid solids, doors, panels, built-in cabinetry, fixtures,
+and wall or ceiling elements. The generative route handles
+objects with detailed geometry, soft objects, plants, and dec-
+orative lights. For each object assigned to generation, the
+system records its body type and support. Soft objects in-
+clude items that can drape or compress, such as towels, rugs,
+and pillows. The support identifies the surface or object that
+holds the item in place, such as the floor, a wall, the ceiling,
+or another object.
+View selection, verification, and retries.
+For each ob-
+ject assigned to generation, the system renders 16 candidate
+Table S1. VLM decisions and program operations in the fixed
+workflow.
+Step
+VLM decisions
+Program operations
+Inventory
+Detect and group instances
+across views. Audit the inven-
+tory.
+Lift masks to 3D, flag potential
+duplicates, and check frame sup-
+port.
+Measurement
+Mark points for measurement.
+Fit planes and triangulate marked
+points.
+Route and plan
+Choose the construction route
+and specify procedural geom-
+etry.
+Execute the construction plan.
+View selection
+Screen and rank photos and
+rendered views.
+Render candidate views, check
+mask–box overlap, and select di-
+verse viewpoints.
+Verification
+Check shape and placement.
+Identify shape, pose, or box er-
+rors.
+Allow up to two generation at-
+tempts, three pose corrections
+(one for scan-fitted poses), and
+one remeasurement. Apply fall-
+back when eligible.
+Repair
+Identify detached parts, sup-
+port gaps, and intersections.
+Apply bounded geometric re-
+pairs.
+views around its measured box using eight azimuths at two
+elevations. The framing is set to 1.35 times the box half-
+diagonal. For objects with cavities, the system adds eight
+steeper views to show the interior. It can render further
+views as needed and keeps those in which the box is largely
+visible and unoccluded.
+The VLM screens up to eight captured photos and eight
+3DGS renderings, each paired with a SAM3 mask. It retains
+views whose masks isolate the target and ranks them by
+quality. A program discards views whose mask ray misses
+the measured box and selects photos from different viewing
+directions. Each generation attempt typically uses up to four
+views. The first attempt favors captured photos showing the
+whole object.
+The verifier checks the candidate’s identity, proportions,
+parts, openings, placement, and orientation. For container-
+like objects such as basins and drawers, it also checks
+that the opening is unobstructed and that the interior depth
+agrees with the observations. Its findings determine the next
+step.
+• Shape or identity error. The VLM re-screens the candi-
+date views using the verifier’s reason for rejection. The
+system renders additional 3DGS views for this attempt,
+and later attempts increasingly favor Gaussian renderings.
+The system regenerates the mesh once, allowing at most
+two generation attempts in total.
+• Pose error with correct shape. The system applies up to
+three rounds of bounded correction of position, orienta-
+tion, and uniform scale. If the pose was fitted to the scan,
+1
+
+
+Table S2. Key settings for object discovery, reconstruction, and
+texturing.
+Setting
+Value
+Small-object search
+Up to 400 close-up frames within 1.5 m.
+Duplicate review
+Flag same-type entries with centers at most
+max(0.3 m, s/2) apart, where s is the size of the
+smaller object.
+Frame support
+Target at least 4 frames per object. Seek addi-
+tional views for entries below this target and re-
+move those still supported by only one frame.
+3DGS
+candidate
+views
+16 views at 768 px (8 azimuths × 2 elevations),
+framed at 1.35× the box half-diagonal. Add 8
+steeper views for objects with cavities.
+View screening
+Up to 8 captured photos and 8 renderings per ob-
+ject.
+Generation inputs
+Up to 4 views per attempt.
+Generation attempts
+At most 2 per object.
+Pose correction
+Up to 3 rounds, or 1 round if the pose was fitted
+to the scan.
+GPT-6 Astra reason-
+ing effort
+xhigh for the Layout & Large Furniture Expert
+and the Audit Expert. medium for view selec-
+tion, procedural modeling, and verification.
+Texturing
+1024 px texture from 12 views.
+it allows one correction round.
+• Box error.
+The system remeasures the box once and
+places the same mesh again.
+• Neither generation attempt passes. Eligible objects pro-
+ceed to procedural fallback.
+Assembly and geometric repair.
+Instances of the same
+fixed-shape model share a mesh unless verification fails.
+During assembly, the system may add missing fittings or
+substitute a better-aligned mesh of the same model. Stage 3
+then applies bounded repairs without physics simulation.
+It reattaches detached components and translates objects to
+bring them into contact with their supports or resolve con-
+firmed overlaps. These translations preserve object shape
+and orientation. A VLM reviews ambiguous cases, and the
+system reports any remaining gaps or overlaps.
+Texturing and export.
+Once geometry is fixed, the sys-
+tem compares mesh renderings with 3DGS renderings from
+the same calibrated viewpoints. It first corrects for differ-
+ences in global exposure and white balance. A VLM then
+compares each object with its 3DGS view and assigns each
+part a material type, such as wood, metal, or glass, and
+surface parameters such as roughness and metallic value.
+The system transfers colors from the 3DGS to the meshes
+and compensates for baked-in shading where this improves
+agreement with the observations. It exports the scene in
+metric coordinates as Blender and glTF assets. We compute
+box metrics before texturing and do not evaluate geometric
+repair or texturing separately.
+Related
+methods
+and
+scope
+of
+comparison.
+DP-
+Recon [37], Amodal3R [56], and InstaScene [63] use in-
+stance masks or learned instance features to decompose
+scenes or complete occluded objects.
+We exclude them
+from our end-to-end comparison because our evaluation
+also covers object discovery and metric localization. Open-
+vocabulary 3D instance segmentation followed by single-
+image 3D generation offers a straightforward baseline for
+this task. We evaluate MaskClustering [62] as an inventory
+baseline.
+SimRecon [58] and ReplicateAnyScene [15] are closer
+to our end-to-end task.
+Both reconstruct compositional
+scenes from video. SimRecon optimizes projected views
+for object completion, while ReplicateAnyScene composes
+scenes by aligning textual, visual, and spatial cues. The
+contribution of SPLAGENT lies in how it connects discov-
+ery, measurement, and verification. A VLM identifies in-
+stances across views, each instance receives a measured 3D
+box in the shared 3DGS scene, and verification can trigger
+view reselection for generation or box remeasurement. We
+did not evaluate either system directly, so their relative per-
+formance on small objects remains open.
+Incomplete reference annotations also make it difficult to
+determine whether an unmatched small-object prediction is
+a false positive or a real object missing from the annotations.
+Future evaluation on a densely annotated benchmark such
+as CA-1M [28] could help distinguish these cases.
+A.2. Reproducibility details
+Models and implementation.
+We use GPT-6 Astra
+(gpt-6-astra) for layout analysis, inventory audit-
+ing, view selection, procedural modeling, and verifi-
+cation.
+The Inventory Expert uses Gemini 3 Flash
+(gemini-3-flash-preview) for detection,
+cross-
+view grouping, and duplicate review.
+We accessed both
+models in October–November 2026. SAM3 produces the
+segmentation masks, MV-SAM3D generates object meshes,
+and Blender handles scene construction and rendering. Ta-
+ble S2 lists the reasoning effort for each GPT-6 Astra role,
+the view-selection settings, and the limits on generation and
+pose correction.
+Image
+editing
+and
+texture
+generation.
+We
+use
+gpt-image-2 for two tasks.
+When generating a
+bed, sofa, or armchair, we use the model to remove objects
+resting on it, such as pillows, covers, or clothing, if they
+have separate entries in the construction plan. The model
+fills in the occluded surface where these objects leave
+holes covering 0.3% to 60% of the target mask. The mesh
+generator uses the edited images, while placement and
+verification use the original observations.
+The optional
+material step also uses gpt-image-2 to generate fine
+texture details.
+2
+
+
+Table S3. Per-scene GPU usage and wall-clock time. Ranges give the minimum and maximum across scenes. Timing excludes earlier
+pipeline stages and per-scene 3DGS reconstruction.
+ScanNet++ (20 scenes)
+KReal (15 scenes)
+Per-scene statistic
+Mean
+Range
+Mean
+Range
+Cumulative GPU usage (H200 GPU-hours)
+Total for MV-SAM3D generation and SAM3 mask processing
+1.9
+0.2–5.5
+1.9
+0.2–3.5
+MV-SAM3D generation alone
+1.6
+0.1–4.9
+1.5
+0.1–2.9
+Wall-clock time (hours)
+Time with at least one MV-SAM3D generation job running
+0.39
+0.06–1.18
+0.74
+0.06–1.58
+Stages 02–04, excluding MV-SAM3D generation
+0.56
+0.02–2.63
+0.69
+0.04–3.40
+Table S4. Construction routes and verification outcomes across the evaluation scenes. Each dataset column pair gives the total number of
+objects and the mean per scene. The indented fallback row is a subset of all procedural fallbacks. Verification outcomes can overlap.
+ScanNet++ (20 scenes)
+KReal (15 scenes)
+Object count
+Total
+Per scene
+Total
+Per scene
+Final construction route
+GPT-authored procedural structure and layout elements
+1,044
+52.2
+1,060
+70.7
+GPT-built procedural fallbacks
+342
+17.1
+255
+17.0
+Fallback after a generated mesh was rejected
+177
+8.8
+176
+11.7
+Retained MV-SAM3D meshes
+1,225
+61.2
+869
+57.9
+Verification outcomes for retained MV-SAM3D meshes
+Rejected by the shape or pose check at least once
+479
+23.9
+217
+14.5
+Regenerated after the first attempt
+275
+13.8
+164
+10.9
+Pose corrected during verification
+264
+13.2
+165
+11.0
+Best attempt retained after the retry limit without passing verification
+359
+18.0
+112
+7.5
+Compute and runtime.
+Table S3 reports per-scene cu-
+mulative GPU usage and wall-clock time. Mesh genera-
+tion and mask processing together average 1.9 H200 GPU-
+hours per scene on each dataset. MV-SAM3D generation
+jobs run in parallel, with a mean per-scene peak of 7.6 con-
+current jobs on ScanNet++ and 4.8 on KReal.
+To mea-
+sure active generation time, we count each interval during
+which at least one generation job is running, counting over-
+lapping intervals only once. We report the time spent on
+other operations in stages 02–04 separately. Earlier stages
+and per-scene 3DGS reconstruction were not timed. We use
+“training-free” to mean that the foundation models remain
+frozen. The pipeline still requires per-scene 3DGS opti-
+mization.
+Construction and verification outcomes.
+Table S4 re-
+ports how the final objects were built and how often gen-
+erated meshes underwent regeneration or pose correction.
+Each generation attempt, including retries for the same ob-
+ject, contributes to the workload in Table S3. The route
+counts in Table S4 describe the final object retained after
+these decisions.
+Controlled comparisons.
+Given the cost of a full run, we
+ran each controlled ablation variant once per scene on the
+same three scenes used for the controlled baseline compar-
+ison. A single run per configuration per scene provides no
+estimate of run-to-run variability. Differences of a few per-
+centage points, such as the change in precision after remov-
+ing the small-object pass, should therefore be interpreted
+cautiously.
+Development, evaluation, and release.
+We developed
+the prompts, thresholds, and routing rules on two KReal
+scenes outside the evaluation set. Object discovery, view
+selection, construction, and verification operate without ac-
+cess to the pseudo ground-truth 3D boxes or reference
+meshes. We use these references only for evaluation. We
+will release the code and full configuration, including the
+prompts for each pipeline stage and evaluation judge, the
+VLM sampling parameters, and the specifications for pro-
+cedural primitives and templates.
+B. Experimental Details
+B.1. Datasets and compared methods
+Evaluation scenes.
+Table S5 lists the evaluation scenes.
+KReal captures.
+Figure S1 shows the capture coverage
+and object annotations for three of the 15 KReal scenes.
+For each scene, the figure pairs an overview of the 3DGS
+3
+
+
+3DGS Render
+GT Bbox
+RGB Capture
+Figure S1. Example KReal scenes. Left: the reconstructed Gaussian scene viewed from above, with the ceiling and the wall facing the
+camera removed. Middle: the same view with pseudo ground-truth 3D bounding boxes. Right: four RGB frame examples captured in the
+scene.
+reconstruction with four captured images. The overview
+shows the manually annotated 3D bounding boxes, which
+4
+
+
+Table S5. Evaluation scenes.
+ScanNet++ (20 scenes)
+KReal (15 scenes)
+01ce24e652
+08bbbdcc3d
+0f69aefe3d
+12c0f7a7da
+K01
+K02
+K03
+K04
+16c9bd2e1e
+1841a0b525
+2a1b555966
+2ab7bea148
+K05
+K06
+K07
+K08
+2c7c10379b
+32280ecbca
+3549335582
+390eda9157
+K09
+K10
+K11
+K12
+52599ae063
+6e420fd87a
+72f527a47c
+791a5c253d
+K13
+K14
+K15
+8be0cd3817
+9ad3639fbe
+9f79564dbf
+ec614d4e30
+Table S6. Inputs of the compared methods; all start from the same
+posed RGB frames.
+Method
+Inputs
+Fire3D
+RGB frames; depth predicted by Pi3X [52]
+WorldSculpt
+RGB frames with camera poses; depth predicted by Pi3X;
+SAM3 mask tracks prompted with a fixed generic vocab-
+ulary, from which its instance masks and 3D boxes are
+derived (the recipe of its 3DGS-world application)
+ShapeR
+RGB frames; object boxes predicted by EFM3D [44]
+LiteReality,
+LiteReality-Agent
+RGB frames and depth (iPhone depth on ScanNet++, ren-
+dered depth on KReal); room layout from SpatialLM [31],
+object boxes from Boxer [14], orientations from Orient
+Anything [53] (in place of the RoomPlan output that nei-
+ther dataset provides)
+SPLAGENT
+RGB frames; a 3DGS reconstruction built per scene from
+the same frames (preprocessing not counted)
+serve as pseudo ground truth for evaluating object recovery
+and localization. We use anonymous scene identifiers K01–
+K15 (Table S5). All scenes were captured with the informed
+consent of the occupants. No people appear in the captures.
+Inputs to the compared methods.
+Table S6 lists the in-
+puts to each method. All methods use the same source RGB
+images. We provide each baseline with the auxiliary in-
+puts required by its pipeline, using recent open models to
+compute image-derived inputs. LiteReality and LiteReality-
+Agent also receive depth: the iPhone depth on ScanNet++
+and rendered depth on KReal. SPLAGENT uses the cali-
+brated images and a 3DGS reconstruction built from them.
+This evaluation therefore compares complete systems under
+their respective input requirements.
+B.2. Additional Evaluation Protocols
+Frame-wise comparison with single-image methods.
+Table S7 compares SPLAGENT with six single-image re-
+construction methods: SceneGen [32], SceneMaker [42],
+MIDI [23], Gen3DSR [1], SAM3D [6], and RecGen [71].
+We exclude frames that contain no objects or are dominated
+by doors, windows, or curtains, then randomly select 10 of
+the remaining frames per scene. This yields 200 frames for
+ScanNet++ and 150 for KReal. Each baseline reconstructs
+the scene from a single selected frame. We align its out-
+put to the reference depth for that frame and remove objects
+predicted as doors, windows, or curtains.
+For SPLAGENT, we select objects from the multi-view
+reconstruction using the same camera viewpoint. We ac-
+count for occlusion by room structure and retain the full
+mesh of each predicted instance with at least 2,000 visible
+pixels in the selected frame. This selection uses only the
+predicted scene and camera parameters.
+Comparison with 3D object detectors.
+Table S12 com-
+pares SPLAGENT with four 3D object detectors: Boxer [14],
+EFM3D [44], SceneScript [3], and WildDet3D [22]. These
+methods output oriented boxes, so we evaluate them using
+box metrics. On ScanNet++, we run the detectors on the
+same posed iPhone frames and transform their predicted
+boxes into the reference coordinate frame.
+C. Additional Results
+C.1. Object Recovery
+Comparison with 3D object detectors.
+Table S12 com-
+pares boxes fitted to our reconstructed meshes with pre-
+dictions from dedicated 3D object detectors.
+On the 20
+ScanNet++ scenes, SPLAGENT achieves an all-object F1 of
+59.35%, compared with 36.28% for Boxer, the strongest de-
+tector on this dataset. On the 15 KReal scenes, SPLAGENT
+achieves 49.77%, compared with 40.44% for EFM3D. For
+small objects, SPLAGENT achieves F1 scores of 34.68% on
+ScanNet++ and 16.48% on KReal. The best detector scores
+are 0.09% and 3.03%, respectively.
+Precision and recall.
+Table S8 reports precision, recall,
+and F1 for the multi-view reconstruction comparison in Ta-
+ble 1. Among these methods, SPLAGENT achieves the high-
+est recall and F1 on both datasets for all objects and for
+small objects.
+Its all-object precision is lower than that
+of ShapeR and LiteReality on ScanNet++ and lower than
+that of Fire3D, ShapeR, and LiteReality on KReal.
+On
+ScanNet++, however, SPLAGENT recovers 68.19% of the
+reference objects, compared with 23.92% for ShapeR and
+22.10% for LiteReality. For small objects on ScanNet++,
+SPLAGENT ranks second in precision (29.61%) to World-
+Sculpt (34.88%) and achieves substantially higher recall
+(52.52% versus 9.32%). This mainly reflects how many
+objects each method reports. ShapeR and LiteReality are
+conservative: judging from their precision and recall, they
+output fewer than half as many boxes as there are reference
+objects, mostly large furniture, which gives a high precision
+at the cost of a low recall. SPLAGENT reports more than
+5
+
+
+Table S7. Frame-wise foreground comparison with single-image baselines on ScanNet++ and KReal. All methods are evaluated on the
+same per-frame target; baselines use a single image, whereas the foreground of Ours is extracted from our multi-view reconstruction. Best
+and second-best results are highlighted as in the main table. Results are averaged over 20 ScanNet++ and 15 KReal scenes.
+Methods
+ScanNet++
+KReal
+3D Objects Detection
+3D Scene Reconstruction
+3D Objects Detection
+All Objects (%)↑
+Small Objects (%)↑
+All Objects (%)↑
+Small Objects (%)↑
+P
+R
+F1
+P
+R
+F1
+3D IoU (%)↑
+Acc (m)↓
+Comp (m)↓
+CD (m)↓
+F@5cm↑
+P
+R
+F1
+P
+R
+F1
+3D IoU (%)↑
+SceneGen [32]
+19.52 12.42
+14.70
+2.11
+0.09
+0.16
+21.28
+0.289
+0.443
+0.366
+15.27
+18.79
+15.70
+16.82
+0.00
+0.00
+0.00
+19.39
+SceneMaker [42] 24.52 17.67
+20.14
+1.72
+0.59
+0.83
+22.13
+0.216
+0.392
+0.304
+20.97
+28.30
+25.92
+26.69
+0.20
+0.11
+0.15
+26.44
+MIDI [23]
+18.12 12.87
+14.81
+0.62
+0.32
+0.41
+16.41
+0.231
+0.624
+0.427
+22.57
+19.63
+18.90
+18.86
+0.27
+0.33
+0.31
+20.20
+Gen3DSR [1]
+22.72 32.11
+26.41
+5.99
+18.27
+8.95
+17.05
+0.925
+0.364
+0.644
+21.87
+25.41
+39.49
+30.65
+4.07
+11.66
+6.11
+21.68
+SAM3D [6]
+35.84 27.15
+30.36
+5.54
+3.15
+3.67
+28.17
+0.126
+0.370
+0.248
+32.84
+34.51
+35.54
+34.40
+4.63
+4.46
+4.46
+29.99
+RecGen [71]
+37.80 28.15
+31.77
+11.83
+5.93
+7.76
+23.77
+0.108
+0.393
+0.251
+36.55
+40.94
+41.50
+40.52
+7.11
+6.11
+6.37
+30.19
+Ours
+63.51
+70.92
+66.53
+35.89
+50.32
+39.12
+59.25
+0.142
+0.083
+0.112
+66.05
+60.24
+74.74
+65.91
+18.61
+32.28
+22.95
+64.02
+Table S8. Precision, recall, and F1 (%) behind the detection columns of Table 1 (means over 20 ScanNet++ and 15 KReal scenes; small =
+longest side below 0.2 m). P, R, and F1 are computed per scene and then averaged. Highlighting as in Table 1.
+Methods
+ScanNet++
+KReal
+All Objects (%)↑
+Small Objects (%)↑
+All Objects (%)↑
+Small Objects (%)↑
+P
+R
+F1
+P
+R
+F1
+P
+R
+F1
+P
+R
+F1
+Fire3D [61]
+40.29 26.00 30.81
+4.27
+1.26
+1.89
+53.61 38.06 43.74
+4.72
+2.17
+2.60
+WorldSculpt [38]
+42.65 34.13 36.99 34.88
+9.32
+12.96 34.35 34.68 33.83 11.69 11.07
+8.74
+ShapeR [43]
+65.40 23.92 33.80
+2.50
+0.05
+0.09
+52.00 34.93 40.94 13.33
+1.06
+1.94
+LiteReality [24]
+68.06 22.10 32.34
+0.00
+0.00
+0.00
+51.69 23.89 31.58
+4.44
+0.99
+1.56
+LiteReality-Agent [25] 35.45 27.25 29.42
+1.20
+1.88
+1.40
+31.63 27.97 28.97
+1.00
+0.99
+0.97
+Ours
+54.36 68.19 59.35 29.61 52.52 34.68 40.64 67.77 49.77 13.51 36.98 16.48
+Table S9.
+Precision, recall, and F1 (%) behind Table 4 (au-
+tonomous GPT baselines and SPLAGENT on three ScanNet++
+scenes; boxes of the final reconstruction).
+All objects ↑
+Small objects ↑
+Method
+P
+R
+F1
+P
+R
+F1
+GPT-video
+9.36
+7.02
+7.34
+0.00
+0.00
+0.00
+GPT-3DGS
+38.74
+22.82
+28.54
+6.94
+1.04
+1.74
+GPT-3DGS+tools
+42.99
+23.22
+30.11
+16.67
+5.80
+8.60
+GPT-video+tools
+27.26
+16.61
+20.11
+0.00
+0.00
+0.00
+Ours w/o 3DGS
+26.08
+25.31
+25.56
+11.94
+9.33
+10.47
+Ours
+57.31
+56.34
+56.68
+34.88
+44.34
+38.89
+twice as many boxes, including small and less prominent
+objects, so some of its additional predictions are inevitably
+wrong.
+The reference boxes are fitted to incomplete laser-scan
+meshes on ScanNet++ and annotated manually on KReal.
+A prediction of a real object missing from the annotations
+counts as a false positive. We did not manually verify un-
+matched predictions, so we cannot quantify how much an-
+notation coverage affects the reported precision.
+Table S9 gives the corresponding results for the
+autonomous-agent comparison in Table 4. In this compar-
+ison, SPLAGENT achieves the highest all-object precision
+(57.31%), recall, and F1.
+Sensitivity to the IoU threshold.
+Tables S10 and S11
+report precision, recall, and F1 at IoU thresholds of 0.1,
+0.25, and 0.5. We use 0.25 for the main comparison. On
+ScanNet++, SPLAGENT achieves the highest F1 at all three
+thresholds, both overall and for small objects. On KReal,
+SPLAGENT also leads in overall F1 at all three thresholds
+and in small-object F1 at 0.1 and 0.25. At 0.5, WorldSculpt
+achieves higher small-object precision and a slightly higher
+F1 (4.04% versus 3.62%), while SPLAGENT retains more
+than twice WorldSculpt’s recall (11.43% versus 5.17%).
+C.2. Reconstruction Quality
+Surface accuracy on shared instances.
+Table S13 com-
+pares SPLAGENT with each baseline on the reference ob-
+jects that both methods recover. We use the class-agnostic
+box matching protocol from Table 1, with IoU ≥0.25 and
+room structure excluded. For each matched prediction, we
+sample 20,000 points on its mesh and measure their dis-
+tances to the matched reference surface. We report this one-
+sided distance because the reference meshes are incomplete.
+Each row uses a different set of shared instances, so the two
+methods should be compared within each row.
+6
+
+
+Table S10. All objects. P, R, and F1 (%) of the full-scene comparison at three IoU thresholds (the IoU 0.25 column is the value reported in
+Table 1). P, R, and F1 are computed per scene and then averaged; the best value of each column is in bold.
+Methods
+IoU 0.1 ↑
+IoU 0.25 ↑
+IoU 0.5 ↑
+P
+R
+F1
+P
+R
+F1
+P
+R
+F1
+ScanNet++ (20 scenes)
+Fire3D [61]
+62.43
+38.75
+46.76
+40.29
+26.00
+30.81
+17.38
+10.54
+12.77
+WorldSculpt [38]
+62.65
+47.92
+53.10
+42.65
+34.13
+36.99
+20.40
+15.67
+16.99
+ShapeR [43]
+85.12
+30.92
+44.05
+65.40
+23.92
+33.80
+36.03
+13.88
+19.04
+LiteReality [24]
+80.01
+25.91
+37.95
+68.06
+22.10
+32.34
+39.93
+12.32
+18.27
+LiteReality-Agent [25]
+49.07
+37.82
+40.76
+35.45
+27.25
+29.42
+15.79
+12.94
+13.42
+Ours
+64.45
+80.06
+70.17
+54.36
+68.19
+59.35
+28.41
+36.23
+31.21
+KReal (15 scenes)
+Fire3D [61]
+70.08
+49.31
+56.84
+53.61
+38.06
+43.74
+27.21
+19.48
+22.20
+WorldSculpt [38]
+51.33
+52.07
+50.68
+34.35
+34.68
+33.83
+12.84
+12.18
+12.30
+ShapeR [43]
+63.90
+42.21
+49.82
+52.00
+34.93
+40.94
+29.27
+20.01
+23.37
+LiteReality [24]
+61.65
+28.53
+37.76
+51.69
+23.89
+31.58
+33.39
+14.60
+19.45
+LiteReality-Agent [25]
+44.04
+36.62
+39.04
+31.63
+27.97
+28.97
+16.76
+15.57
+15.63
+Ours
+49.09
+79.42
+59.27
+40.64
+67.77
+49.77
+23.58
+40.80
+29.37
+Table S11. Small objects (longest side below 0.2 m). P, R, and F1 (%) of the full-scene comparison at three IoU thresholds (the IoU 0.25
+column is the value reported in Table 1). P, R, and F1 are computed per scene and then averaged; the best value of each column is in bold.
+Methods
+IoU 0.1 ↑
+IoU 0.25 ↑
+IoU 0.5 ↑
+P
+R
+F1
+P
+R
+F1
+P
+R
+F1
+ScanNet++ (20 scenes)
+Fire3D [61]
+19.36
+6.99
+9.78
+4.27
+1.26
+1.89
+0.00
+0.00
+0.00
+WorldSculpt [38]
+48.98
+14.49
+19.71
+34.88
+9.32
+12.96
+9.32
+2.12
+2.53
+ShapeR [43]
+20.00
+0.47
+0.92
+2.50
+0.05
+0.09
+2.50
+0.05
+0.09
+LiteReality [24]
+15.00
+0.34
+0.66
+0.00
+0.00
+0.00
+0.00
+0.00
+0.00
+LiteReality-Agent [25]
+13.81
+8.93
+7.75
+1.20
+1.88
+1.40
+0.56
+1.25
+0.77
+Ours
+40.31
+67.85
+46.66
+29.61
+52.52
+34.68
+7.39
+13.99
+8.73
+KReal (15 scenes)
+Fire3D [61]
+27.56
+12.54
+15.12
+4.72
+2.17
+2.60
+0.00
+0.00
+0.00
+WorldSculpt [38]
+28.30
+23.39
+18.65
+11.69
+11.07
+8.74
+6.23
+5.17
+4.04
+ShapeR [43]
+20.00
+4.95
+6.97
+13.33
+1.06
+1.94
+6.67
+0.74
+1.33
+LiteReality [24]
+11.11
+1.37
+2.28
+4.44
+0.99
+1.56
+0.00
+0.00
+0.00
+LiteReality-Agent [25]
+5.20
+3.44
+4.05
+1.00
+0.99
+0.97
+0.00
+0.00
+0.00
+Ours
+17.50
+57.87
+22.29
+13.51
+36.98
+16.48
+2.60
+11.43
+3.62
+C.3. Controlled Pipeline Comparisons
+Object inventory construction.
+Table S14 compares our
+measured inventory with two alternative methods for ob-
+taining object boxes on the three scenes used for the con-
+trolled comparisons. The first four rows use Gemini detec-
+tions as box prompts for Boxer [14], with Boxer’s default
+confidence threshold. We consolidate boxes with the same
+name across frames using 3D non-maximum suppression at
+an IoU threshold of 0.25. These variants omit VLM group-
+ing, inventory auditing, and 3DGS-based measurement.
+The All-object detections row uses only the first Gemini
+pass, which searches for objects of all sizes. The next two
+rows test separate changes to this baseline. + small-object
+detections adds detections from a second pass dedicated to
+small objects. Keep boxes seen in ≥2 frames removes
+boxes supported by only one frame, since these are often
+false detections. The fourth row combines both changes.
+All rules were fixed before evaluation. The next two rows
+use the official MaskClustering [62] implementation with
+posed iPhone RGB frames, LiDAR depth, and a scene point
+cloud fused from that depth (Table S6). MaskClustering
+groups CropFormer masks across views and produces one
+yaw-oriented box per 3D instance. We use a locally avail-
+able CropFormer checkpoint and evaluate the boxes using
+class-agnostic matching. The Default settings row uses the
+original configuration without tuning on the reference anno-
+tations. The + size filter row also removes instances whose
+longest side exceeds 3 m or whose shortest side is below
+2 cm. We fixed the filter before evaluation and ran each
+configuration once.
+Open-weight VLMs for object detection.
+We test
+whether Qwen2.5-VL can replace Gemini 3 Flash for ob-
+ject detection. We compare Gemini with the 72B and 7B
+versions of Qwen on the same keyframes from three Scan-
+Net++ scenes (Table S15).
+All three models start with the same layout instances
+and use the same steps after detection. SAM3 produces a
+mask for each predicted box when possible. We lift each
+mask into the 3DGS scene and merge detections that have
+7
+
+
+Table S12. Comparison with 3D bounding-box detection baselines on ScanNet++ and KReal, reporting P, R, and F1 (%) for all and small
+objects and 3D IoU. Results are averaged over 20 ScanNet++ scenes and 15 KReal scenes. The best and second-best value of each metric
+are highlighted with deep purple and light purple cell backgrounds, respectively.
+Methods
+ScanNet++
+KReal
+All Objects (%)↑
+Small Objects (%)↑
+All Objects (%)↑
+Small Objects (%)↑
+P
+R
+F1
+P
+R
+F1
+3D IoU
+P
+R
+F1
+P
+R
+F1
+3D IoU
+Boxer [14]
+71.98 25.06 36.28
+0.00
+0.00
+0.00
+40.04
+56.13 28.44 36.77
+5.56
+1.23
+1.97
+36.82
+EFM3D [44]
+61.04 23.48 32.68
+5.00
+0.05
+0.09
+40.49
+50.84 34.66 40.44 13.33
+1.80
+3.03
+39.41
+SceneScript [3] 64.67 12.21 18.89
+0.00
+0.00
+0.00
+31.45
+76.15
+9.53
+15.55
+0.00
+0.00
+0.00
+22.40
+WildDet3D [22]
+9.03
+5.74
+6.62
+0.00
+0.00
+0.00
+8.90
+1.45
+3.48
+2.01
+6.67
+0.74
+1.33
+6.12
+Ours
+54.36 68.19 59.35 29.61 52.52 34.68
+56.61
+40.64 67.77 49.77 13.51 36.98 16.48
+62.11
+Table S13. One-sided surface accuracy (Acc, m; lower is better)
+on the reference objects matched by both the baseline and SPLA-
+GENT (20 ScanNet++ scenes): mean, median, and share of sam-
+pled points within 5 cm.
+Baseline
+SPLAGENT
+Baseline
+Shared
+Mean / median
+≤5 cm
+Mean / median
+≤5 cm
+Fire3D
+348
+0.093 / 0.070
+45.5%
+0.060 / 0.046
+65.8%
+WorldSculpt
+434
+0.062 / 0.040
+68.8%
+0.051 / 0.039
+70.7%
+ShapeR
+292
+0.088 / 0.071
+55.9%
+0.058 / 0.044
+67.6%
+LiteReality
+263
+0.092 / 0.077
+48.4%
+0.065 / 0.046
+64.5%
+LiteReality-Agent
+295
+0.095 / 0.084
+45.0%
+0.063 / 0.045
+65.7%
+Table S14. Inventory baselines on three ScanNet++ scenes (mean
+over scenes), with the alignment of Table 1.
+All objects ↑
+Small objects ↑
+Variant
+P
+R
+F1
+P
+R
+F1
+Gemini 2D detections lifted to 3D with Boxer
+All-object detections
+19.37
+50.95
+28.00
+9.87
+33.47
+15.25
++ small-object detections
+16.31
+52.95
+24.86
+6.66
+35.65
+11.21
+keep boxes seen in ≥2 frames
+43.60
+40.71
+37.91
+17.59
+23.91
+20.26
++ small-object detections, seen in ≥2 frames
+41.32
+41.42
+36.93
+14.71
+23.91
+18.19
+MaskClustering [62], 3D instance proposals
+Default settings
+32.97
+33.02
+32.66
+18.30
+9.33
+11.73
++ size filter
+33.60
+32.07
+32.56
+19.60
+9.33
+12.18
+Ours
+57.31
+56.34
+56.68
+34.88
+44.34
+38.89
+the same name and whose 3D centers are within 0.3 m of
+each other. Variant a keeps all resulting groups. Variant b
+keeps a group only if it contains detections from at least two
+keyframes. This approximates the full pipeline’s removal of
+single-frame fragments. Both variants omit VLM grouping,
+duplicate review, object review, and the final audit.
+We made two changes to run Qwen. First, we asked it
+to return boxes in its own pixel-coordinate format and con-
+verted them to the format used by our pipeline. Second, we
+sent one frame per request because the 7B model repeated
+its answer for the first frame when given two frames to-
+gether. About 44% of Qwen’s responses needed formatting
+corrections before the program could read them. For the 7B
+model, 6 of 451 responses remained unreadable after cor-
+rection. SAM3 also failed to produce a mask for about 11%
+of Qwen’s boxes, compared with 0.3% of Gemini’s.
+With the two-frame requirement (variant b), Qwen-72B
+scored close to Gemini on both all-object F1 (42.1 versus
+44.1) and small-object F1 (25.0 versus 26.0).
+Qwen-7B
+achieved a similar all-object F1 to Qwen-72B (42.3), but
+its small-object F1 was lower (20.6). Requiring two-frame
+support improved all-object F1 for every model: scores rose
+by 4.4 to 6.8 points, including a rise from 37.3 to 44.1 for
+Gemini.
+These results show that Qwen can serve as the detector in
+this simplified pipeline. We tested each configuration once
+per scene, so small score differences should be interpreted
+cautiously. Qwen’s performance in the full pipeline remains
+untested.
+Incremental discovery of new object names.
+We test
+a simplified strategy inspired by ReplicateAnyScene [15].
+Gemini 3 Flash processes 20 evenly spaced keyframes per
+scene in temporal order. For each frame, it receives a list of
+previously detected object names and is asked to detect ob-
+jects with new names. We segment, lift, and merge these
+detections using the steps described above.
+This variant
+skips the close-up pass, layout expert, audit, and category-
+vocabulary stage.
+With one run per scene, this variant achieves an all-
+object F1 of 23.7 and a small-object F1 of 11.9, compared
+with 56.68 and 38.89 for SPLAGENT (Table S14). Ask-
+ing only for new names can miss repeated instances. Once
+“chair” is on the list, for example, the model is no longer
+asked to find additional chairs.
+ReplicateAnyScene ad-
+dresses this by using the discovered names to segment and
+track instances across the video with SAM3. Our variant
+omits that step, so these results apply only to the simplified
+strategy evaluated here.
+Error decomposition.
+Table S16 assigns each reference
+object in the 20 ScanNet++ scenes to one of four categories.
+8
+
+
+<10
+n=152
+10-20
+n=346
+20-40
+n=426
+40-80
+n=530
+80-160
+n=286
+≥160
+n=176
+Object size: longest side (cm)
+(n = annotated objects in this range)
+0
+20
+40
+60
+80
+100
+Recall (%)
+small objects
+(a) Recall by object size (small to large)
+<1k
+n=83
+1k-3k
+n=125
+3k-10k
+n=285
+10k-100k
+n=742
+≥100k
+n=681
+Visibility: largest area in any image (pixels, k = 1,000)
+(n = annotated objects in this range)
+0
+20
+40
+60
+80
+100 (b) Recall by visibility (barely visible to clearly visible)
+Other four baselines (mean, band: range)
+WorldSculpt (best baseline)
+Ours
+Figure S2. Recall by object size (a) and by visibility (b) at IoU 0.25, averaged over the 20 ScanNet++ scenes. Size is the longest side of the
+reference object; visibility is the largest area (in pixels) the object covers in any image. n is the number of annotated (reference) objects in
+each range, i.e., the denominator of recall; it is identical for all methods. Error bars show 95% bootstrap intervals over scenes.
+Table S15. Detection variants on three ScanNet++ scenes (mean
+over scenes), P, R, and F1 (%). The first block uses one program-
+only path; b keeps clusters seen in at least two keyframes, a keeps
+all clusters.
+All objects ↑
+Small objects ↑
+Detection
+P
+R
+F1
+P
+R
+F1
+Layout expert only
+61.7
+23.1
+32.7
+34.8
+13.8
+19.7
+Gemini 3 Flash, b
+44.2
+44.8
+44.1
+30.9
+22.8
+26.0
+Qwen2.5-VL-72B, b
+46.5
+39.6
+42.1
+33.0
+20.3
+25.0
+Qwen2.5-VL-7B, b
+51.5
+36.8
+42.3
+29.3
+15.9
+20.6
+Gemini 3 Flash, a
+30.2
+49.3
+37.3
+16.7
+25.4
+20.1
+Qwen2.5-VL-72B, a
+28.8
+46.1
+35.3
+17.4
+23.8
+20.0
+Qwen2.5-VL-7B, a
+32.2
+46.7
+37.9
+15.6
+22.8
+18.4
+Incremental new-name discovery
+(Gemini 3 Flash)
+28.8
+20.5
+23.7
+19.6
+8.5
+11.9
+We first match boxes at IoU 0.25, then classify the outcomes
+as follows.
+• Missed. No predicted box matches or covers the object.
+• Mislocalized. The object is matched with box IoU below
+0.5.
+• Wrong shape. The object is matched with box IoU of
+at least 0.5, but its mean prediction-to-reference surface
+distance exceeds 5 cm.
+• Correct. All other objects, including objects that are not
+matched but are covered by a box matched to another ob-
+ject.
+The main improvement is fewer missed objects.
+The
+baselines miss 66–78% of all reference objects and 91–
+100% of small objects, compared with 32% and 48% for
+SPLAGENT, respectively.
+Localization remains a major
+source of error. For SPLAGENT, mislocalized objects ac-
+count for 33% of the references, approximately as many
+as missed objects (32%). Further gains therefore require
+both finding the remaining objects and improving the place-
+ment and size of recovered ones. Every method is eval-
+uated on all 1,916 reference objects, including 498 small
+objects. We compute category percentages per scene and
+average them over the 20 scenes, following the matching
+protocols in Tables S10 and S11. The shape-error category
+provides limited evidence about small-object geometry. It
+includes only matched objects with box IoU of at least 0.5,
+and the prediction-to-reference surface distance rarely ex-
+ceeds the 5 cm threshold for small objects. Incomplete ref-
+erence meshes also affect this distance. A zero in this col-
+umn therefore means only that none of the evaluated objects
+exceeds the threshold.
+Where missed objects are lost.
+We trace missed refer-
+ence objects through the saved pipeline outputs to identify
+where they are lost (Table S17). Most losses occur after de-
+tection. The largest share (60.1% of misses) is box error:
+the object is removed during review and layout processing
+(17.7%), or its final box overlaps the reference but is too
+inaccurate to reach IoU 0.25 (42.5%). Another 25.4% are
+merged with neighboring instances during grouping. The
+remaining misses arise from limited visibility, missing de-
+tections, or incorrect lifting into 3D.
+For small objects, merging is particularly common, ac-
+counting for 35.1% of misses. These results suggest that
+better instance grouping, inventory review, and localization
+could recover many objects already detected in the images.
+Percentages are averaged over scenes, and the attribution is
+approximate because it is reconstructed from stage logs.
+Recall by size and visibility.
+Figure S2 reports recall at
+IoU 0.25 by object size and visible image area. We measure
+visibility by ray casting the reference mesh into the camera
+frames and taking the largest visible pixel count for each ob-
+ject. Recall is computed per scene and averaged over scenes
+9
+
+
+Table S16. Outcome of the reference objects (%) at IoU 0.25, 20 ScanNet++ scenes; the shares are computed per scene and averaged over
+the scenes. Missed↓(no predicted box matches or covers it), mislocalized↓, and wrong shape↓are not correct outcomes; correct↑is the
+remainder, including objects covered by a box matched to another object.
+All objects
+Small objects
+Method
+Missed Mislocalized Wrong shape Correct Missed Mislocalized Wrong shape Correct
+Fire3D
+74.0
+13.5
+7.2
+5.4
+98.7
+1.3
+0.0
+0.0
+WorldSculpt
+65.9
+16.5
+4.2
+13.4
+90.7
+7.0
+0.0
+2.3
+ShapeR
+76.1
+8.2
+5.8
+10.0
+100.0
+0.0
+0.0
+0.0
+LiteReality
+77.9
+8.0
+6.2
+7.9
+100.0
+0.0
+0.0
+0.0
+LiteReality-Agent
+72.8
+13.6
+6.1
+7.5
+98.1
+0.6
+0.0
+1.2
+SPLAGENT
+31.8
+32.8
+7.0
+28.4
+47.5
+38.0
+0.0
+14.5
+Table S17. Causes of missed reference objects at IoU 0.25 on ScanNet++. Counts are pooled across scenes. Parentheses show mean
+per-scene percentages among missed objects. Columns (a)–(e) indicate the last pipeline stage reached.
+2D Detection error
+3D BBox error
+Objects Missed (a) Not visible (b) No 2D box (c) No mask/lift (d) Grouping (e) Box error
+All
+763
+69 (5.9)
+69 (6.4)
+49 (2.2)
+189 (25.4)
+387 (60.1)
+Small
+286
+43 (8.5)
+26 (3.1)
+23 (2.0)
+81 (35.1)
+113 (51.3)
+containing objects in each bin. Most missed objects are vis-
+ible in at least one frame. Among objects missed by SPLA-
+GENT, 93% occupy at least 1,000 pixels in some frame, and
+84% occupy at least 3,000 pixels. For missed small objects,
+these shares are 91% and 72%, respectively. Across the
+baselines, 95–96% of missed objects and 93–94% of missed
+small objects reach at least 1,000 visible pixels. Even when
+objects occupy 1,000–10,000 pixels, baseline recall remains
+low. The highest score in these bins is 8.3%, achieved by
+WorldSculpt in the 3,000–10,000-pixel bin.
+The 1,000–
+3,000 and 3,000–10,000 bins contain 125 and 285 reference
+objects, respectively, so their recall estimates should be in-
+terpreted with these sample sizes in mind. These results
+suggest that limited image visibility alone does not explain
+most misses.
+C.4. Qualitative results
+Additional scenes and viewpoints.
+Figures S4 and S5
+show all reconstruction baselines on shared scene/camera
+pairs from ScanNet++ and KReal. The views cover fur-
+niture, repeated chairs, shelving, a microwave, and small
+tabletop objects, allowing comparison of object omissions,
+shape simplification, and spatial arrangement beyond the
+main-paper examples.
+Cameras agree within each row;
+lighting and exposure are shared within each evaluation
+group. The panels reuse the saved comparison renders with-
+out retouching individual results.
+Figure S10 shows top-down views of four scenes with
+the upper part of the scene removed: the 3DGS, the two au-
+tonomous GPT-6 Astra baselines, and SPLAGENT. It com-
+pares room layout and object placement, which are hard to
+judge from a single viewpoint. Figure S11 zooms in on
+single objects: each row views one reference object from
+a camera aimed at it, with its reference box (dashed) and
+the box of the matched reconstructed object (solid) for each
+method, and the box-centre distance in cm.
+View selection.
+Fig. S3 shows two further examples of
+view selection after a rejected first attempt, a towel and a
+microwave, in addition to the example in the main paper.
+For each object, the agent renders closer and less occluded
+views from the 3DGS scene and combines them with the
+captured photos that best isolate the object. The mesh re-
+generated from these inputs matches the observed shape
+more closely than the rejected first attempt. All input views
+are selected automatically, without manual intervention.
+Editing demonstration.
+The final Blender scene contains
+a separate node for each reconstructed object, allowing di-
+rect object-level editing. Figure S6 shows six versions of
+each of two scenes, rendered from a fixed camera. We re-
+move, move, and copy existing objects, add objects from
+elsewhere in the same scene, and transfer objects from other
+reconstructed scenes at their metric scale. All edits operate
+on existing meshes without regeneration. Objects placed on
+a surface are snapped to the support height estimated from
+their bounding boxes.
+Collision checks use axis-aligned
+bounding boxes, so small intersections may remain. These
+examples illustrate the editability of the reconstructed assets
+and are excluded from the quantitative evaluation.
+Small-object close-ups.
+Figure S7 compares small-
+object reconstructions in five scenes from the main-paper
+comparison. Each column shows one method, with the crop
+location marked in the full image and enlarged below. All
+10
+
+
+First
+capture
+capture
+capture
+capture
+Second
+capture
+capture
+gs
+gs
+First
+capture
+capture
+capture
+gs
+Second
+capture
+gs
+gs
+gs
+Input Views
+Generated Mesh
+Figure S3. Refining object reconstruction with Gaussian-scene
+views (towel, top; microwave, bottom). After an unsuccessful
+first attempt, the agent uses the 3DGS scene to select and render
+new, closer and less occluded views for regeneration. With these
+revised inputs, the regenerated mesh better matches the observed
+shape of the object. All input views are selected automatically.
+methods use the same crop region. The ScanNet++ exam-
+ples show a carafe and a glass on a dining table, a bottle,
+a tablet, and a notebook on a desk, and pens, scissors, a
+sponge, and small toys on a table. The KReal examples
+show a cardboard box on a shelf, and a router, a power strip,
+and small plants on a TV shelf. In these examples, SPLA-
+GENT reconstructs the items as separate objects with rec-
+ognizable shapes. Baselines often omit them, merge them
+with nearby furniture, or represent them with coarse ge-
+ometry. These examples illustrate the small-object recov-
+ery differences reported in Table S11. They were selected
+for visualization and do not constitute a statistical sample.
+The examples show differences in object recovery, geom-
+etry, placement, and appearance. In these selected views,
+SPLAGENT also reproduces colors and materials that more
+closely resemble the captured images.
+D. Remaining Failure Modes
+Small or occluded objects can still lack usable observations
+or masks. Reflective, transparent, and thin surfaces can pro-
+duce unreliable Gaussian geometry, and closer renderings
+may magnify these artifacts.
+Repeated instances can be
+merged or duplicated during association. Generative pri-
+ors may complete unseen surfaces plausibly while missing
+parts or distorting proportions; procedural construction may
+simplify fine geometry. These cases limit both inventory
+completeness and the fidelity of individual editable assets.
+Figure S8 shows examples of these cases from final scene
+reconstructions.
+11
+
+
+RGB
+Capture
+SceneGen
+SceneMaker
+MIDI
+Gen3DSR
+SAM3D
+RecGen
+Ours
+Figure S4. Comparison with all six single-image reconstruction baselines (quantitative results in Table S7). Each baseline receives the
+RGB capture in the first column; Ours is rendered from the full scene reconstructed using multi-view inputs. The first eight rows are
+ScanNet++ scenes and the last three rows are KReal scenes; the KReal images are cropped to the same aspect ratio as the ScanNet++
+ones. Each row uses the same camera across methods. The input conditions differ; this is a comparison of reconstructed outputs, not an
+equal-input ablation.
+12
+
+
+RGB
+Capture
+Fire3D
+WorldSculpt
+ShapeR
+LiteReality
+LiteReality-
+Agent
+Ours
+Figure S5. Comparison with all five multi-view reconstruction baselines evaluated in the main paper on ScanNet++ scenes (the first four
+rows) and KReal scenes (the last six rows). The first column is a captured RGB reference; each method’s reconstructed scene is rendered
+from that camera. Missing objects and simplified shapes are retained as produced by the methods.
+13
+
+
+Original
+Objects removed
+Objects moved
+Copied + added
+Transplanted
+Combined edits
+Original
+Objects removed
+Objects moved
+Copied + added
+Transplanted
+Combined edits
+Figure S6. Object-level editing of reconstructed scenes. Each scene (top two rows and bottom two rows: two ScanNet++ scenes) is shown
+from one fixed camera in six states of the final Blender scene. Edits act directly on the reconstructed object nodes without regeneration.
+Dashed red: removed objects (at their old position); solid teal: moved; solid orange: copied, added, or transplanted. Copied objects share
+the source mesh, added objects come from elsewhere in the same scene, and transplanted objects come from other reconstructed scenes at
+their metric scale. Objects placed on a surface are snapped to its height; collisions are checked only with axis-aligned boxes.
+14
+
+
+RGB Capture
+ShapeR
+WorldSculpt
+Fire3D
+LiteReality
+LiteReality-Agent
+Ours
+Figure S7. Small-object close-ups from the main-paper comparison scenes. For each scene, the full image is shown with the cropped region
+marked by a dashed light-purple box, and the enlarged crop is shown below it, linked to the box by two lines; all methods are cropped at
+the same image location. The first three rows are ScanNet++ scenes: a carafe and a glass on a table; a bottle, a tablet, and a notebook on a
+desk; pens, scissors, a sponge, and small toys on a table. The last two rows are KReal scenes: a box on a shelf; a router, a power strip, and
+small plants on a shelf. Rendering materials differ across methods and should not be read as geometry differences.
+15
+
+
+Photo, object boxed
+Our reconstruction
+Photo, object boxed
+Our reconstruction
+(a) Missed small object
+(b) Missed small object
+(c) Missed occluded object
+(d) Missed flat object
+(e) Reflective surface
+(f) Reflective surface
+(g) Duplicated instances
+(h) Duplicated instances
+(i) Generated mesh, wrong shape
+(j) Generated mesh, smeared
+(k) Wrong material, metallic
+(l) Wrong material, pattern lost
+Figure S8. Failure cases of the final pipeline outputs on ScanNet++ and KReal. Each pair shows a captured frame with the annotated object
+boxed (left) and our reconstruction from the same camera pose (right). Renders use the evaluation alignment, so small offsets to the photo
+are possible.
+16
+
+
+Figure S9. Visualization of 3D bounding boxes on KReal captured frames. From left to right: reference boxes, SceneScript, EFM3D,
+Boxer, WildDet3D, and SPLAGENT; each row shows one frame. Boxes are projected into the captured image and filtered by depth
+visibility. Green boxes match a reference object (3D IoU ≥0.25), red boxes are unmatched predictions. The inset shows the top-down
+view of the whole scene (orange: missed reference objects).
+17
+
+
+3DGS
+GPT-video+tools
+GPT-3DGS+tools
+Ours
+Figure S10. Top-down layouts of two ScanNet++ scenes (first two rows) and two KReal scenes (last two rows) with the top 28% of the
+room height removed. From left to right: the 3DGS reconstruction (captured appearance) and mesh renders of GPT-video+tools and GPT-
+3DGS+tools (autonomous GPT-6 Astra baselines without and with the 3DGS input), and SPLAGENT. All views use an orthographic camera
+and the same section height; the GPT scenes are aligned to the scan for display, and the alignment is approximate for GPT-video+tools.
+Mesh renders share inspection lighting.
+18
+
+
+3DGS
+GPT-video+tools
+GPT-3DGS+tools
+Ours
+couch
+37.0 cm
+19.8 cm
+14.4 cm
+coffee table
+35.9 cm
+2.3 cm
+0.6 cm
+dining table
+13.8 cm
+4.4 cm
+1.9 cm
+nightstand
+24.1 cm
+17.9 cm
+2.1 cm
+television set
+12.2 cm
+11.8 cm
+1.4 cm
+wardrobe
+32.1 cm
+5.6 cm
+1.6 cm
+chair
+16.3 cm
+3.9 cm
+1.0 cm
+Figure S11. Object localization on KReal scenes. Each row views one reference object (dashed box) from a shared camera. From left to
+right: the 3DGS reconstruction with the reference box, and the meshes of GPT-video+tools, GPT-3DGS+tools, and SPLAGENT with the
+matched reconstructed box (solid); numbers are box-centre distances to the reference in cm. The examples are selected, not average cases.
+The GPT scenes are registered to the scan by a rotation and translation, which is approximate for GPT-video+tools.
+19

@@ -1,0 +1,1198 @@
+ORCAs: Orchestrated Coding Agents for Scalable Demonstration
+Generation via Planning Program Synthesis
+Makoto Sato1,2, Nobuaki Fukuchi2, and Kei Kase2
+Fig. 1: Overview of ORCAS. ORCAS takes a simulation environment and a task instruction. An Orchestrator Agent
+coordinates coding agents that author a TAMP program consisting of a PDDL task model and Python predicate tests, motion
+samplers, and trajectory checker. The agents inspect scene geometry, plan symbolically, roll out motions in the simulator, and
+reuse code verified on prior tasks. Rolling out the program under randomized object placements generates demonstrations,
+and repeating authoring and rollout across tasks yields training data for real-world imitation-learning policies.
+Abstract— Generalist robot policies require large, diverse
+datasets, but collecting real-world demonstrations that cover
+many tasks and environments is costly. Simulation complements
+real-world collection through parallel execution and automatic
+resets. Producing successful demonstrations in simulation still
+requires task experts, which existing pipelines obtain from
+source demonstrations or manually written task programs. We
+present ORCAS (Orchestrated Coding Agents), a framework
+that constructs reusable task and motion planning (TAMP)
+experts from language instructions and privileged simulator
+state without source demonstrations. Coding agents inspect
+scene geometry, consult documentation, and use planning and
+execution tools to develop and repair each expert’s task
+model, predicate tests, motion samplers, and trajectory checker.
+Archived code supports program authoring for new tasks, while
+validated programs generate demonstrations without further
+coding-model calls. ORCAS achieves 92.7% mean program
+success on LIBERO-PRO and higher success than CaP-Agent0
+and RATs on four deformable manipulation and assembly
+tasks. Archive reuse improves final task coverage under both
+position and task perturbations with a fixed token budget. In a
+simulation reconstructed from a real-world workspace, ORCAS
+generates 1,000 demonstrations per task end to end in 110 min
+on average. Policies trained on the generated demonstrations
+achieve a mean success rate of 85% across two real-world
+manipulation tasks.
+I. INTRODUCTION
+Generalist robot policies require large datasets spanning
+diverse tasks, objects, and environments [1,2]. Collecting
+such data through teleoperation is labor-intensive and re-
+quires robot hardware [3]. Handheld manipulation inter-
+faces [4,5] and egocentric videos [6,7] record human manip-
+1The University of Tokyo, Tokyo, Japan.
+2NVIDIA Japan, Tokyo, Japan.
+Email: makoto.sato@weblab.t.u-tokyo.ac.jp
+ulation data without a robot, but people still perform each
+task in the real world and may need to set up and reset scenes
+manually.
+Simulation offers a complementary route because GPU-
+accelerated simulators run many environments in parallel,
+reset automatically, and randomize scene configurations [8].
+Demonstration collection therefore needs no additional robot
+hardware or manual resets, and its capacity can expand
+with available computational resources. Recent studies train
+vision-language-action models on demonstrations generated
+in simulation [9,10].
+Turning this capacity into training data requires an expert
+that completes the intended task across scene configurations.
+Existing pipelines obtain this expert from human demonstra-
+tions [11] or manually written task programs [12]. Recent
+approaches generate task programs but still ground them in
+manually annotated keypoints or poses and predefined skill
+libraries [13,14]. The expert for each new task thus remains
+a manual input. We study how to construct and validate such
+experts automatically from a language instruction and priv-
+ileged simulator state, and how to reuse them across tasks.
+Demonstration collection in simulation then extends to new
+tasks without source demonstrations or manual annotations.
+Agentic frameworks can develop these experts by interact-
+ing with the simulator. They place a large language model
+(LLM) in a persistent loop where it selects tools, writes code,
+observes results, and chooses next actions, while the frame-
+work supplies execution, feedback, and retained context.
+Robot coding agents already combine code generation with
+execution feedback and retained skills [15,16], but reliable
+execution across varied task configurations remains difficult
+for these agents.
+arXiv:2612.00846v1  [cs.RO]  1 Dec 2026
+
+
+We propose ORCAS (ORchestrated Coding Agents),
+which constructs reusable task and motion planning (TAMP)
+experts [12,17] from a language instruction and privileged
+simulator state. In ORCAS, an expert is a TAMP program
+with two parts. A task model written in the Planning Domain
+Definition Language (PDDL) declares the objects, predicates,
+actions with their preconditions and effects, and the goal.
+Python code connects this model to the simulator. Predicate
+tests evaluate whether each predicate holds in the simula-
+tor state, motion samplers propose end-effector targets and
+gripper commands for each action, and a trajectory checker
+judges task completion from recorded states.
+ORCAS operates in two stages, program authoring and
+demonstration generation (Fig. 1). In authoring, an Orches-
+trator Agent coordinates specialized coding agents that write
+each part of the program, test it through symbolic planning
+and simulator rollouts, and repair it from the observed
+failures. Authoring needs no source demonstrations or human
+intervention, and the program is frozen once it succeeds
+from the development state and additional validation states.
+ORCAS archives verified code and reuses it when authoring
+programs for new tasks. In generation, the frozen program
+runs in parallel simulation environments, computes motions
+for new object placements, and records the rollouts accepted
+by its trajectory checker, without further coding-model calls.
+In simulation, ORCAS achieves 92.7% mean program
+success on LIBERO-PRO [18] and exceeds CaP-Agent0 [15]
+and RATs [16] on four deformable manipulation and as-
+sembly tasks. Archive reuse increases the number of tasks
+solved under both position and task perturbations with a
+fixed token budget for program authoring. After authoring, a
+frozen program running in 64 parallel environments collects
+1,000 demonstrations per task in 62 min on average, and
+policies trained on these demonstrations achieve 75% and
+95% success on two real-world manipulation tasks.
+Contributions.
+1) We introduce an agentic framework with an Orchestrator
+Agent that coordinates coding agents to construct, val-
+idate, and repair reusable TAMP experts from language
+instructions and privileged simulator state, without source
+demonstrations.
+2) We demonstrate that the framework develops programs
+that solve diverse manipulation tasks, including de-
+formable object manipulation and contact-rich assembly,
+with higher overall success than the evaluated coding-
+agent baselines. Archive reuse also improves task cover-
+age under a fixed token budget.
+3) We show that validated experts generate training demon-
+strations in parallel and that policies trained on these
+demonstrations succeed on two real-world manipulation
+tasks.
+II. RELATED WORK
+A. Demonstration Synthesis for Policy Learning
+Generating demonstrations in simulation requires an ex-
+pert that supplies the task behavior. OPTIMUS trains visuo-
+motor policies on demonstrations from a hand-built TAMP
+supervisor with privileged state access [12]. GenSim2 and
+RoboTwin 2.0 let an LLM write expert programs that call
+predefined skills on annotated keypoints or poses [13,14].
+ExpertGen improves imperfect human-provided or LLM-
+scripted demonstrations by training a steering policy for
+a frozen diffusion prior with reinforcement learning [19].
+Each route still starts from a hand-built domain, manual
+annotations, or seed trajectories with a task reward.
+Real2Sim pipelines reconstruct the deployment scene to
+collect data in simulation. RialTo scans the scene into
+an articulated digital twin, where reinforcement learning
+robustifies a policy learned from teleoperated demonstra-
+tions [20]. ACDC assembles digital cousin scenes from one
+image and collects demonstrations with scripted skills [21].
+Real2Render2Real renders demonstrations from object scans
+and one human video without dynamics simulation [22].
+DREAM reconstructs the workspace from handheld video
+and pairs LLM-selected goals with a predefined TAMP
+supervisor [23]. Task behavior still comes from human
+demonstrations, scripted skills, or a fixed planning domain.
+Real2Sim pipelines supply the environment, and ORCAS
+supplies the TAMP expert. It authors the TAMP program,
+namely the task model, predicate tests, motion samplers,
+and trajectory checker, from privileged simulator state and
+execution feedback, without source demonstrations, task-
+specific supervisors, or manual annotations. Sec. IV-D eval-
+uates ORCAS in a reconstructed workspace.
+B. Large Language Models for TAMP
+LLMs connect instructions to continuous robot motion
+through planning interfaces. LLM3 proposes sequences of
+predefined primitive actions with continuous parameters and
+revises them from motion-planning feedback on collisions
+and reachability [24]. PRoC3S generates a skill-sequence
+program and a parameter-sampling domain from supplied
+skills and samplers, revises the program from simulated
+constraint violations, and keeps LLM calls out of parameter
+search [25]. AutoTAMP translates instructions into signal
+temporal logic for trajectory planning and repairs the trans-
+lation with syntax checks and LLM assessment of planned
+states [26]. All three guide planning through supplied skills
+or specification languages.
+Other methods let LLMs acquire action models and predi-
+cate definitions themselves. CLIMB generates PDDL models
+and Python predicate-grounding functions over supplied ex-
+ecutable actions, revising them when predicted and observed
+logical states disagree [27]. PDDLLM derives physically
+constrained predicates from simulation and obtains actions
+from one demonstration, and its Logical Constraint Adapter
+converts action effects into motion-planning constraints [28].
+The actions still come from a supplied set or a demonstration.
+ORCAS likewise constructs the task model and predicate
+tests through simulator feedback. Unlike CLIMB, it also
+authors the motion samplers that connect the task model to
+robot motion. Unlike PDDLLM, it needs no source demon-
+stration and authors samplers rather than deriving motion
+constraints from action effects.
+
+
+Fig. 2: Program authoring in ORCAS. Given a task instruction, tool APIs, and a simulator, the Orchestrator Agent
+coordinates specialized agents that iteratively construct and verify the task curriculum, the PDDL domain and problem that
+form the task model, and the Python predicate tests, motion samplers, and trajectory checker. The agents improve their
+outputs through archive search, planning, testing, and rollout, after which verified PDDL and Python code is stored in the
+program archive for reuse on later tasks.
+C. Coding Agents for Robot Manipulation
+Robot coding agents extend Code as Policies, which
+expresses behavior as programs over provided APIs [29],
+by revising programs from execution feedback and retaining
+code or repair knowledge for reuse. CaP-Agent0 iteratively
+generates code over low-level primitives from textual feed-
+back on visual changes and combines candidates proposed in
+parallel [15]. Its helper library, synthesized from successful
+executions, persists across trials. RATs acquires reusable
+code skills by proposing and practicing exploratory tasks
+before downstream tasks are specified, then retrieves these
+skills from the resulting frozen library to guide code genera-
+tion and repair for new tasks [16]. ASPIRE also accumulates
+experience across tasks, diagnosing failures from multimodal
+execution traces and exploring alternative programs by evo-
+lutionary search [30]. Validated repairs become reusable
+guidance for subsequent tasks. Reliable execution under
+position and task perturbations remains difficult.
+ORCAS uses such agents to develop reusable experts.
+They inspect privileged simulator state and geometry, consult
+documentation, and combine planning with code execution
+to investigate and validate solutions. The resulting TAMP
+programs generate demonstrations in parallel across varied
+object placements without further coding-model calls, linking
+autonomous expert development to scalable data generation.
+III. METHOD
+ORCAS authors a TAMP program with coding agents
+and then executes the frozen program in parallel to generate
+demonstrations. Fig. 2 illustrates the authoring stage, in
+which agents alternate between writing code and testing it
+in the simulator. Sec. III-A defines the task and the TAMP
+program. Sec. III-B describes how coding agents author and
+repair the program, and Sec. III-C explains how execution
+and validation test it and return feedback for repair. Sec. III-
+D describes the archive that supports authoring for new tasks,
+and Sec. III-E describes demonstration generation with the
+frozen program.
+A. Problem Formulation and Program Representation
+The input is a language instruction ℓand a simulator X
+with robot controllers. Agents can query privileged simulator
+state, namely object geometry, poses, articulation states,
+robot properties, and images, through read-only interfaces.
+No source demonstrations, task-specific supervisors, or man-
+ual annotations are provided. We denote a simulator state
+by x. The output program C = (D, Q, Φ, Σ, c) comprises
+a task model, namely a symbolic domain D and problem
+Q expressed in PDDL, together with predicate tests Φ,
+motion samplers Σ, and a trajectory checker c implemented
+in Python.
+The domain D = ⟨P, A⟩defines the predicates P, namely
+named relations over objects, and the action operators A,
+i.e., action templates whose preconditions and effects are
+stated over P. The problem Q = ⟨O, I, G⟩specifies the
+typed objects O, the initial facts I, and the goal conditions
+G that formalize the instruction ℓ. A symbolic planner uses
+A⋆search to obtain a plan skeleton ˆπ = (a1, . . . , aL) that
+reaches G from I under this model. Each action ai =
+αi(oi; θi) has a symbolic part and a continuous part. The
+symbolic part ¯ai = αi(oi) applies an operator αi ∈A to
+objects oi in O and is fixed by the skeleton. The continuous
+part θi collects the robot parameters that realize the action,
+here end-effector targets and gripper commands, and remains
+a free variable in ˆπ [17,31].
+Motion samplers bind the continuous parts at execution
+time. Each operator α has one sampler σα ∈Σ. For action ai,
+σαi proposes candidates θi ∼σαi(xi−1, oi) from the state
+xi−1 reached after ai−1, where x0 is the initial state, and the
+robot controllers execute ai to reach xi or report an execution
+fault. Each predicate p ∈P has a test φp ∈Φ that maps a
+simulator state and object arguments to a truth value. The
+
+
+runtime uses these tests to check whether the preconditions
+of ai hold in xi−1 and its effects hold in xi. The trajectory
+checker c maps the state sequence (x0, . . . , xL) to accept or
+reject, judging whether the task was completed. A binding
+θ1, . . . , θL that executes without an execution fault and is
+accepted by c turns ˆπ into an executable plan π. Finding
+such a binding is a constraint satisfaction problem over the
+unbound parameters, which Sec. III-C solves by backtracking
+search over sampler outputs with the skeleton fixed.
+B. Program Authoring with Coding Agents
+Program authoring proceeds through assignments from the
+Orchestrator Agent, which selects what to develop or repair
+based on the current program and test results. Each assign-
+ment invokes a specialist’s tool-use loop, and the resulting
+code and feedback inform the next assignment. The Domain
+and Problem Agents write the PDDL task model, while the
+Grounding, Sampler, and Checker Agents implement the
+predicate tests Φ, motion samplers Σ, and trajectory checker
+c, respectively.
+Specialists use tools available to their role to investigate
+the task and test candidate code. OBSERVE and INSPECT
+expose state and geometry without advancing the simulation,
+while TEST checks PDDL definitions and Python implemen-
+tations. Results from PLAN and ROLLOUT guide revision
+by exposing planning failures, execution faults, and effect
+mismatches, i.e., discrepancies between expected and mea-
+sured state changes. An optional research mode extends this
+investigation with documentation retrieval, API inspection,
+and EXPERIMENT, which runs diagnostic Python scripts. A
+local Model Context Protocol (MCP) server provides these
+tools to Claude Code [32] and Codex [33].
+The Diagnosis Agent helps interpret failures whose source
+is unclear. An effect mismatch may reflect an ineffective
+motion or a predicate test that misreads the measured state.
+Recorded motion and joint states help distinguish these
+causes before the Orchestrator Agent issues a sampler or
+predicate-test revision. The Diagnosis Agent returns hypothe-
+ses and suggested tests without modifying program code.
+After a revision, earlier test results may no longer apply
+to the current program. The runtime harness, which executes
+all tests and rollouts, therefore requires new checks of all
+code that depends on the change. Updating a sampler, a
+predicate test, or the checker preserves the skeleton but
+requires another execution test. Updating the domain requires
+rebuilding the problem, predicate tests, and samplers, and
+recomputing the skeleton. Full-plan execution tests (Sec. III-
+C) use only code checked against its current dependencies.
+C. Program Execution and Testing
+Once the task model, predicate tests, samplers, and
+checker each pass TEST, the runtime harness evaluates
+whether their combined execution completes the task from
+the development state xdev. Samplers propose parameters
+θi for successive actions ai from the preceding state xi−1.
+When a candidate sequence does not complete the task,
+depth-first search backtracks to an earlier action and tries an-
+other candidate θi [34], resetting the simulator and replaying
+the preceding actions. The code and skeleton remain fixed
+throughout this search.
+Predicate tests guide the search by comparing measured
+states with expected action effects. The search explores
+candidates without measured mismatches first and prefers
+fault-free execution among both matching and mismatching
+candidates. Mismatches do not exclude a candidate because
+the tests themselves may be incorrect. Predicates that cannot
+be evaluated from the simulator state are recorded separately.
+Candidate counts are capped per action, and the total search
+budget, including all action executions and replays, is pro-
+portional to skeleton length.
+The checker c selects an executable plan π for final
+replay. If c accepts no candidate, the runtime selects the
+sequence that executed the most actions, breaking ties by
+fewer execution faults and then fewer effect mismatches.
+The selected sequence is replayed from the development
+state and judged by a success check E, outside the search
+budget. EXECUTEPLAN returns the resulting status sdev
+and feedback F. Benchmark experiments use the provided
+success check as E, while demonstration generation retains
+trajectories using c (Sec. III-E).
+Success at the development state xdev is followed by
+testing on the validation states H to confirm that the program
+succeeds on other scene configurations. CONFIRM repeats
+search and replay with code and skeleton fixed, returning
+feedback F and status sH under the same check E. The
+program is frozen only after success at xdev and every state
+in H. Otherwise, execution feedback guides further repair.
+Algorithm 1 summarizes authoring and testing for one
+task. DEVELOP denotes the specialist’s tool-use loop with
+archive retrieval for an assignment w, returning candidate
+PDDL or Python code u and feedback F.
+D. Program Archive and Retrieval
+Code that succeeds at xdev becomes eligible for archiving
+and reuse on subsequent tasks. The archive stores this code
+with its test results and dependency versions. Sampler entries
+also record action argument types and effect predicates,
+object dimensions, and gripper clearance. When a repair
+succeeds, its entry pairs the revised code with the previous
+implementation and the errors that prompted the repair.
+Retrieval supplies each specialist with relevant code and
+the reasons for each match. Retrieval ranks sampler entries
+by action similarity, object dimensions, and gripper clear-
+ance, excluding code that requires unavailable scene queries.
+The specialist adapts this code to the current task and submits
+it to the same checks and execution tests as newly written
+code. SEARCH and FETCH support additional retrieval during
+an assignment.
+The archive also informs task ordering. The Curriculum
+Agent uses previous outcomes and available archived code
+to recommend tasks by likely solvability and opportunities
+to reuse and extend the archive.
+
+
+Algorithm 1 TAMP program authoring and testing
+Require: Instruction ℓ, simulator X, archive, success check E
+Require: Development state xdev, validation states H
+Ensure: Frozen program C or FAILURE
+1: Initialize C, skeleton ˆπ, and feedback F
+2: while authoring budget remains do
+3:
+(r, w) ←ORCHESTRATOR(C, F)
+▷role, assignment
+4:
+if r is Diagnosis then
+5:
+Update F with diagnostic advice
+6:
+continue
+7:
+(u, F) ←DEVELOP(r, w, C, F, archive)
+8:
+if u fails TEST then
+▷PDDL or Python checks
+9:
+continue
+10:
+Store u in C and invalidate dependent results
+11:
+if D, Q pass TEST and no valid skeleton is available then
+12:
+ˆπ ←PLAN(D, Q)
+13:
+Add planning feedback to F
+14:
+if ˆπ is valid and Φ, Σ, c pass TEST then
+15:
+(sdev, F) ←EXECUTEPLAN(ˆπ, C, X, xdev, E)
+16:
+if sdev = SUCCESS then
+▷success at xdev
+17:
+Mark verified code eligible for archiving
+18:
+(sH, F) ←CONFIRM(ˆπ, C, X, H, E)
+19:
+if sH = SUCCESS then
+▷success on all H
+20:
+return FREEZE(C)
+21: return FAILURE
+E. Demonstration Generation
+The frozen program C generates demonstrations across
+object placements that preserve the initial facts I and goal
+conditions G. For each rollout, PLAN obtains a skeleton ˆπ
+from the stored domain and problem, and samplers bind
+its parameters θi from the current simulator state. The
+agent-written checker c selects trajectories to record as
+demonstrations, without a simulator-provided success check.
+Because the program is frozen, collection proceeds in parallel
+simulation environments without further coding-model calls.
+IV. EXPERIMENTS
+Through four research questions (RQs), we evaluate OR-
+CAS as a demonstration generation system built around
+coding agents. RQ1–3 use benchmark success checks to
+evaluate program performance.
+RQ1: How reliably do generated programs complete tasks
+under position and task perturbations?
+RQ2: Can the framework develop programs that solve a
+broad range of manipulation tasks, including de-
+formable manipulation and contact-rich assembly?
+RQ3: Does archive reuse improve task coverage under a
+fixed token budget?
+RQ4: Can policies trained on generated demonstrations per-
+form real-world manipulation tasks?
+A. RQ1: Program Reliability
+Setup. We evaluate generated programs on the Object,
+Goal, and Spatial suites of LIBERO-PRO [18], each with
+10 tasks. Position perturbations change object placements,
+while task perturbations change the target object or required
+action. These conditions test whether programs complete
+tasks beyond the initial states used to develop them. Program
+TABLE I: Success rates (%) on LIBERO-PRO under
+position and task perturbations. † denotes results reported
+in the original papers for CaP-Agent0 [15] and ASPIRE [30].
+Setting
+Object
+Goal
+Spatial
+Avg.
+Pos
+Task
+Pos
+Task
+Pos
+Task
+CaP-Agent0†
+22
+18
+26
+17
+12
+14
+18.2
+ASPIRE†
+98
+95
+81
+45
+51
+60
+71.7
+ORCAS
+Opus 5
+100
+100
+87
+79
+95
+95
+92.7
+Opus 4.6
+90
+98
+73
+75
+66
+73
+79.2
+Ablations (Opus 5)
+w/o Research
+97
+100
+77
+86
+88
+93
+90.2
+w/o Curriculum
+100
+100
+80
+70
+94
+86
+88.3
+w/o Orchestrator
+100
+98
+78
+56
+74
+88
+82.3
+development and validation use seeds 51–100. For this ex-
+periment, we set |H| = 3 and randomly select the validation
+seeds from this range (Sec. III-C). We then evaluate the
+frozen programs on seeds 1–50, which are excluded from
+development and validation. Each setting in Table I is tested
+once per task, evaluation seed, and perturbation, for 3,000
+program evaluations per setting. These evaluations test frozen
+programs rather than independently repeated authoring runs.
+Each evaluation may try multiple motion candidates and
+replay preceding actions.
+Comparisons. We compare with the published results of
+ASPIRE [30] and CaP-Agent0 [15]. ASPIRE develops a task
+program before evaluating it on unseen initial states. CaP-
+Agent0 generates and revises code separately for each evalu-
+ation episode. Both estimate object locations from RGB and
+depth observations, while ORCAS directly queries object
+poses and geometry from the simulator.
+We use Claude Code with Claude Opus 4.6 and Opus 5,
+whose model identifiers are claude-opus-4-6 and
+claude-opus-5. We set the reasoning effort to high
+and enforce a 20M-token budget for program authoring. We
+also examine three framework variants, all using Opus 5.
+w/o Orchestrator replaces the Orchestrator Agent with a
+fixed workflow of program-writing and repair steps. w/o
+Curriculum processes tasks in suite order. w/o Research
+removes tools that retrieve documentation, inspect APIs, and
+execute standalone geometry-inspection scripts.
+Results and Discussion. With Opus 5, ORCAS achieves
+92.7% mean program success on held-out LIBERO-PRO
+states (Table I). This high success rate across position and
+task perturbations supports using the generated programs
+as reliable sources of demonstrations. Repeated execution
+requires no further coding-model calls.
+Fig. 3 traces the Opus 5 failures on the Goal and Spatial
+suites, the two suites with failures, to their causes. The suites
+fail for different reasons. On Goal, most failures arise during
+program authoring. Under task perturbations, 100 of the 104
+failures are synthesis failures from two tasks whose programs
+were never frozen within the authoring budget, one because
+authoring exhausted the tool-output budget and one because
+
+
+Fig. 3: Failure analysis of Opus 5 on LIBERO-PRO. Each
+diagram traces the 500 test cases of a setting on the Goal
+and Spatial suites to success or to the cause of failure under
+position (Pos) and task (Task) perturbations. The Object suite
+is omitted because all of its evaluations succeeded.
+no candidate program reached the goal during authoring.
+Under position perturbations, 50 of the 66 failures come from
+one task whose program failed CONFIRM on the validation
+states. The remaining 4 and 16 failures occur when executing
+frozen programs. On Spatial, every program was frozen, and
+all 26 and 24 failures occur during execution, with 14 rollouts
+per setting not reaching the goal and 12 and 10 rollouts
+exceeding the step limit of the episode. Program authoring
+therefore bounds success on Goal, whereas execution bounds
+success on Spatial, where the step limit accounts for roughly
+half of the failures.
+With Opus 4.6, the coding model used by ASPIRE,
+ORCAS achieves 79.2% mean success compared with 71.7%
+for ASPIRE. The advantage therefore also holds with a
+shared coding model. ORCAS combines agentic program
+development with direct access to simulator poses and geom-
+etry, allowing agents to construct and test TAMP programs
+on privileged simulator state. This result supports exploiting
+privileged simulator information for demonstration genera-
+tion.
+Among the ablations, w/o Orchestrator shows the largest
+gap from the full framework with Opus 5, reaching 82.3%
+mean success. This gap is consistent with a benefit of
+selecting development and repair steps from execution feed-
+back. w/o Curriculum and w/o Research reach 88.3% and
+90.2%, respectively. Their smaller gaps suggest benefits from
+adapting task order to prior progress and from additional
+investigation of simulator APIs and scene geometry.
+B. RQ2: Manipulation Task Diversity
+Setup. We evaluate task success in deformable manipu-
+lation with Franka Rope and Humanoid Teddy from Soft-
+MimicGen [35], and in contact-rich assembly with Peg Insert
+and Gear Mesh from Factory [36]. The instruction for Franka
+Rope is “Bring the two ends of the rope on the table together,
+then open the gripper and lift it clear of the rope.” For
+Humanoid Teddy, it is “Put the teddy bear inside the yellow
+container.” For Peg Insert, it is “Insert the peg the gripper
+is holding into the hole.” For Gear Mesh, it is “Place the
+TABLE II: Task success on deformable and contact-rich
+manipulation. ‡ denotes tasks RATs could not solve during
+development, reported as zero without final evaluation.
+SoftMimicGen
+Factory
+Method
+Franka
+Rope
+Humanoid
+Teddy
+Peg
+Insert
+Gear
+Mesh
+CaP-Agent0
+0/30
+0/30
+10/30
+1/30
+RATs
+0‡/30
+0‡/30
+13/30
+0‡/30
+ORCAS
+26/30
+12/30
+29/30
+28/30
+medium gear the gripper is holding onto its shaft on the gear
+base.” Evaluation uses seeds 1–30. For ORCAS, program
+development uses seeds 31–50 with |H| = 2 validation states
+(Sec. III-C).
+Comparisons. We run CaP-Agent0, RATs [16], and OR-
+CAS in Codex with GPT-5.6 sol and reasoning effort set
+to high. All three methods use the same task defini-
+tions, robot control commands, retry limits, and benchmark
+success checks, with a fixed 10M-token budget. ORCAS
+reads geometry directly from the simulator and executes a
+frozen program, while CaP-Agent0 generates code during
+task execution. RATs uses the same development seeds as
+ORCAS, restricts program search to these seeds, and freezes
+the resulting task program before final evaluation. If RATs
+cannot solve a task during development, we report 0‡/30
+without running the final evaluation.
+Results and Discussion. ORCAS solves all four tasks,
+exceeding 90% success on both assembly tasks (Table II).
+RATs achieves 43.3% on Peg Insert but fails to solve the
+other three tasks during program development, and CaP-
+Agent0 does not exceed 33.3% on any task. On Humanoid
+Teddy, RATs exhausts its budget on sideways grasp attempts
+despite the required downward-facing hand orientation.
+ORCAS reaches 40% success on Humanoid Teddy. Fre-
+quent drops after pickup suggest that grasp candidates must
+be tested through the subsequent motion to validate both
+pickup and object retention.
+In Gear Mesh, the generated program appears to compute
+the insertion rotation from gear-meshing geometry. This
+shows how agents use detailed geometry to translate a contact
+constraint into a motion parameter, then test and revise it with
+simulator feedback. The resulting reusable programs can then
+generate demonstrations for these tasks.
+C. RQ3: Program Authoring Efficiency
+Setup. We compare task coverage with and without
+archive reuse under a 20M-token budget for program author-
+ing. The archive starts with code from programs authored by
+Opus 5 on the Object, Goal, and Spatial suites, without using
+LIBERO-10 instructions. It is then expanded during author-
+ing on the 10 tasks of the LIBERO-10 suite in LIBERO-
+PRO, so that later tasks can retrieve code written for earlier
+ones. Program development uses seeds 11–15 with |H| = 2
+validation states (Sec. III-C). Each frozen program is then
+evaluated on ten initial states from seeds 1–10. We plot the
+number of successful tasks against cumulative LLM calls,
+
+
+Fig. 4: Archive reuse on LIBERO-10 in LIBERO-PRO.
+Number of successful tasks as a function of LLM calls,
+with and without archive reuse, under position perturbations
+(left) and task perturbations (right). Program authoring uses
+a 20M-token budget.
+i.e., calls to the coding model during authoring, separately
+for position and task perturbations.
+Comparisons. Both conditions use Opus 5. Without reuse,
+agents develop each task’s program independently and re-
+trieve no archived code. With reuse, agents retrieve and adapt
+code from the source suites and previously added LIBERO-
+10 programs (Sec. III-D). The simulator, robot controller,
+benchmark success checks, development seeds, and token
+budget are the same in both conditions.
+Results and Discussion. Archive reuse increases final
+task coverage in both perturbation settings under the token
+budget (Fig. 4). With reuse, 6 tasks succeed under position
+perturbations and 9 under task perturbations, compared with
+5 and 7 without reuse. Each additional solved task provides
+another program for generating demonstrations, extending
+the range of data the framework can produce. The position-
+perturbation curves cross during development, so the final
+improvement does not imply an advantage at every interme-
+diate call count. The experiment combines transfer from the
+source suites with reuse among LIBERO-10 tasks, and the
+curves do not identify which retrieved code or repair steps
+explain the difference.
+D. RQ4: Policy Learning from Generated Data
+Setup. We evaluate whether demonstrations produced by
+ORCAS can train policies that perform two real-world
+manipulation tasks (Fig. 5). Both tasks use a FANUC CRX-
+10iA robot and a ZED stereo camera. We reconstruct the
+workspace mesh with Scaniverse [37] and object meshes
+with TRELLIS.2 [38]. With ChArUco boards, we align the
+workspace and calibrate the external camera. We place these
+meshes and the robot model in Isaac Lab [8] for program
+authoring and demonstration collection (Fig. 6).
+For each task, ORCAS uses the instruction, privileged
+simulator state, and execution feedback to develop a TAMP
+program (Sec. III-B). Each validated program is frozen and
+executed in 64 parallel simulation environments (Sec. III-
+E) on a single NVIDIA RTX PRO 6000 Blackwell GPU
+(96 GB). We collect 1,000 demonstrations per task, selected
+by the agent-written trajectory checker without simulator-
+provided success checks. We train SmolVLA [39] on the
+Fig. 5: Real-world manipulation tasks. Initial state (left)
+and goal state (right) for each task. The instruction for (a)
+StackCube is “Stack the wood block cube on the blue block
+cube.” For (b) StackBowl, it is “Pick up the bowl on the table
+and stack it on top of the bowl on the tray.”
+Fig. 6: Real-world environment and Real2Sim reconstruc-
+tion. The robot workspace (left) and camera views from the
+reconstructed simulation and the real world (right).
+TABLE III: Demonstration generation and real-world
+policy evaluation. Times report program authoring, parallel
+collection of 1,000 retained demonstrations, and their sum.
+Success is assessed over 20 real-world trials.
+Task
+Authoring
+(min)
+Collection
+(min)
+Total
+(min)
+Success
+StackCube
+46
+50
+96
+15/20
+StackBowl
+50
+74
+124
+19/20
+collected demonstrations and evaluate task success over 20
+real-world trials per task, judged by a human.
+Results and Discussion. Program authoring takes 46 min
+for StackCube and 50 min for StackBowl (Table III). Author-
+ing and parallel collection together take 96 min end to end
+for StackCube and 124 min for StackBowl, yielding 164 min
+and 152 min of recorded trajectories, respectively. Dividing
+the recorded trajectory duration by the sum of authoring
+and collection time gives end-to-end generation rates of
+1.71× and 1.23× real time. The longer StackBowl collection
+time includes rejected rollouts. These rates and the repeated
+parallel execution of frozen programs support ORCAS as a
+fast, scalable demonstration generation system.
+Policies trained on these demonstrations achieve 75%
+success on StackCube and 95% on StackBowl. StackCube
+requires more precise grasp orientation than StackBowl. In
+some failed trials, the robot occluded the cube from the
+camera, which limited the pose cues needed to align the
+grasp. These results show that combining ORCAS with
+Real2Sim can produce effective training data for real-world
+robot policies.
+
+
+V. CONCLUSION
+We presented ORCAS, an agentic framework that con-
+structs reusable TAMP experts in simulation. Coding agents
+combine scene inspection, planning, and code execution
+to develop these experts without source demonstrations.
+Archived code supports program authoring for subsequent
+tasks. Frozen programs run in parallel without further
+coding-model calls, and agent-written trajectory checkers
+select the demonstrations to record. Experiments show pro-
+gram reliability under perturbations, success on rigid and
+deformable manipulation and assembly, coverage gains from
+archive reuse, and real-world policy execution after training
+on generated data.
+The framework relies on privileged state measurements
+and a simulation environment matching the target scene.
+Real-world evaluation is limited to two tasks. We will
+integrate Real2Sim pipelines that reconstruct articulated and
+deformable objects to broaden task coverage and assess
+data utility for policy learning. We will also extend data
+generation beyond episodic pick-and-place to lifelong mobile
+manipulation in households.
+REFERENCES
+[1] A. O’Neill, A. Rehman, A. Maddukuri, A. Gupta, A. Padalkar,
+A. Lee et al., “Open X-embodiment: Robotic learning datasets
+and RT-X models,” in Proceedings of the IEEE International
+Conference on Robotics and Automation (ICRA).
+IEEE, 2024, pp.
+6892–6903. [Online]. Available: https://doi.org/10.1109/ICRA57147.
+2024.10611477
+[2] F. Lin, Y. Hu, P. Sheng, C. Wen, J. You, and Y. Gao, “Data
+scaling laws in imitation learning for robotic manipulation,” in
+Proceedings of the 13th International Conference on Learning
+Representations
+(ICLR),
+2025,
+pp.
+54 877–54 910.
+[Online].
+Available:
+https://proceedings.iclr.cc/paper_files/paper/2025/hash/
+88b7b2c896506daabc8d3fd587055167-Abstract-Conference.html
+[3] A. Khazatsky, K. Pertsch, S. Nair, A. Balakrishna, S. Dasari,
+S.
+Karamcheti
+et
+al.,
+“DROID:
+A
+large-scale
+in-the-wild
+robot
+manipulation
+dataset,”
+in
+Proceedings
+of
+Robotics:
+Science
+and
+Systems
+(RSS),
+2024.
+[Online].
+Available:
+https:
+//www.roboticsproceedings.org/rss20/p120.html
+[4] C. Chi, Z. Xu, C. Pan, E. Cousineau, B. Burchfiel, S. Feng et al.,
+“Universal manipulation interface: In-the-wild robot teaching without
+in-the-wild robots,” in Proceedings of Robotics: Science and Systems
+(RSS), 2024. [Online]. Available: https://www.roboticsproceedings.
+org/rss20/p045.html
+[5] Zhaxizhuoma, K. Liu, C. Guan, Z. Jia, Z. Wu, X. Liu et al., “FastUMI:
+A scalable and hardware-independent universal manipulation interface
+with dataset,” in Proceedings of the 9th Conference on Robot
+Learning
+(CoRL),
+2025,
+pp.
+3069–3093.
+[Online].
+Available:
+https://proceedings.mlr.press/v305/zhaxizhuoma25a.html
+[6] S. Kareer, D. Patel, R. Punamiya, P. Mathur, S. Cheng, C. Wang
+et al., “EgoMimic: Scaling imitation learning via egocentric video,”
+in Proceedings of the IEEE International Conference on Robotics
+and Automation (ICRA).
+IEEE, 2025, pp. 13 226–13 233. [Online].
+Available: https://doi.org/10.1109/ICRA55743.2025.11127989
+[7] R. Zheng, D. Niu, Y. Xie, J. Wang, M. Xu, Y. Jiang et al.,
+“EgoScale: Scaling dexterous manipulation with diverse egocentric
+human data,” arXiv preprint arXiv:2602.16710, 2026. [Online].
+Available: https://arxiv.org/abs/2602.16710
+[8] M. Mittal, P. Roth, J. Tigue, A. Richard, O. Zhang, P. Du
+et al., “Isaac Lab: A GPU-accelerated simulation framework for
+multi-modal robot learning,” arXiv preprint arXiv:2511.04831, 2025.
+[Online]. Available: https://arxiv.org/abs/2511.04831
+[9] Y. Zhou, H. Liu, X. Jiang, X. Shen, Y. Zhou, H. Wang et al.,
+“SIM1:
+Physics-aligned
+simulator
+as
+zero-shot
+data
+scaler
+in
+deformable worlds,” in Proceedings of the European Conference on
+Computer Vision (ECCV), 2026, pp. 593–610. [Online]. Available:
+https://link.springer.com/chapter/10.1007/978-3-032-37258-1_33
+[10] Y.
+Tian,
+Y.
+Yang,
+Y.
+Xie,
+Z.
+Cai,
+X.
+Shi,
+N.
+Gao
+et
+al.,
+“InternData-A1:
+Pioneering
+high-fidelity
+synthetic
+data
+for
+pre-training
+generalist
+policy,”
+in
+Proceedings
+of
+the
+IEEE/CVF
+Conference
+on
+Computer
+Vision
+and
+Pattern
+Recognition
+(CVPR).
+IEEE,
+2026,
+pp.
+976–985.
+[Online].
+Available:
+https://openaccess.thecvf.com/content/CVPR2026/html/
+Tian_InternData-A1_Pioneering_High-Fidelity_Synthetic_Data_for_
+Pre-training_Generalist_Policy_CVPR_2026_paper.html
+[11] A. Mandlekar, S. Nasiriany, B. Wen, I. Akinola, Y. Narang, L. Fan
+et al., “MimicGen: A data generation system for scalable robot
+learning using human demonstrations,” in Proceedings of the 7th
+Conference on Robot Learning (CoRL), 2023, pp. 1820–1864.
+[Online]. Available: https://proceedings.mlr.press/v229/mandlekar23a.
+html
+[12] M. Dalal, A. Mandlekar, C. R. Garrett, A. Handa, R. Salakhutdinov,
+and D. Fox, “Imitating task and motion planning with visuomotor
+transformers,” in Proceedings of the 7th Conference on Robot
+Learning
+(CoRL),
+2023,
+pp.
+2565–2593.
+[Online].
+Available:
+https://proceedings.mlr.press/v229/dalal23a.html
+[13] P.
+Hua,
+M.
+Liu,
+A.
+Macaluso,
+Y.
+Lin,
+W.
+Zhang,
+H.
+Xu
+et al., “GenSim2: Scaling robot data generation with multi-modal
+and reasoning LLMs,” in Proceedings of the 8th Conference on
+Robot Learning (CoRL), 2025, pp. 5030–5066. [Online]. Available:
+https://proceedings.mlr.press/v270/hua25a.html
+[14] T. Chen, Z. Chen, B. Chen, Z. Cai, Y. Liu, Z. Li et al.,
+“RoboTwin 2.0: A scalable data generator and benchmark with strong
+domain randomization for robust bimanual robotic manipulation,”
+in Proceedings of the 43rd International Conference on Machine
+Learning (ICML), 2026, pp. 13 673–13 699. [Online]. Available:
+https://proceedings.mlr.press/v306/chen26j.html
+[15] L. Fu, J. Yu, K. El-Refai, E. Kou, H. Xue, H. Huang et al., “CaP-X: A
+framework for benchmarking and improving coding agents for robot
+manipulation,” in Proceedings of the 43rd International Conference
+on Machine Learning (ICML), 2026, pp. 32 155–32 212. [Online].
+Available: https://proceedings.mlr.press/v306/fu26u.html
+[16] J. Zhang, J. Ge, H. Yoo, L. Fu, Z. Yang, Y. Liu et al., “Playful agentic
+robot learning,” arXiv preprint arXiv:2606.19419, 2026. [Online].
+Available: https://arxiv.org/abs/2606.19419
+[17] C. R. Garrett, R. Chitnis, R. Holladay, B. Kim, T. Silver, L. P.
+Kaelbling et al., “Integrated task and motion planning,” Annual
+Review of Control, Robotics, and Autonomous Systems, vol. 4,
+pp.
+265–293,
+2021.
+[Online].
+Available:
+https://doi.org/10.1146/
+annurev-control-091420-084139
+[18] X. Zhou, Y. Xu, G. Tie, Y. Chen, G. Zhang, D. Chu et al., “LIBERO-
+PRO: Towards robust and fair evaluation of vision-language-action
+models beyond memorization,” arXiv preprint arXiv:2510.03827,
+2025. [Online]. Available: https://arxiv.org/abs/2510.03827
+[19] Z.
+Xu,
+R.
+Gong,
+M.
+V.
+Minniti,
+K.
+Sivakumar,
+A.
+S.
+Gundogdu,
+E.
+Rosen
+et
+al.,
+“ExpertGen:
+Scalable
+sim-to-
+real
+expert
+policy
+learning
+from
+imperfect
+behavior
+priors,”
+arXiv
+preprint
+arXiv:2603.15956,
+2026.
+[Online].
+Available:
+https://arxiv.org/abs/2603.15956
+[20] M. Torne, A. Simeonov, Z. Li, A. Chan, T. Chen, A. Gupta
+et al., “Reconciling reality through simulation: A real-to-sim-
+to-real
+approach
+for
+robust
+manipulation,”
+in
+Proceedings
+of
+Robotics: Science and Systems (RSS), 2024. [Online]. Available:
+https://www.roboticsproceedings.org/rss20/p015.html
+[21] T. Dai, J. Wong, Y. Jiang, C. Wang, C. Gokmen, R. Zhang
+et al., “Automated creation of digital cousins for robust policy
+learning,”
+in
+Proceedings
+of
+the
+8th
+Conference
+on
+Robot
+Learning
+(CoRL),
+2025,
+pp.
+4912–4943.
+[Online].
+Available:
+https://proceedings.mlr.press/v270/dai25a.html
+[22] J. Yu, L. Fu, H. Huang, K. El-Refai, R. A. Ambrus, R. Cheng
+et al., “Real2Render2Real: Scaling robot data without dynamics
+simulation or robot hardware,” in Proceedings of the 9th Conference
+on Robot Learning (CoRL), 2025, pp. 547–577. [Online]. Available:
+https://proceedings.mlr.press/v305/yu25a.html
+[23] M. Sato, T. Matsushima, Y. Matsuo, and Y. Iwasawa, “DREAM:
+Deployment-time demonstration generation via real-to-sim for scalable
+policy adaptation,” arXiv preprint arXiv:2608.29078, 2026. [Online].
+Available: https://arxiv.org/abs/2608.29078
+[24] S. Wang, M. Han, Z. Jiao, Z. Zhang, Y. N. Wu, S.-C. Zhu
+et al., “LLM3: Large language model-based task and motion
+planning with motion failure reasoning,” in Proceedings of the
+IEEE/RSJ International Conference on Intelligent Robots and Systems
+
+
+(IROS).
+IEEE,
+2024,
+pp.
+12 086–12 092.
+[Online].
+Available:
+https://doi.org/10.1109/IROS58592.2024.10801328
+[25] A. Curtis, N. Kumar, J. Cao, T. Lozano-Pérez, and L. P. Kaelbling,
+“Trust the PRoC3S: Solving long-horizon robotics problems with
+LLMs and constraint satisfaction,” in Proceedings of the 8th
+Conference on Robot Learning (CoRL), 2025, pp. 1362–1383.
+[Online]. Available: https://proceedings.mlr.press/v270/curtis25a.html
+[26] Y. Chen, J. Arkin, C. Dawson, Y. Zhang, N. Roy, and C. Fan,
+“AutoTAMP: Autoregressive task and motion planning with LLMs as
+translators and checkers,” in Proceedings of the IEEE International
+Conference on Robotics and Automation (ICRA).
+IEEE, 2024, pp.
+6695–6702. [Online]. Available: https://doi.org/10.1109/ICRA57147.
+2024.10611163
+[27] W. Byrnes, M. Bogdanovic, A. Balakirsky, S. Balakirsky, and
+A. Garg, “CLIMB: Language-guided continual learning for task
+planning with iterative model building,” in Proceedings of the
+IEEE International Conference on Robotics and Automation (ICRA).
+IEEE, 2025. [Online]. Available: https://doi.org/10.1109/ICRA55743.
+2025.11127439
+[28] J. Huang, Y. Xiao, Z. Zhang, M. Coates, J. Hao, and Y. Zhang, “One
+demo is all it takes: Planning domain derivation with LLMs from a
+single demonstration,” in Proceedings of the 14th International Con-
+ference on Learning Representations (ICLR), 2026, pp. 2489–2530.
+[Online]. Available: https://proceedings.iclr.cc/paper_files/paper/2026/
+hash/052483e6d5097f8d1892f04bfc90da41-Abstract-Conference.html
+[29] J. Liang, W. Huang, F. Xia, P. Xu, K. Hausman, B. Ichter et al.,
+“Code as policies: Language model programs for embodied control,”
+in Proceedings of the IEEE International Conference on Robotics
+and Automation (ICRA).
+IEEE, 2023, pp. 9493–9500. [Online].
+Available: https://doi.org/10.1109/ICRA48891.2023.10160591
+[30] R. Lu, Y. Wu, E. Kou, L. Fu, W. Xiao, A. Mandlekar et al.,
+“ASPIRE: Agentic /Skills discovery for robotics,” arXiv preprint
+arXiv:2607.00272, 2026. [Online]. Available: https://arxiv.org/abs/
+2607.00272
+[31] T. Silver, R. Chitnis, N. Kumar, W. McClinton, T. Lozano-Pérez,
+L. P. Kaelbling et al., “Predicate invention for bilevel planning,”
+in Proceedings of the AAAI Conference on Artificial Intelligence,
+vol. 37, no. 10, 2023, pp. 12 120–12 129. [Online]. Available:
+https://doi.org/10.1609/aaai.v37i10.26429
+[32] Anthropic, “Claude Code,” 2025, website: https://claude.com/product/
+claude-code.
+[33] OpenAI, “Codex,” 2025, website: https://openai.com/codex/.
+[34] S. Srivastava, E. Fang, L. Riano, R. Chitnis, S. Russell, and P. Abbeel,
+“Combined task and motion planning through an extensible planner-
+independent interface layer,” in Proceedings of the IEEE International
+Conference on Robotics and Automation (ICRA), 2014, pp. 639–646.
+[Online]. Available: https://doi.org/10.1109/ICRA.2014.6906922
+[35] M.
+Moghani,
+M.
+Azizian,
+A.
+Garg,
+Y.
+Zhu,
+S.
+Huver,
+and
+A. Mandlekar, “SoftMimicGen: A data generation system for scalable
+robot learning in deformable object manipulation,” in Proceedings
+of the IEEE International Conference on Robotics and Automation
+(ICRA).
+IEEE,
+2026,
+pp.
+14 505–14 512.
+[Online].
+Available:
+https://doi.org/10.1109/ICRA57385.2026.11697589
+[36] Y. Narang, K. Storey, I. Akinola, M. Macklin, P. Reist, L. Wawrzyniak
+et al., “Factory: Fast contact for robotic assembly,” in Proceedings
+of Robotics: Science and Systems (RSS), 2022. [Online]. Available:
+https://www.roboticsproceedings.org/rss18/p035.html
+[37] Niantic Spatial, “Scaniverse,” website: https://www.nianticspatial.com/
+products/capture.
+[38] J. Xiang, X. Chen, S. Xu, R. Wang, Z. Lv, Y. Deng et al.,
+“Native
+and
+compact
+structured
+latents
+for
+3D
+generation,”
+in
+Proceedings
+of
+the
+IEEE/CVF
+Conference
+on
+Computer
+Vision
+and
+Pattern
+Recognition
+(CVPR).
+IEEE,
+2026,
+pp.
+14 419–14 429. [Online]. Available: https://openaccess.thecvf.com/
+content/CVPR2026/html/Xiang_Native_and_Compact_Structured_
+Latents_for_3D_Generation_CVPR_2026_paper.html
+[39] M. Shukor, D. Aubakirova, F. Capuano, P. Kooijmans, S. Palma,
+A. Zouitine et al., “SmolVLA: A vision-language-action model for
+affordable and efficient robotics,” arXiv preprint arXiv:2506.01844,
+2025. [Online]. Available: https://arxiv.org/abs/2506.01844

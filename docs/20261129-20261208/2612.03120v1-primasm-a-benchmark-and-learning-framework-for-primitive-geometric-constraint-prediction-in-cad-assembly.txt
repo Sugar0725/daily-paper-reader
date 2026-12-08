@@ -1,0 +1,3551 @@
+PrimAsm: A Benchmark and Learning Framework for Primitive Geometric
+Constraint Prediction in CAD Assembly
+Zhen Xia1, Shuai Zhao1∗, Chenyang Du1, Lin Luo1, Zhaorui Xiang1, Ziyue Zhu1, Yuli Chen2
+1State Key Laboratory of Networking and Switching Technology,
+Beijing University of Posts and Telecommunications, Beijing, 100876, China
+2Laboratory of Data Science and Information Studies,
+Beijing Information Science and Technology University, Beijing, 102206, China
+{zhenxia41, zhaoshuaiby, duchenyang, luolin, xiangzhaorui2022, zyzhu}@bupt.edu.cn,
+chenyuli@bistu.edu.cn
+Abstract
+In parametric CAD, assembly intent is specified through prim-
+itive geometric constraints, such as coincident and concen-
+tric relations between boundary-representation (B-Rep) enti-
+ties. Existing learning-based assembly methods predict either
+global part poses or joint or mate labels, rather than prim-
+itive relations between specific B-Rep entities used by geo-
+metric constraint solvers. We introduce primitive geometric
+constraint prediction, a structured task that takes two B-Rep
+parts in their local coordinate systems, without access to their
+assembled relative pose, and predicts a set of typed cross-
+part face-pair constraints with associated alignment attributes.
+We construct PrimAsm, a large-scale benchmark comprising
+884K CAD part instances exported to STEP and 1.8M native,
+designer-authored inter-part constraints across seven primi-
+tive types. We further propose GeCoNet, which combines a
+topology-aware B-Rep encoder, a learned type-agnostic Top-
+K face proposal, and a type-aware relational decoder to pre-
+dict constraint types and associated alignment attributes for
+candidate cross-part face pairs. On the face-level evaluation
+track of PrimAsm, GeCoNet with AAGNet achieves 73.02%
+recall and 54.48% CoverAcc. At inference, GeCoNet is nearly
+unaffected by independent rotations of the input parts and de-
+grades only modestly under additional random translations,
+without retraining or fine-tuning.
+Introduction
+Computer-aided design (CAD) underpins the development
+of modern mechanical parts and products. Assembly mod-
+eling specifies how individual parts are constrained together
+and accounts for roughly one-third of the CAD design work-
+flow (Jones et al. 2021). In parametric CAD systems, part ge-
+ometry is typically represented as a boundary representation
+(B-Rep), which encodes faces, edges, and vertices together
+with their topology and analytic geometry (Jayaraman et al.
+2021; Heidari and Iosifidis 2025; Xu et al. 2025). Rather than
+specifying absolute part poses, engineers assemble parts by
+defining primitive geometric constraints, such as coincident,
+concentric, and parallel relations between B-Rep entities.
+The downstream geometric constraint solver (GCS) takes
+these declared constraints as input and computes a consistent
+∗Corresponding author.
+Unposed Part 
+Pair 
+Concentric
+Coincident
+①
+②
+③
+Coincident
+Concentric
+Coincident
+Coincident
+Constraint Set
+Manual Constraint Specification
+Automatic Multi-Constraint Prediction
+Geometric 
+Constraint 
+Solver
+One constraint per interaction
+Assembled Parts
+GeCoNet
+Figure 1: Manual versus automatic constraint specifica-
+tion. Engineers add each constraint, whereas GeCoNet pre-
+dicts a constraint set from an unposed part pair in one pass.
+spatial configuration of the parts (Zou et al. 2022), enabling a
+declarative assembly workflow driven by symbolic relations
+rather than prescribed numerical poses (Willis et al. 2022;
+Jones et al. 2021). As illustrated in Figure 1, industrial CAD
+relies on a constraint-driven workflow in which engineers
+specify constraints one at a time, whereas our framework
+predicts a ranked set of candidate constraints from an un-
+posed part pair in a single pass.
+In recent years, there has been growing interest in apply-
+ing deep learning to assembly tasks. Most existing methods
+fall into two lines according to their prediction targets. The
+first line represents rigid parts as point clouds and predicts
+per-part poses in SE(3) using graph neural networks (Huang
+et al. 2020; Du et al. 2024), transformers (Xu, Zheng, and
+Jin 2025), or diffusion models (Scarpellini et al. 2024; Wang,
+Chen, and Furukawa 2025; Li et al. 2025). Large-scale bench-
+marks provide ground-truth part arrangements for training
+and evaluation (Mo et al. 2019; Sellán et al. 2022). The sec-
+ond line operates directly on parametric CAD B-Reps and
+predicts a single joint or mate label, such as revolute, for
+each part pair, together with its realizing face pair (Jones
+et al. 2021; Willis et al. 2022; Vergez, Polette, and Pernot
+2024, 2025). Recent LLM-based methods instead address
+instruction-level assembly planning (Chen et al. 2026), which
+is complementary to but distinct from predicting primitive
+arXiv:2612.03120v1  [cs.CV]  2 Dec 2026
+
+
+constraints between B-Rep entities. However, none of these
+methods predicts a set of primitive geometric constraints that
+a downstream solver consumes as input.
+The two geometric prediction lines remain insufficient for
+primitive constraint prediction, but for different reasons. The
+first line predicts only a pose in SE(3) for each part, speci-
+fying a numerical arrangement without recovering the sym-
+bolic inter-part relations used as input by a geometric con-
+straint solver. The second line assigns a single joint or mate
+label to each part pair, rather than predicting the set of typed
+face-pair constraints that may coexist between the two parts.
+As a result, neither output provides the entity-level constraint
+specification that a GCS requires as input.
+Motivated by this gap, we formalize primitive geomet-
+ric constraint prediction as a structured set prediction task
+over pairs of unposed B-Rep parts. For each part pair, the
+model predicts a set of constraint instances, each comprising
+a constraint type, a cross-part B-Rep face pair, and an asso-
+ciated alignment attribute. To support this task, we construct
+PrimAsm, a large-scale benchmark comprising 884K CAD
+part instances and 1.8M native, designer-authored inter-part
+constraints spanning seven primitive types, from which we
+derive the face-level evaluation track. We further propose
+GeCoNet, which combines topology-aware B-Rep encod-
+ing, learned type-agnostic Top-K face proposal, and type-
+aware relational decoding to predict typed face-pair con-
+straints and their alignment attributes. The predicted candi-
+dates are serialized as solver tuples, from which a geometri-
+cally consistent subset is selected and passed to a downstream
+GCS for assembly.
+Our main contributions are summarized as follows:
+• Task. We formalize primitive geometric constraint pre-
+diction as a structured set prediction task over pairs of un-
+posed B-Rep parts, where each output constraint specifies
+a type, a cross-part face pair, and an alignment attribute.
+• Dataset. We construct PrimAsm, a large-scale bench-
+mark comprising 884K CAD part instances and 1.8M na-
+tive, designer-authored inter-part constraints across seven
+primitive types, with referenced B-Rep entities and align-
+ment states preserved from source assemblies, together
+with a face-level evaluation protocol and metrics.
+• Method.
+We
+propose
+GeCoNet,
+which
+combines
+topology-aware B-Rep encoder, type-agnostic Top-K
+proposal, and type-aware relational decoder to predict sets
+of typed face-pair constraints with alignment attributes.
+Related Work
+3D Shape Assembly
+3D shape assembly seeks to recover or generate part ar-
+rangements, typically using point clouds or meshes rather
+than native CAD representations (Chaudhuri et al. 2011).
+Recent methods infer part arrangements using graph neu-
+ral networks (Huang et al. 2020; Li et al. 2024; Du et al.
+2024), transformers (Xu, Zheng, and Jin 2025; Zhang et al.
+2022), or diffusion models (Scarpellini et al. 2024; Chen
+et al. 2025; Lei et al. 2023). Related work addresses self-
+supervised shape mating(Chen etal. 2022),fracturereassem-
+bly (Wang, Chen, and Furukawa 2025; Li et al. 2025), and
+Revolute
+Concentric
+Assembly
+Joint/Mate
+Global Arrangement
+Primitive Constraint
+Coincident
+Coincident
+Figure 2: Prediction targets in assembly: from point-cloud
+arrangement (Du et al. 2024), to part-pair joints (Jones et al.
+2021), to primitive constraints on B-Rep face pairs.
+instruction-guided part assembly (Zhao et al. 2025; Zhang
+et al. 2025). Training and evaluation use canonically posed,
+part-segmented shapes (Mo et al. 2019), synthetic fracture
+data (Sellán et al. 2022), and real-world reassembly bench-
+marks (Tsesmelis et al. 2024). These methods primarily pre-
+dict part poses or assembled configurations, whereas our task
+predicts typed constraints on cross-part B-Rep face pairs to-
+gether with their alignment attributes.
+CAD Part Assembly
+Learning-based CAD assembly uses B-Rep encoders com-
+bining topology with geometric attributes or surface sam-
+ples (Jayaraman et al. 2021; Lambourne et al. 2021; Col-
+ligan et al. 2022; Wu et al. 2024; Zou and Zhu 2025; Ku-
+mar, Mahajan, and Muthuganapathy 2026). Existing methods
+generally predict a joint or mate relation and associated B-
+Rep entities per part pair, rather than primitive-constraint
+sets (Jones et al. 2021; Willis et al. 2022; Vergez, Po-
+lette, and Pernot 2024, 2025). Engineers instead express
+assembly intent through primitive constraints, such as co-
+incident planar faces and concentric cylindrical faces. For
+2D sketches, SketchGraphs (Seff et al. 2020) provides large-
+scale constraint graphs between sketch primitives, while Vit-
+ruvion (Seff et al. 2022) jointly generates sketch geometry
+and constraints. Geometric constraint solvers compute con-
+figurations from specified constraints but do not infer them
+from part geometry (Fu et al. 2015; Pan, Gao, and Chen
+2016; Hu et al. 2021; Zou et al. 2022). To our knowledge,
+large-scale 3D CAD assembly benchmarks focus on joint
+or mate annotations rather than native primitive constraints
+grounded on B-Rep entities, a gap addressed by PrimAsm.
+Primitive Geometric Constraint Prediction
+Figure 2 contrasts primitive geometric constraint prediction,
+which identifies constrained cross-part B-Rep face pairs and
+predicts their types and alignment attributes, with global part
+arrangement and joint/mate prediction.
+B-Rep and Assembly Formulation
+We consider a two-part assembly P = {PA, PB}, where
+each part is represented by a B-Rep providing its faces, edges,
+vertices, and topological adjacency. The complete PrimAsm
+
+
+(a) Concentric
+(b) Coincident
+(c) Parallel
+(d) Perpendicular
+(e) Tangent
+distance
+(f) Distance
+angle
+(g) Angle
+Coincident Concentric Distance
+Parallel
+Tangent
+Angle Perpendicular
+0
+200,000
+400,000
+600,000
+800,000
+1,000,000
+Constraint Count
+51.51%
+34.70%
+9.26%
+3.62%
+0.70%
+0.18%
+0.04%
+(h) Constraint type distribution
+1-5 6-10 11-15 16-20 21-30 31-40 41-50 51-7576-100101-150151-200201-300 301+
+0
+50,000
+100,000
+150,000
+Part Count
+7.4%
+14.1% 13.5%
+15.1%
+17.6%
+7.5%
+4.7%
+6.7%
+3.6%
+4.0%
+2.1%
+1.6%
+2.0%
+(i) Face count distribution
+Figure 3: Primitive geometric constraints and statistics of PrimAsm: (a)–(g) the seven constraint types with participating B-Rep
+faces highlighted, (h) the constraint-type distribution, and (i) the face-count distribution across parts in the benchmark.
+annotations may reference B-Rep faces or edges, and the
+face-level task retains the 98.13% face–face instances while
+excluding those involving at least one edge. We denote the
+complete ordered B-Rep face set of each part Pi by
+Fi =
+
+fi,1, fi,2, . . . , fi,|Fi|
+	
+,
+i ∈{A, B},
+(1)
+where |Fi| ∈N>0 varies across parts. The candidate space
+of cross-part face pairs is the full Cartesian product
+Ω= FA × FB
+=
+
+(fA,u, fB,v) : 1 ≤u ≤|FA|, 1 ≤v ≤|FB|
+	
+. (2)
+Primitive Geometric Constraints
+The complete PrimAsm vocabulary T
+comprises seven
+types: concentric, coincident, parallel, perpendicular, tan-
+gent, distance, and angle, shown in Figure 3. A primitive
+geometric constraint defines the exact geometric relation-
+ship that must hold between two faces from different parts,
+thereby eliminating a subset of their relative degrees of free-
+dom. Constraint types empirically favor specific entity-type
+combinations without being exclusive to one category. Coin-
+cident, parallel, perpendicular, distance, and angle are dom-
+inated by planar face pairs, concentric by cylindrical pairs,
+and tangent commonly involves planar–curved and curved–
+curved face pairs. Because distance and angle additionally
+require continuous scalar regression, the current prediction
+task uses the five-type subset Ttask ≜T \ {distance, angle}.
+Problem Statement
+Given a pair of B-Rep parts P = {PA, PB} under unknown
+relative poses, the task is to determine which primitive ge-
+ometric constraints hold between their cross-part face pairs
+and to predict the alignment attribute associated with each
+active constraint. A part pair may contain multiple constraint
+instances on different face pairs, while each cross-part face
+pair is associated with at most one non-null constraint type.
+We augment the task vocabulary with a special sym-
+bol ∅for the unconstrained case and define Ttask,∅≜
+Ttask ∪{∅}. For each non-null type t ∈Ttask, the retained
+face-level instances use the binary alignment state space
+Dt = {Aligned, Anti-Aligned}, while D∅= {∅}. The
+alignment attribute records, for each constraint, the native
+binary relation between the referenced entities rather than a
+world-space direction. For each face pair (fA,u, fB,v) ∈Ω,
+the model predicts a type ˆtu,v ∈Ttask,∅and its associated
+alignment attribute ˆdu,v ∈Dˆtu,v. Aggregating the non-null
+predictions yields the predicted constraint set,
+ˆC =
+
+(fA,u, fB,v, ˆtu,v, ˆdu,v)
+
+(fA,u, fB,v) ∈Ω,
+ˆtu,v̸ = ∅
+	
+.
+(3)
+We evaluate ˆC against the ground-truth set C∗.
+At the task level, the objective is to maximize a weighted
+agreement between the predicted and ground-truth sets:
+J
+  ˆC
+ C∗
+= αtypeSType
+  ˆC
+ C∗
++ αaliSAli
+  ˆC
+ C∗
+, (4)
+where αtype, αali ≥0 weight type and alignment-attribute
+agreement, measured by SType over cross-part face pairs
+and SAli over constrained pairs. This abstract task objective
+is distinct from the differentiable training loss and the set-
+matching metrics used for evaluation.
+PrimAsm Dataset
+To support this task, we construct PrimAsm from native
+SolidWorks assemblies collected from public CAD reposito-
+ries. Using the SolidWorks API, we extract each constraint’s
+type, referenced B-Rep entities, parameters, and native align-
+ment state, preserve reference order, and export parts to
+STEP. The face-level track retains only binary alignment
+states and maps them to the labels above. The authoring
+system is used only to extract native annotations, whereas
+
+
+Metric
+AutoMate
+JoinABLe
+PrimAsm
+# Parts
+3.6M
+154K
+884K
+# Constraints
+3.9M
+32K
+1.8M
+Constraint Density
+1.07
+0.21
+2.02
+Table 1: A quantitative comparison between PrimAsm and
+existing learning-based CAD assembly datasets.
+the prediction interface uses B-Rep face identifiers and
+typed constraint tuples. For large assemblies, distance- and
+constraint-aware graph partitioning produces bounded-size
+subassemblies whilepreservinglocal assemblyrelationships,
+as detailed in the technical appendix. We remove duplicate
+part-pair instances within one source assembly before split-
+ting by source assembly into 80%/10%/10% training, vali-
+dation, and test sets, preventing related subassemblies from
+crossing subsets. After processing, PrimAsm contains 884K
+part instances and 1.8M designer-defined constraints across
+seven types, averaging 2.02 constraints per part instance. The
+face-level learning track covers five non-parametric types:
+Coincident, Concentric, Parallel, Tangent, and Perpendicu-
+lar. Distance and Angle are excluded because they require
+continuous parameter regression. We will release the com-
+plete data-construction code and a processed example subset
+containing STEP geometry, face-level constraint annotations,
+and native-to-STEP entity mappings. Native SolidWorks files
+will not be redistributed and remain subject to the terms of
+their source repositories.
+Table 1 shows that PrimAsm has the highest constraint
+density among the three datasets and an absolute scale
+between JoinABLe and AutoMate. Figure 3 shows the
+constraint-type and per-part face-count distributions. Coin-
+cident and Concentric dominate, whereas Tangent, Angle,
+and Perpendicular form the long tail, and the broad face-
+count range reflects the diversity of B-Rep complexity in the
+benchmark.
+Methodology
+Overview
+We propose GeCoNet to predict a set of typed face-pair
+constraints and their associated alignment attributes from two
+unposed B-Rep parts in one pass using a replaceable B-Rep
+Encoder, a type-agnostic Top-K Proposal, and a Type-Aware
+Relational Decoder, as shown in Figure 4.
+B-Rep Encoder
+The encoder maps each part P ∈{PA, PB} to per-face em-
+beddings by combining, for each face fi, a B-Rep backbone
+feature bi ∈Rdb, a geometric embedding gi ∈Rdg derived
+from its analytic surface type and intrinsic parameters, and a
+topological fingerprint ti ∈Rdt. AAGNet (Wu et al. 2024)
+is the default backbone. The topological fingerprint ti dis-
+tinguishes faces with identical local geometry but different
+assembly roles. Let N(i) contain the faces sharing an edge
+with fi, and let hi = hist({τ(fj) : j ∈N(i)}) be their
+normalized surface-type histogram. The fingerprint is
+ti =
+
+|u1(i)|, . . . , |ur(i)|
+ hi
+
+.
+(5)
+Here, τ(fj) is the analytic surface type of fj, and uk(i) is
+the component at fi of the eigenvector for the k-th smallest
+nonzero eigenvalue of the symmetric normalized Laplacian.
+We retain r eigenvectors and take their absolute values to
+remove sign ambiguity. The fused representation is
+h(0)
+i
+= LN
+ ϕfuse
+ [bi∥gi]
+
++ Wtopoti
+
+,
+(6)
+where the zero-initialized Wtopo introduces the topological
+fingerprint gradually as training progresses.
+To provide assembly context, we run Lg hops of edge-
+gated message passing on the part adjacency graph G =
+(F, EF), whose nodes are faces and whose edges are the
+B-Rep edges shared between faces. Each edge is encoded as
+eij = [cij∥ℓij∥qij] ∈Rde,
+(7)
+where cij is its one-hot convexity, ℓij its length, and qij its
+one-hot curve type. At each hop ℓ, the edge feature gates
+messages passed from neighboring face j to face i, which
+then aggregates them by mean and max pooling,
+m(ℓ)
+j→i =
+ 1 + tanh(ϕgate(eij))
+
+⊙ϕmsg
+ h(ℓ)
+j
+
+,
+a(ℓ)
+i
+= mean
+j∈N (i) m(ℓ)
+j→i
+
+max
+j∈N (i) m(ℓ)
+j→i ∈R2d.
+(8)
+Node i then updates its representation through a residual
+MLP with Layer Normalization,
+h(ℓ+1)
+i
+= LN
+
+h(ℓ)
+i
++ ϕupd
+ h(ℓ)
+i
+ a(ℓ)
+i
+
+∈Rd,
+(9)
+and after Lg hops, the per-face matrix ˜H ∈R|F|×d is passed
+to the Top-K proposal for subsequent face selection.
+Top-K Proposal
+A constraint links a face on PA with a face on PB, but only a
+small fraction of the |FA|·|FB| pairs in Ωcarry a constraint.
+Therefore, performing dense classification on every face pair
+is both wasteful and severely imbalanced, so we first select
+a small set of candidate faces for each part. The selection
+is type-agnostic: a proposal head ϕprop takes each encoded
+face representation ˜hi and predicts an objectness logit
+si = ϕprop(˜hi) ∈R,
+(10)
+leaving the constraint type and the pairing to the decoder.
+Selection is performed per part because each constraint
+requires one face from each part, whereas global top-K se-
+lection could select all candidates from a single part. Using
+a shared budget K, for each P ∈{A, B} we define
+KP = min(K, |FP |),
+SP = TopKKP (FP ; s),
+(11)
+where TopKKP (FP ; s) returns the KP faces in FP with the
+highest objectness scores. When KP < K, the remaining
+slots are padded and excluded by a validity mask. The budget
+K trades candidate recall against decoding cost: increasing
+K reduces missed constrained faces but enlarges the cross-
+part candidate matrix, while a fixed K enables constant-
+shaped batching. Ordering the selected faces by decreasing
+objectness, for each P ∈{A, B} we construct
+Hcand
+P
+= PadK
+ [˜hi]fi∈SP
+
+,
+mP,k = 1{k ≤KP },
+k = 1, . . . , K,
+(12)
+
+
+Geometric Parameters 
+Geo Type
+Area
+radius
+……
+Edges
+UV Features
+Faces
+Edges
+Vertices
+Topo
+UV Features
+Geometric Parameters 
+Geo Type
+Area
+radius
+……
+Faces
+UV Features
+Geometric Parameters 
+Geo Type
+Area
+radius
+……
+Edges
+Faces
+Edges
+Vertices
+Topo
+MLPs
+Per-face Scores
+Top-𝐾𝐾(𝑃𝑃𝐵𝐵 )
+Top-K proposal
+Sample
+Top-𝐾𝐾(𝑃𝑃𝐴𝐴 )
+Score-Guided
+Cross-Attn
+Self-Attn
+Self-Attn
+Constraint 
+Head
+Assembly
+Type-Aware Relational 
+Decoder
+Alignment
+ Head
+B-Rep Encoder
+B-Rep Encoder
+Geo Encoder
+Topo 
+Fingerprint
+C
+𝐿𝐿𝑔𝑔 -Hop Sub-Graph
++
+𝐿𝐿𝑔𝑔 -Hop 
+MP
+B-Rep Encoder
+B-Rep Encoder
+Geo Encoder
+Topo Fingerprint
+C
+𝐿𝐿𝑔𝑔 -Hop Sub-Graph
++
+𝐿𝐿𝑔𝑔-Hop MP
+Conte×t 
+Queries
+Part A
+Part B 
+Part A
+Part B 
+UV Features
+Geometric Parameters 
+Geo Type
+Area
+radius
+……
+𝑢𝑢
+𝑣𝑣
+Coincident
+Concentric
+Constraint Set
+B-Rep Feature
+Figure 4: Overview of GeCoNet. A type-agnostic Top-K proposal selects candidate faces from the B-Rep encoder, and a
+type-aware relational decoder uses context queries and score-guided cross-attention to predict constraint types and alignment
+attributes for candidate face pairs. A geometrically consistent subset of the predicted constraint tuples is passed to a downstream
+GCS for assembly.
+where Hcand
+P
+∈RK×d and mP ∈{0, 1}K are the padded
+candidate tensor and its validity mask. The tensors and masks
+for both parts are passed to the type-aware relational decoder.
+Type-Aware Relational Decoder
+Given Hcand
+A
+, Hcand
+B
+∈RK×d, the decoder predicts cross-
+part face pairs and their constraint types and alignment at-
+tributes. This is a set-to-set matching problem in which candi-
+dates within each part compete. Each pool is independently
+refined by Ls intra-part self-attention layers, with a zero-
+initialized geometric bias in the first layer. The pools then
+interact through Lc rounds of score-guided cross-attention,
+each recomputing the type logits in Eq. (14) and passing
+the maximum type probability to the next round through a
+zero-initialized attention bias for iterative refinement,
+¯HP = SelfAttnLs(Hcand
+P
+),
+P ∈{A, B},
+( ˆHA, ˆHB) = CrossAttnLc( ¯HA, ¯HB).
+(13)
+Here ˆHP ∈RK×d for P ∈{A, B}. Between stages, Nq
+learnable context queriesattendto theunionof bothpoolsand
+inject assembly context into each pool via cross-attention.
+Because types differ in class balance and admissible sur-
+face combinations, each t ∈Ttask uses a head with type-
+specific parameters. For each (i, j) ∈[K] × [K], the type-t
+logit combines a relational score with a zero-initialized geo-
+metric prior, using the pair feature defined below:
+M (t)
+ij = ϕ(t)
+match
+ ψ(ˆhA,i, ˆhB,j)
+
++ βt(zij),
+ψ(a, b) = [ a∥b∥a ⊙b∥a −b ].
+(14)
+The type-specific MLP βt maps zij, comprising both faces’
+raw intrinsic descriptors and invariant pairwise comparisons,
+to a geometric bias reflecting geometric compatibility. Each
+constraint type permits specific surface-type combinations,
+so we mask inadmissible pairs at every refinement round,
+˜
+M (t)
+ij =
+(
+M (t)
+ij ,
+(τA,i, τB,j) ∈At,
+−∞,
+otherwise,
+(15)
+where τA,i and τB,j denote surface types, and At contains
+admissible combinations. For example, Aconc excludes pla-
+nar faces because concentric almost exclusively involve axial
+surfaces. Complete sets are given in the technical appendix.
+In parallel, a type-shared alignment head ϕali predicts a
+logit for each candidate face pair (i, j) ∈[K] × [K],
+Dij = ϕali
+ ψ(ˆhA,i, ˆhB,j)
+
+,
+(16)
+where Dij is the Anti-Aligned logit, yielding ˆdij
+=
+Aligned if Dij < 0 and Anti-Aligned otherwise. The
+decoder outputs a masked logit matrix
+˜M(t) ∈RK×K
+for each t ∈Ttask, together with an alignment-logit ma-
+trix D ∈RK×K. For each valid pair, inference selects the
+highest-scoring admissible type and applies the threshold θ,
+ˆtij =
+
+
+
+arg max
+t∈Ttask
+˜
+M (t)
+ij ,
+σ
+
+˜
+M
+(t⋆
+ij)
+ij
+
+≥θ,
+∅,
+otherwise.
+(17)
+This produces at most one non-null candidate type per valid
+pair. Padded entries are ignored, and pairs outside the can-
+didate product SA × SB are assigned ∅. Each non-null
+prediction is serialized as ˆcij = (fA,i, fB,j, ˆtij, ˆdij) using
+the solver’s B-Rep face identifiers and added to the candi-
+date pool. The resulting candidate set ˆC is passed to the
+GCS through its constraint-construction interface after a
+constraint-set selection step (Appendix ) that retains a ge-
+ometrically consistent subset.
+Training Objective
+GeCoNet is trained end-to-end with a weighted sum of three
+loss terms for proposal, constraint, and alignment prediction,
+Ltotal = wpropLprop + wcstrLcstr + waliLali,
+(18)
+whose weights wprop, wcstr, wali are given in the appendix.
+The proposal loss Lprop is a positive-weighted binary cross-
+entropy on each face’s objectness logit si, encouraging faces
+that participate in any ground-truth constraint to receive high
+scores. The constraint loss Lcstr operates on the masked
+matching matrices ˜M(t), combining a positive BCE term
+on ground-truth face pairs with a focal-weighted negative
+term on high-scoring non-constraint pairs. The alignment
+loss Lali applies BCE to Dij for ground-truth pairs retained
+in the candidate pools, distinguishing Aligned from Anti-
+Aligned. Complete definitions of the three loss terms are
+provided in the technical appendix.
+
+
+Method
+Architecture
+Metrics
+Encoder
+Candidate
+Relation
+CoverAcc
+P
+R
+micro-F1
+macro-F1
+Geometry-based baselines
+Geom.-compat. random
+—
+Compat.
+Random
+0.17
+1.30
+3.54
+1.89
+1.87
+Surface-type heuristic
+—
+Compat.
+Rules
+0.04
+6.94
+3.59
+4.73
+2.86
+Frequency prior
+—
+Compat.
+Prior
+0.64
+3.73
+9.39
+5.34
+5.28
+Geometric k-NN
+Geom.
+Compat.
+k-NN
+14.33
+18.56
+38.55
+25.06
+23.73
+Learning-based task baselines
+Dense geometric MLP
+Geom.
+Dense
+Pair MLP
+14.72
+7.62
+35.89
+12.57
+13.56
+Dense AAGNet MLP
+AAGNet
+Dense
+Pair MLP
+35.28
+13.78
+59.75
+22.39
+25.47
+Top-K pairwise classifier
+AAGNet
+Top-K
+Pair MLP
+35.20
+12.15
+60.35
+20.23
+23.51
+Adapted JoinABLe
+JoinABLe
+Learned
+JoinABLe
+33.83
+10.64
+56.71
+17.92
+21.06
+GeCoNet with different B-Rep encoders
+GeCoNet
+JoinABLe
+Top-K
+Type-aware
+47.82
+13.79
+66.78
+22.87
+28.07
+GeCoNet
+BRT
+Top-K
+Type-aware
+49.15
+15.16
+68.02
+24.79
+30.20
+GeCoNet
+BRepNet
+Top-K
+Type-aware
+49.32
+18.61
+68.02
+29.23
+33.95
+GeCoNet
+HCADNet
+Top-K
+Type-aware
+52.69
+12.76
+70.06
+21.60
+28.07
+GeCoNet
+UV-Net
+Top-K
+Type-aware
+53.63
+15.41
+72.78
+25.43
+31.07
+GeCoNet
+AAGNet
+Top-K
+Type-aware
+54.48
+17.73
+73.02
+28.53
+34.19
+GeCoNet (oracle)
+AAGNet
+Oracle
+Type-aware
+54.82
+17.76
+73.20
+28.59
+34.27
+Table 2: Main results on PrimAsm. Macro-F1 averages per-assembly F1. Best/second-best non-oracle results are bold/underlined.
+The oracle proposal is diagnostic only. Geom. and Compat. denote geometric attributes and surface-compatible pairs.
+Method
+Coincident
+F1 / CA@3
+Concentric
+F1 / CA@3
+Tangent
+F1 / CA@3
+Parallel
+F1 / CA@3
+Perpendicular
+F1 / CA@3
+Average
+F1 / CA@3
+Geometric k-NN
+29.18 / 68.18
+24.77 / 61.48
+8.40 / 56.79
+8.87 / 27.05
+0.00 / 0.00
+14.24 / 42.70
+Dense AAGNet MLP
+38.45 / 77.13
+14.65 / 53.12
+38.85 / 74.07
+10.94 / 27.38
+4.82 / 22.22
+21.54 / 50.78
+Top-K pairwise classifier
+35.50 / 76.98
+14.19 / 51.59
+26.45 / 70.37
+8.30 / 28.82
+7.14 / 33.33
+18.32 / 52.22
+Adapted JoinABLe
+28.80 / 66.79
+15.87 / 32.38
+8.64 / 67.07
+6.17 / 21.54
+2.17 / 62.50
+12.33 / 50.06
+GeCoNet + JoinABLe
+28.92 / 69.52
+28.80 / 61.15
+16.21 / 48.78
+6.86 / 19.94
+13.04 / 12.50
+18.77 / 42.38
+GeCoNet + UV-Net
+33.13 / 76.57
+31.54 / 63.96
+24.32 / 54.88
+8.30 / 28.14
+1.41 / 13.35
+19.74 / 47.38
+GeCoNet + AAGNet
+36.98 / 80.34
+32.59 / 63.93
+33.15 / 72.84
+9.40 / 27.38
+24.00 / 22.22
+27.22 / 53.34
+Table 3: Per-type F1/CA@3 on PrimAsm with Type+Face+Alignment matching. F1 uses θ = 0.7 and CA@3 uses the top three
+predictions per type. Averages are unweighted, and best/second-best results are bold/underlined.
+Experiments and Analysis
+Experimental Setup
+Task and data split.
+We evaluate GeCoNet on five non-
+parametric PrimAsm constraint types: coincident, concen-
+tric, parallel, perpendicular, and tangent. Given two un-
+posed B-Rep parts, each method predicts typed face-pair
+constraints and alignment attributes. Distance and angle are
+excluded because they require continuous parameter regres-
+sion. Data are split by source assembly into 80%/10%/10%
+training, validation, and test sets. Prediction thresholds are
+selected on validation and fixed for test evaluation.
+Implementation details.
+GeCoNet and all controlled
+learning-based baselines are implemented in PyTorch and
+trained on an NVIDIA A800 80 GB GPU. Using AAGNet as
+the default B-Rep encoder, we optimize these models with
+AdamW (learning rate 10−4 and batch size 256). Further im-
+plementation details are provided in the technical appendix.
+Evaluation metrics.
+Predictions are matched one-to-one
+by constraint type, geometrically equivalent face pair, and
+alignment attribute. We report micro-precision, micro-recall,
+micro-F1, assembly-macro F1 (macro-F1), CoverAcc for
+complete ground-truth coverage without penalizing extra
+predictions, and per-type CA@3 for ground-truth retrieval
+among top-three same-type predictions per part pair.
+Compared methods.
+We compare four non-learning base-
+lines (geometry-compatible random, surface-type heuristic,
+frequency prior, and geometric k-NN) and four learned base-
+lines (two dense MLPs, a Top-K classifier, and adapted Join-
+ABLe). We test six B-Rep encoders in GeCoNet and report
+the oracle proposal only as a diagnostic upper bound.
+
+
+CoverAcc
+Precision
+Recall
+micro-F1
+macro-F1
+0
+10
+20
+30
+40
+50
+60
+70
+80
+Performance (%)
+Full
+w/o IGP
+w/o Topo
+w/o SGR
+w/o Gate
+w/o TAM
+w/o IPGB
+(a) Overall component ablation of GeCoNet.
+5
+10
+15
+20
+25
+30
+35
+Proposal budget K
+0
+20
+40
+60
+80
+100
+Performance (%)
+Default
+Surv.@K
+CoverAcc
+(b) Face proposal budget
+micro-F1
+(orig.: 28.53)
+macro-F1
+(orig.: 34.19)
+CoverAcc
+(orig.: 54.48)
+Recall
+(orig.: 73.02)
+-7
+-6
+-5
+-4
+-3
+-2
+-1
+0
+1
+Change from original coordinates
+(percentage points)
+28.48
+± 0.10
+33.97
+± 0.13
+54.39
+± 0.72
+72.93
+± 0.21
+28.00
+± 0.13
+33.33
+± 0.15
+49.19
+± 0.59
+69.34
+± 0.33
+Independent rotations
+Rotations + translations
+(c) Coordinate robustness
+Figure 5: Ablation and sensitivity analyses. (a) Overall component ablation. Topo, Gate, IPGB, IGP, SGR, and TAM denote the
+topology fingerprint, edge-gated message passing, intra-part geometric bias, intrinsic geometric prior, score-guided refinement,
+and type admissibility mask, respectively. (b) Candidate survival and CoverAcc under different face proposal budgets. (c)
+Sensitivity to independent coordinate perturbations.
+GT
+Geom. KNN
+GeCoNet
+JoinABLe
+Coin ×1,Conc ×1
+Coin ×2, Conc ×1
+Coin ×1, Conc ×1
+Coin ×1, Conc ×1
+Coin ×3
+Coin ×3
+Coin ×2
+Coin ×1, Conc ×1
+Figure 6: Qualitative comparison on PrimAsm. Columns
+show ground truth and predictions from geometric k-NN,
+adapted JoinABLe, and GeCoNet. Coin and Conc denote
+coincident and concentric constraints.
+Main Results
+Table 2 shows that geometric k-NN is the strongest non-
+learning baseline, yet reaches only 14.33% CoverAcc and
+25.06% micro-F1. Replacing geometric inputs with AAG-
+Net features raises Dense MLP CoverAcc from 14.72%
+to 35.28%, whereas Top-K pruning retains similar recall
+but lowers micro-F1, showing that pruning alone does not
+resolve pair ambiguity. With AAGNet and Top-K fixed,
+the type-aware decoder raises CoverAcc from 35.20% to
+54.48%, micro-F1 from 20.23% to 28.53%, and macro-F1
+from 23.51% to 34.19%. The JoinABLe-backed variant also
+gains 13.99 CoverAcc over Adapted JoinABLe, showing that
+the framework extends beyond the default encoder. All six en-
+coder variants exceed the strongest baseline in CoverAcc and
+macro-F1; AAGNet leads in CoverAcc, recall, and macro-F1,
+while BRepNet leads in precision and micro-F1.
+Table 3 shows that GeCoNet+AAGNet achieves the best
+average F1 and CA@3, with its F1 gains concentrated on
+concentric and the rare perpendicular type. Dense AAGNet
+MLP remains stronger on coincident, tangent, and parallel
+F1. The higher average CA@3 than F1 suggests that correct
+constraints are often ranked highly but are not always retained
+in the thresholded set. Finally, the oracle adds only 0.34
+CoverAcc and 0.06 micro-F1, indicating that proposal recall
+is not the dominant bottleneck and that relation scoring and
+final set selection remain limiting.
+Ablation and Sensitivity Analysis
+Overall component ablation.
+Figure 5a removes each of
+six components from GeCoNet+AAGNet while fixing the
+encoder, candidate budget, training schedule, and threshold.
+The full model leads all five metrics, with the largest F1 losses
+after removing the intra-part geometric bias; the topology
+fingerprint and type admissibility mask also contribute sub-
+stantially. The larger precision than recall loss without topol-
+ogy suggests that its structural cues suppress false matches
+between geometrically similar faces.
+Sensitivity to face proposal budget.
+Figure 5b varies K
+at a fixed checkpoint, reporting Surv.@K, the fraction of GT
+constraints retaining an equivalent candidate pair. Surv.@K
+nearly saturates by K = 30 and CoverAcc plateaus, so larger
+budgets add decoding cost with little benefit. Combined with
+the small oracle gain in Table 2, this suggests relational de-
+coding is more limiting than proposal recall.
+Sensitivity to coordinate perturbations.
+Parts are ex-
+ported in origin-aligned local frames without assembled
+translational offsets. Figure 5c applies independent post-
+export transformations for out-of-distribution stress testing:
+rotations barely affect metrics, whereas translations mainly
+lower CoverAcc and recall, revealing sensitivity to noncanon-
+ical origins rather than reliance on assembled translation.
+Qualitative Results
+Figure 6 compares GeCoNet with geometric k-NN and
+adapted JoinABLe on representative PrimAsm test exam-
+ples. In the first example, all methods recover the required
+constraint types, but GeCoNet adds an extra coincident con-
+straint, reflecting residual over-prediction. In the second ex-
+ample, GeCoNet recovers all three coincident constraints,
+whereas geometric k-NN misses one, and adapted JoinABLe
+misses one while misclassifying another as concentric.
+Conclusions, Limitations and Future Work
+We introduced primitive geometric constraint prediction as
+a new learning task for CAD assembly and constructed
+PrimAsm, a large-scale benchmark with native, designer-
+authored annotations across seven primitive constraint types.
+
+
+Our GeCoNet combines a type-agnostic Top-K face pro-
+posal with type-aware relational decoding and alignment-
+attribute prediction, and remains effective across six B-Rep
+encoders. The current task focuses on five non-parametric
+face-level types, while extending it to parametric Distance
+and Angle constraints and constraints involving B-Rep edges
+remains future work. Although automated constraint predic-
+tion can reduce manual assembly effort, its outputs should
+be validated before use in safety-critical applications.
+References
+Chaudhuri, S.; Kalogerakis, E.; Guibas, L.; and Koltun, V.
+2011. Probabilistic Reasoning for Assembly-based 3D Mod-
+eling. In ACM SIGGRAPH, 1–10.
+Chen, J.; Fu, D.; Hei, X.; Liu, Y.; Chen, Y.; Xie, J.; Fan, W.;
+and Cai, Y. 2026. CADMate: Generating CAD Assembly
+Plan with Geometric Chain-of-Thought and Spatial Physi-
+cal Rewards. In Proceedings of the Annual Meeting of the
+Association for Computational Linguistics (Volume 1: Long
+Papers), 18324–18348.
+Chen, M.; Shapovalov, R.; Laina, I.; Monnier, T.; Wang, J.;
+Novotny, D.; and Vedaldi, A. 2025. PartGen: Part-level 3D
+Generation and Reconstruction with Multi-view Diffusion
+Models. In Proceedings of the IEEE/CVF Conference on
+Computer Vision and Pattern Recognition (CVPR), 5881–
+5892.
+Chen, Y.-C.; Li, H.; Turpin, D.; Jacobson, A.; and Garg, A.
+2022. Neural Shape Mating: Self-Supervised Object As-
+sembly With Adversarial Shape Priors. In Proceedings of
+the IEEE/CVF Conference on Computer Vision and Pattern
+Recognition, 12724–12733.
+Colligan, A. R.; Robinson, T. T.; Nolan, D. C.; Hua, Y.;
+and Cao, W. 2022. Hierarchical CADNet: Learning from B-
+Reps for Machining Feature Recognition. Computer-Aided
+Design, 147: 103226.
+Du, B.; Gao, X.; Hu, W.; and Liao, R. 2024. Generative 3D
+Part Assembly via Part-Whole-Hierarchy Message Passing.
+In Proceedings of the IEEE/CVF Conference on Computer
+Vision and Pattern Recognition, 20850–20859.
+Fu, C.-W.; Song, P.; Yan, X.; Yang, L. W.; Jayaraman, P. K.;
+and Cohen-Or, D. 2015. Computational interlocking furni-
+ture assembly. ACM Transactions on Graphics, 34(4): 91:1–
+91:11.
+Heidari, N.; and Iosifidis, A. 2025. Geometric Deep Learning
+for Computer-Aided Design: A Survey. IEEE Access, 13:
+119305–119334.
+Hu, H.; Kleiner, M.; Pernot, J.-P.; Zhang, C.; Huang, Y.;
+Zhao, Q.; and Yeung, S. 2021. Geometric Over-Constraints
+Detection: A Survey. Archives of Computational Methods in
+Engineering, 28(7): 4331–4355.
+Huang, J.; Zhan, G.; Fan, Q.; Mo, K.; Shao, L.; Chen, B.;
+Guibas, L. J.; and Dong, H. 2020. Generative 3D Part As-
+sembly via Dynamic Graph Learning. In Advances in Neural
+Information Processing Systems, 6315–6326.
+Jayaraman, P. K.; Sanghi, A.; Lambourne, J. G.; Willis,
+K. D.; Davies, T.; Shayani, H.; and Morris, N. 2021. UV-Net:
+Learning from Boundary Representations. In Proceedings of
+the IEEE/CVF Conference on Computer Vision and Pattern
+Recognition, 11703–11712.
+Jones, B.; Hildreth, D.; Chen, D.; Baran, I.; Kim, V. G.;
+and Schulz, A. 2021. AutoMate: A Dataset and Learning
+Approach for Automatic Mating of CAD Assemblies. ACM
+Transactions on Graphics, 40(6): 1–18.
+Kumar, M.; Mahajan, S. N.; and Muthuganapathy, R. 2026.
+SLOT-GNN: A Hierarchical Graph Neural Network for
+Missing Part Retrieval in CAD Assemblies. Computers &
+Graphics, 139: 104686.
+Lambourne, J. G.; Willis, K. D.; Jayaraman, P. K.; Sanghi, A.;
+Meltzer, P.; and Shayani, H. 2021. BRepNet: A Topological
+Message Passing System for Solid Models. In Proceedings of
+the IEEE/CVF Conference on Computer Vision and Pattern
+Recognition, 12773–12782.
+Lei, J.; Deng, C.; Shen, W. B.; Guibas, L. J.; andDaniilidis, K.
+2023. NAP: Neural 3D Articulated Object Prior. In Advances
+in Neural Information Processing Systems, 31878–31894.
+Li, S.; Jiang, Z.; Chen, G.; Xu, C.; Tan, S.; Wang, X.; Fang,
+I.; Zyskowski, K.; McPherron, S. P.; Iovita, R.; Feng, C.;
+and Zhang, J. 2025.
+GARF: Learning Generalizable 3D
+Reassembly for Real-World Fractures. In Proceedings of the
+IEEE/CVF International Conference on Computer Vision,
+5711–5721.
+Li, Y.; Mo, K.; Duan, Y.; Wang, H.; Zhang, J.; Shao, L.;
+Matusik, W.; and Guibas, L. J. 2024. Category-Level Multi-
+Part Multi-Joint 3D Shape Assembly.
+In Proceedings of
+the IEEE/CVF Conference on Computer Vision and Pattern
+Recognition, 3281–3291.
+Mo, K.; Zhu, S.; Chang, A. X.; Yi, L.; Tripathi, S.; Guibas,
+L. J.; and Su, H. 2019. PartNet: A Large-Scale Benchmark
+for Fine-Grained and Hierarchical Part-Level 3D Object Un-
+derstanding. In Proceedings of the IEEE/CVF Conference
+on Computer Vision and Pattern Recognition, 909–918.
+Pan, W.; Gao, S.; and Chen, X. 2016. An approach to auto-
+matic adaptation of assembly models. Computers in Industry,
+75: 67–79.
+Scarpellini, G.; Fiorini, S.; Giuliari, F.; Moreiro, P.; and
+Del Bue, A. 2024. DiffAssemble: A Unified Graph-Diffusion
+Model for 2D and 3D Reassembly. In Proceedings of the
+IEEE/CVF Conference on Computer Vision and Pattern
+Recognition, 28098–28108.
+Seff, A.; Ovadia, Y.; Zhou, W.; and Adams, R. P.
+2020.
+SketchGraphs: A Large-Scale Dataset for Mod-
+eling Relational Geometry in Computer-Aided Design.
+arXiv:2007.08506.
+Seff, A.; Zhou, W.; Richardson, N.; and Adams, R. P. 2022.
+Vitruvion: A Generative Model of Parametric CAD Sketches.
+In International Conference on Learning Representations.
+Sellán, S.; Chen, Y.-C.; Wu, Z.; Garg, A.; and Jacobson, A.
+2022. Breaking Bad: A Dataset for Geometric Fracture and
+Reassembly. In Advances in Neural Information Processing
+Systems, 38885–38898.
+Tsesmelis, T.; Palmieri, L.; Khoroshiltseva, M.; Islam, A.;
+Elkin, G.; Shahar, O. I.; Scarpellini, G.; Fiorini, S.; Ohayon,
+
+
+Y.; Alali, N.; Aslan, S.; Morerio, P.; Vascon, S.; Gravina,
+E.; Napolitano, M. C.; Scarpati, G.; Zuchtriegel, G.; Spüh-
+ler, A.; Fuchs, M. E.; James, S.; Ben-Shahar, O.; Pelillo, M.;
+and Del Bue, A. 2024. Re-assembling the past: The RePAIR
+dataset and benchmark for real world 2D and 3D puzzle solv-
+ing. In Advances in Neural Information Processing Systems,
+30076–30105.
+Vergez, L.; Polette, A.; and Pernot, J.-P. 2024. Interface-
+Based Search and Automatic Reassembly of CAD Models
+for Database Expansion and Model Reuse. Computer-Aided
+Design, 167: 103630.
+Vergez, L.; Polette, A.; and Pernot, J.-P. 2025. Multi-Part
+Kinematic Constraint Prediction for Automatic Generation
+of CAD Model Assemblies Using Graph Convolutional Net-
+works. Computer-Aided Design, 178: 103805.
+Wang, Z.; Chen, J.; and Furukawa, Y. 2025. PuzzleFusion++:
+Auto-agglomerative 3D Fracture Assembly by Denoise and
+Verify. In The Thirteenth International Conference on Learn-
+ing Representations.
+Willis, K. D.; Jayaraman, P. K.; Chu, H.; Tian, Y.; Li, Y.;
+Grandi, D.; Sanghi, A.; Tran, L.; Lambourne, J. G.; Solar-
+Lezama, A.; and Matusik, W. 2022. JoinABLe: Learning
+Bottom-up Assembly of Parametric CAD Joints. In Pro-
+ceedings of the IEEE/CVF Conference on Computer Vision
+and Pattern Recognition, 15849–15860.
+Wu, H.; Lei, R.; Peng, Y.; and Gao, L. 2024. AAGNet: A
+Graph Neural Network towards Multi-Task Machining Fea-
+ture Recognition. Robotics and Computer-Integrated Manu-
+facturing, 86: 102661.
+Xu, B.; Zheng, S.; and Jin, Q. 2025. SPAFormer: Sequen-
+tial 3D Part Assembly with Transformers. In International
+Conference on 3D Vision, 1317–1327.
+Xu, X.; Jayaraman, P.; Lambourne, J.; Liu, Y.; Malpure, D.;
+and Meltzer, P. 2025. AutoBrep: Autoregressive B-Rep Gen-
+eration with Unified Topology and Geometry. In Proceedings
+of the SIGGRAPH Asia.
+Zhang, J.; Cherian, A.; Rodriguez, C.; Deng, W.; and Gould,
+S. 2025. Manual-PA: Learning 3D Part Assembly from In-
+struction Diagrams. In Proceedings of the IEEE/CVF Inter-
+national Conference on Computer Vision, 6304–6314.
+Zhang, R.; Kong, T.; Wang, W.; Han, X.; and You, M. 2022.
+3D Part Assembly Generation With Instance Encoded Trans-
+former. IEEE Robotics and Automation Letters, 7(4): 9051–
+9058.
+Zhao, W.; Cao, Y.-P.; Xu, J.; Dong, Y.; and Shan, Y. 2025.
+Assembler: Scalable 3D Part Assembly via Anchor Point
+Diffusion. In Proceedings of the SIGGRAPH Asia, 1–11.
+Zou, Q.; Tang, Z.; Feng, H.-Y.; Gao, S.; Zhou, C.; and
+Liu, Y. 2022. A Review on Geometric Constraint Solving.
+arXiv:2202.13795.
+Zou, Q.; and Zhu, L. 2025.
+Bringing Attention to
+CAD: Boundary Representation Learning via Transformer.
+Computer-Aided Design, 189: 103940.
+
+
+Dataset Construction Details
+This section describes the dataset construction pipeline used
+to build PrimAsm, with an overview shown in Figure 7. Each
+source file represents a hierarchical SolidWorks assembly
+composed of part instances, nested subassemblies, and con-
+straints defined by designers. The pipeline exports each part
+as a STEP file and produces subassemblies that satisfy the
+prescribed size policy and carry retained primitive constraint
+annotations. The subassembly mining procedure consists of
+four stages: recursive assembly-tree traversal, relational and
+geometric pruning, weighted constraint-graph construction,
+and adaptive graph decomposition. The resulting subassem-
+blies are subsequently converted into task instances for model
+training and evaluation. Algorithm 1 summarizes the sub-
+assembly mining procedure, and the following subsections
+describe each stage in detail.
+Raw Data and Assembly Representation
+Each native SolidWorks assembly is represented by a fea-
+ture tree that contains nested subassemblies, part instances,
+and constraints defined by designers. For each constraint,
+the source file records its type, referenced boundary repre-
+sentation entities, and associated parameters. The assembly
+placement data provide a homogeneous transformation ma-
+trix Tp ∈R4×4 for each part instance, mapping its local
+coordinates to the global assembly frame. These matrices
+are used only during dataset construction for subassembly
+mining and are never provided to the prediction model.
+Data Availability.
+We will release the complete data-
+construction code and a processed example subset contain-
+ing STEP geometry, face-level constraint annotations, and
+native-to-STEP entity mappings. Native SolidWorks files re-
+main subject to the terms of their original repositories and
+will not be redistributed.
+Subassembly Mining
+Recursive Assembly Tree Traversal
+We preserve and re-
+cursively traverse the complete tree of each source assembly.
+Every nested subassembly remains a node of this tree rather
+than being detached or flattened. For graph construction and
+decomposition, each assembly-tree node defines a separate
+graph input comprising only the part instances directly con-
+tained in that node. Its child subassemblies are subsequently
+visited as tree nodes and define their own graph inputs.
+Relational and Geometric Pruning
+The constraints ex-
+tracted from the raw assemblies may contain invalid entries
+or constraint types that fall outside the scope of primitive
+geometric constraints. We apply three filtering rules to re-
+move these entries and then retain only the seven primitive
+constraint types in the complete PrimAsm vocabulary T .
+Rule A (Multiple Solid Body Filtering). Each valid STEP
+file is expected to contain exactly one solid body representing
+a single mechanical part. If an exported STEP file contains
+multiple disjoint solid bodies, we remove the corresponding
+part and all constraints involving it because the referenced
+entities cannot be assigned unambiguously to a single body.
+Algorithm 1: Dataset construction pipeline for PrimAsm.
+Require: Native SolidWorks assemblies {Ai}Nasm
+i=1
+and size
+limits Nmin, Nmax
+Ensure: Subassemblies {Sj} with STEP geometry and re-
+tained constraint annotations
+1: Stage 1: Recursive Assembly Tree Traversal
+2: for all source assembly Ai do
+3:
+Preserve its complete assembly tree and recursively
+traverse every assembly-tree node n
+4:
+Extract the directly contained part set Vdir(n), to-
+gether with its STEP geometry, constraints, and trans-
+formation matrices
+5:
+if Vdir(n)̸ = ∅then
+6:
+Register Vdir(n) as a node-level graph input for
+Stages 2–4
+7:
+end if
+8: end for
+9: Stage 2: Relational and Geometric Pruning
+10: Apply Rules A, B, and C and retain only constraint types
+in T
+11: Stage 3: Weighted Constraint Graph Construction
+12: Build Gpart = (Vpart, Ecstr) and compute edge weights
+using Eq. (21)
+13: Stage 4: Adaptive Graph Decomposition
+14: Separate isolated nodes and identify connected compo-
+nents using breadth first search
+15: for all connected component Gk with nk = |Vk| do
+16:
+if nk ≤Nmax then
+17:
+Add Vk to the cluster set
+18:
+else
+19:
+Set mk = ⌈nk/(0.8Nmax)⌉and partition Gk using
+METIS or the fallback method
+20:
+end if
+21: end for
+22: Apply connectivity splitting, small cluster merging, re-
+cursive repartitioning, and spatial outlier reassignment
+23: Discard isolated parts and remove clusters without inter-
+nal constraints
+24: return {Sj}
+Rule B (Missing Reference Filtering). Each constraint
+is expected to reference exactly two participating parts, but
+assembly edits or suppressed components may leave one of
+these references unresolved. If any constraint between a part
+pair (Pi, Pj) has an unresolved reference, we discard all
+constraints associated with that pair because the remaining
+annotations may also be incomplete.
+Rule C (Datum Plane Filtering). CAD assemblies fre-
+quently contain datum planes such as the XY, YZ, and XZ
+planes, which assist the modeling process but do not cor-
+respond to physical boundary representation entities. We
+remove every constraint that references at least one datum
+plane because these planes are construction entities rather
+than physical faces or edges in the exported geometry.
+Constraint Type Filtering. After applying Rules A, B,
+and C, we retain only constraints whose types belong to the
+seven-type vocabulary T of PrimAsm. This step removes
+
+
+Assembly Data (𝓐𝓐)
+Sub-
+assembly
+Assembly 
+Tree
+Recursion 
+loop
+Relational & Geometric 
+Pruning
+Datum-Plane Filtering
+Del Constraints, Retain Part
+Multi-solid Filtering
+Del Constraints & Part
+Constraints Missing
+Del Constraints, Retain Part
+Note : Sub-assembly as New Input
+Assembly Graph Construction
+𝑤𝑤𝑖𝑖,𝑗𝑗= 𝑓𝑓(𝑆𝑆𝑆𝑆𝑆𝑆𝑆𝑆𝑆𝑆𝑆𝑆𝑆𝑆 𝑃𝑃𝑃𝑃𝑃𝑃𝑃𝑃𝑃𝑃𝑃𝑃𝑃𝑃𝑃𝑃𝑃𝑃, 
+𝐶𝐶𝐶𝐶𝐶𝐶𝐶𝐶𝐶𝐶𝐶𝐶𝐶𝐶𝐶𝐶𝐶𝐶𝐶𝐶 𝑆𝑆𝑆𝑆𝑆𝑆𝑆𝑆𝑆𝑆𝑆𝑆𝑆𝑆𝑆)
+𝑣𝑣1
+𝑣𝑣2
+𝑣𝑣3
+𝑣𝑣4
+𝑣𝑣5
+𝑤𝑤1,2
+𝑤𝑤1,4
+𝑤𝑤2,3
+𝑤𝑤2,4
+𝑤𝑤4,5
+𝑤𝑤3,5
+Adaptive Decomposition & 
+Saving 
+𝒩𝒩𝑝𝑝> 𝒩𝒩ma×
+𝒩𝒩𝑝𝑝≤𝒩𝒩ma×
+Direct Save
+𝑣𝑣1
+𝑣𝑣2
+𝑣𝑣3
+𝑣𝑣4
+𝑣𝑣5
+𝑤𝑤1,2
+𝑤𝑤1,4
+𝑤𝑤2,4
+𝑤𝑤3,5
+Sub-assembly 1
+Datasets
+Sub-assembly 2
+Sub-assembly N
+Rule C
+Rule B
+Rule A
+Node Count 
+(𝒩𝒩𝑝𝑝)
+Figure 7: Overview of our data processing and subassembly mining pipeline.
+mate types such as symmetric and linear_coupler
+because they describe compound or kinematic relations
+rather than a single primitive geometric relation.
+Weighted Constraint-Graph Construction
+After prun-
+ing, each assembly-tree node n defines an undirected
+weighted part-constraint graph
+G(n)
+part =
+
+V(n)
+part, E(n)
+cstr
+
+,
+(19)
+where each node vi ∈V(n)
+part represents a valid part instance
+and each edge (vi, vj) ∈E(n)
+cstr represents one or more re-
+tained constraints between parts Pi and Pj. The edge weight
+w(vi, vj) combines the accumulated importance of the re-
+tained constraints with the spatial proximity of the two parts
+in the assembled configuration. Let C(i,j) denote the set of
+retained constraints between Pi and Pj, let ω(c) denote the
+weight of constraint c, and let d(vi, vj) denote the Euclidean
+distance between the global 3D centroids of the two parts.
+For each node-level part graph G(n)
+part, we compute lchar as
+the median pairwise distance over all unordered pairs of valid
+part nodes.
+lchar = median {d(vi, vj) | vi, vj ∈Vdir(n), i < j} .
+(20)
+If fewer than two valid part nodes are available or the median
+distance is zero, we use the numerical fallback lchar = 1.
+The edge weight is defined as follows.
+w(vi, vj) =
+X
+c∈C(i,j)
+ω(c)
+|
+{z
+}
+constraint importance
+· exp
+
+−d(vi, vj)
+lchar
+
+|
+{z
+}
+spatial proximity
+.
+(21)
+The constraint weight ω(c) is assigned using a three level
+heuristic based on the geometric meaning of each constraint
+type. The three weight levels are defined as follows.
+ω(c) =
+
+
+
+3,
+if tc ∈{coincident, concentric, tangent},
+2,
+if tc ∈{parallel, perpendicular},
+1,
+if tc ∈{distance, angle}.
+(22)
+Coincident, concentric, and tangent constraints receive the
+highest weight because they usually describe direct contact
+or shared geometric loci, while parallel and perpendicular
+constraints receive an intermediate weight and distance and
+angle constraints receive the base weight. The spatial term
+assigns larger edge weights to nearby parts and encourages
+the subsequent graph decomposition to preserve spatially
+compact groups of related parts.
+Adaptive Graph Decomposition
+Industrial assemblies
+may contain hundreds or thousands of parts, which is be-
+yond the practical input capacity of current models. The de-
+composition stage partitions each weighted part-constraint
+graph G(n)
+part into a collection of clusters {S1, . . . , Sm} while
+minimizing the total weight of cut edges. The upper bound
+Nmax is treated as a hard constraint, whereas Nmin is a pre-
+ferred lower target enforced by the subsequent merging step
+whenever feasible. The partition objective is defined as
+min
+{S1,...,Sm}
+X
+(vi,vj)∈E(n)
+cstr
+π(vi)̸=π(vj)
+w(vi, vj),
+subject to
+1 ≤|Sl| ≤Nmax,
+l ∈{1, . . . , m}.
+(23)
+Here π(vi) denotes the cluster assigned to node vi. We
+first separate isolated nodes that have no retained constraints
+and then identify the connected components of G(n)
+part using
+breadth-first search. For each connected component Gk with
+node set Vk, we denote its number of parts by nk = |Vk|.
+Each connected component with nk ≤Nmax is passed di-
+rectly to the post-processing stage without further partition-
+ing. For each component with nk > Nmax, the target number
+of partitions is defined as
+mk =
+
+nk
+0.8Nmax
+
+.
+(24)
+The factor 0.8 reserves capacity for later cluster merging,
+after which METIS partitions Gk into mk clusters using the
+graph edge weights.
+
+
+circularedge–circularedge
+circularedge–cone
+circularedge–cylinder
+circularedge–line
+circularedge–plane
+circularedge–sphere
+circularedge–torus
+cone–cone
+cone–cylinder
+cone–line
+cone–plane
+cone–sphere
+cylinder–cylinder
+cylinder–line
+cylinder–plane
+cylinder–sphere
+cylinder–torus
+line–line
+line–plane
+nurbs/other–plane
+plane–plane
+plane–sphere
+plane–torus
+sphere–sphere
+sphere–torus
+Coincident
+Concentric
+Distance
+Parallel
+Tangent
+Angle
+Perpendicular
+1,287
+444
+2,268
+6,624
+3
+1,336
+28
+1
+192
+973
+905k
+8,836
+43
+12k
+1,153 7,545
+1
+588k
+15
+92
+383
+2
+13
+3
+453
+7
+1,179
+21
+266
+163k
+17
+5
+3
+909
+3
+75
+47
+63k
+14
+21
+45
+4
+45
+8
+9
+105
+52
+1,239
+3
+8,742
+105
+77
+3
+2
+330
+1,596
+11
+18
+5
+1
+3,155
+2
+6
+1
+1
+699
+0
+1
+2
+3
+4
+5
+log10(count + 1)
+Figure 8: Log-scaled heatmap of constraint type versus entity-type pair frequency. Each cell shows the raw count; color intensity
+encodes log10(count + 1).
+If METIS is unavailable or fails to partition a component,
+we use hierarchical clustering as a fallback. The fallback
+algorithm initializes each part as an individual cluster and
+maintains a maximum heap containing the affinities between
+adjacent clusters. At each iteration, the adjacent cluster pair
+with the highest affinity is selected, where the affinity is the
+total weight of the edges connecting the two clusters.
+A(Sa, Sb) =
+X
+vi∈Sa, vj∈Sb
+(vi,vj)∈E(n)
+cstr
+w(vi, vj).
+(25)
+The selected clusters are merged only if |Sa|+|Sb| ≤Nmax.
+The fallback procedure terminates when no feasible cluster
+pair remains. The partitions produced by METIS or the fall-
+back procedure are subsequently refined through four post-
+processing steps.
+Step 1 (Connectivity Enforcement). We examine the
+connectivity of the constraint-bearing induced subgraph of
+each cluster using breadth-first search and split every discon-
+nected constraint-bearing subgraph into its connected com-
+ponents.
+Step 2 (Small Cluster Merging). For each cluster with
+|Sl| < Nmin, we consider the clusters connected to Sl by
+at least one edge of G(n)
+part. Let N(Sl) denote this adjacent-
+cluster set. The feasible target set and the selected target
+cluster are defined as
+Nf(Sl) = {Sq ∈N(Sl) | |Sl| + |Sq| ≤Nmax} ,
+S⋆= arg max
+Sq∈Nf (Sl)
+A(Sl, Sq),
+S⋆←S⋆∪Sl.
+(26)
+The update is applied only when Nf(Sl)̸ = ∅; otherwise,
+the small cluster is retained without merging.
+Step 3 (Large Cluster Repartitioning). Any cluster that
+exceeds Nmax after merging is recursively partitioned us-
+ing the same decomposition procedure, with the recursion
+depth limited to three. After the maximum recursion depth
+is reached, any cluster still exceeding Nmax is forcibly split
+into groups containing at most Nmax parts. Step 4 (Spatial
+Outlier Reassignment). For each cluster, we define its spa-
+tial centroid and mean radial distance as follows. For each
+part node vi, let casm
+i
+∈R3 denote the centroid of its cor-
+responding part instance in the global assembly coordinate
+system, obtained by transforming the part centroid from its
+local coordinate system using Tpi. We define
+d(vi, vj) =
+casm
+i
+−casm
+j
+
+2 .
+(27)
+For each cluster Sl, its spatial centroid and mean radial dis-
+tance are then defined as
+µ(Sl) =
+1
+|Sl|
+X
+vi∈Sl
+casm
+i
+,
+¯r(Sl) =
+1
+|Sl|
+X
+vi∈Sl
+∥casm
+i
+−µ(Sl)∥2 .
+(28)
+A part vi ∈Sl is identified as a spatial outlier when both of
+the following conditions hold:
+∥casm
+i
+−µ(Sl)∥2 > 2.5¯r(Sl)
+and
+∥casm
+i
+−µ(Sl)∥2 > αoutlchar.
+(29)
+Among the adjacent clusters that would remain within the up-
+per size limit after reassignment, the target cluster is selected
+by minimizing the distance between casm
+i
+and the candidate
+cluster centroid. Each detected outlier is reassigned to the se-
+lected cluster. The relative threshold identifies parts that devi-
+ate from their current clusters, whereas the absolute threshold
+reduces false detections in spatially compact assemblies. Af-
+ter post-processing, the isolated parts separated before graph
+decomposition are discarded and excluded from the resulting
+subassemblies. Subassemblies that contain no retained inter-
+nal constraints are removed from the final dataset because
+
+
+Constraint Type
+Geometry Combination
+Count
+Share
+Coincident
+plane–plane
+905,968
+98.6%
+circularedge–plane
+6,624
+0.7%
+circularedge–cylinder
+2,268
+0.2%
+Concentric
+cylinder–cylinder
+588,994
+95.1%
+circularedge–cylinder
+12,014
+1.9%
+circularedge–circularedge
+8,836
+1.4%
+Distance
+plane–plane
+163,203
+98.8%
+cylinder–plane
+1,179
+0.7%
+cylinder–cylinder
+453
+0.3%
+Parallel
+plane–plane
+63,602
+98.4%
+cylinder–cylinder
+909
+1.4%
+line–line
+75
+0.1%
+Tangent
+cylinder–plane
+8,742
+70.3%
+plane–torus
+1,596
+12.8%
+cylinder–cylinder
+1,239
+10.0%
+Angle
+plane–plane
+3,155
+99.8%
+cylinder–cylinder
+5
+0.2%
+line–line
+1
+0.0%
+Perpendicular
+plane–plane
+699
+98.6%
+cylinder–cylinder
+6
+0.8%
+cone–cone
+2
+0.3%
+Table 4: The three most frequent entity-type combinations
+for each constraint type in the complete seven-type annota-
+tions, before filtering to the five-type face-level experimental
+subset. Entity labels include both B-Rep faces and edges, and
+“Share” denotes the fraction within each constraint type.
+they provide no positive supervision for constraint predic-
+tion. The resulting subassemblies are subsequently used to
+construct the part pair samples for model training and evalu-
+ation.
+Part-Pair Task Deduplication and Data Splitting
+At the
+task-instance level, duplicate samples generated for the same
+unordered pair of part instances within one source assembly
+are removed. Two samples are considered duplicates when
+they contain the same two part-instance identifiers, regard-
+less of order. We retain one task instance per unordered part
+pair and group all retained face-level constraints between the
+two parts into its ground-truth set C∗. Repeated occurrences
+of the same part file remain distinct when their part-instance
+identifiers differ. Source assemblies are assigned to the train-
+ing, validation, and test sets in an 80%/10%/10% ratio. Every
+descendant subassembly and part-pair instance inherits the
+split of its source assembly.
+Dataset Overview
+After the complete processing pipeline, PrimAsm con-
+tains 154K subassemblies, 884K part instances, and 1.8M
+designer-authored primitive constraint instances across seven
+canonical types. Each occurrence of a part in a source as-
+sembly is counted as a separate part instance, even when
+multiple occurrences reference the same underlying part ge-
+ometry. Each retained native constraint record is counted
+once, and all dataset statistics use these part-instance and
+constraint-instance counting units.
+Unless stated otherwise, the statistics in this section are
+computed from the complete seven-type annotations, which
+include constraints associated with B-Rep faces and edges.
+Across these annotations, 98.13% of the retained constraint
+instances reference two B-Rep faces. For the prediction ex-
+periments, we construct a face-level subset by retaining only
+constraints in Ttask whose two referenced entities are B-Rep
+faces. Constraints involving circular edges, line entities, or
+other edge entities remain part of the complete dataset but
+are excluded from model training and evaluation; no edge-
+to-face remapping is performed.
+Constraint Type and Entity Statistics
+The seven primitive constraint types in PrimAsm exhibit a
+pronounced long tail in their frequency distribution, as shown
+in Figure 9b. Coincident and concentric constraints account
+for 86.21% of all annotations, while distance and parallel
+constraints account for another 12.88%. Tangent, angle, and
+perpendicular constraints each represent less than 1% of the
+annotations, resulting in substantial class imbalance. The
+constraint types also show clear associations with the B-Rep
+entity types of their participating faces and edges. Figure 8
+presents the joint frequencies of constraint types and entity
+type pairs using a logarithmic color scale. Concentric and
+coincident constraints are dominated by cylinder to cylinder
+and plane to plane pairs, respectively, while tangent con-
+straints exhibit a more diverse entity distribution. Table 4
+lists the three most frequent entity type combinations for
+each constraint type, while Figure 9a compares their combi-
+nation coverage, diversity index 1 −pmax, and logarithmic
+total frequency.
+Assembly Hierarchy Statistics
+Figure 10 characterizes the hierarchical structure of the
+source assemblies using the maximum depth of each as-
+sembly tree and the number of subassembly nodes in each
+tree. Most assembly trees have a maximum depth of two to
+four levels, indicating that their hierarchical structures are
+generally shallow. The number of subassembly nodes fol-
+lows a right-skewed distribution, with most assembly trees
+containing fewer than ten subassemblies and a small number
+containing more than fifty.
+Subassembly Structure Statistics
+This section characterizes the structural properties of the
+subassemblies produced by the decomposition pipeline. Fig-
+ure 11 reports the distributions of part count, internal con-
+straint count, and constraint-to-part ratio for the generated
+subassemblies. The part-count distribution is dominated by
+small subassemblies, showing that the decomposition proce-
+dure produces samples with manageable numbers of parts.
+The internal-constraint-count distribution is long-tailed, with
+most subassemblies containing relatively few constraints
+and a smaller number containing more than twenty. The
+constraint-to-part ratio measures annotation density, with
+larger values indicating that more constraints are recorded
+relative to the number of parts.
+Figure 12 characterizes the coupling between subassem-
+blies using the number of constraints that cross subassembly
+
+
+Geo Combos
+Diversity
+(100-dominant%)
+log10(Count)
+2
+4
+6
+8
+10
+Constraint Type
+Coincident
+Concentric
+Distance
+Parallel
+Tangent
+Angle
+Perpendicular
+(a) Geometric diversity profile.
+Coincident
+51.51%  (919,124)
+Concentric
+34.70%  (619,076)
+Distance
+9.26%  (165,164)
+Parallel
+3.62%  (64,644)
+Tangent
+0.70%  (12,429)
+Angle
+0.18%  (3,161)
+Perpendicular
+0.04%  (709)
+(b) Constraint type distribution.
+Figure 9: Statistics of primitive constraint types in PrimAsm. (a) compares the geometric diversity and frequency profile of each
+constraint type, while (b) shows the overall distribution of constraint categories.
+1
+2
+3
+4
+5
+6
+7
+8
+9 10 11 12
+14
+Max Hierarchy Depth
+0
+500
+1000
+1500
+2000
+2500
+Assembly Count
+(a) Maximum hierarchy depth
+0
+10
+20
+30
+40
+50
+60
+Sub-Assembly Count per Top-Level Assembly
+102
+103
+Count (log scale)
+(b) Subassembly count per tree
+Figure 10: Assembly hierarchy statistics. (a) Distribution of the maximum hierarchy depth of each assembly tree. (b) Distribution
+of the number of sub-assembly nodes per assembly tree.
+boundaries and the interface count. The interface count is de-
+fined as the number of neighboring subassemblies connected
+to a given subassembly by at least one constraint. Most sub-
+assemblies are connected to fewer than five neighbors, while
+a small fraction are connected to ten or more neighboring
+subassemblies.
+Constraint Graph Topology
+We analyze the topology of the weighted constraint graphs,
+where nodes represent part instances and edges represent
+constrained part pairs. Figure 13 presents the overall degree
+distribution and its decomposition by constraint type together
+with the main graph statistics. Most parts have relatively few
+constrained neighbors, while a small number are connected
+to many other parts.
+Figure 14 presents the number of constraints between each
+part pair and the most frequent constraint-type combinations.
+Across the complete seven-type annotations, 51.2% of part
+pairs are connected by a single constraint, 33.1% by two,
+and 15.7% by three or more. The most frequent patterns are
+a single coincident constraint and the combination of coin-
+cident and concentric constraints. The face-level evaluation
+track exhibits a different distribution (Table 9).
+Figure 15 presents the number of connected components
+in each constraint graph and the size distribution of these
+components. Most constraint graphs are connected, while
+some contain multiple components with a long-tailed size
+distribution.
+Part Geometry Statistics
+This section analyzes the geometric complexity of parts
+that participate in at least one retained constraint. Figure 16
+presents the per-part edge-count distribution, while the cor-
+responding face-count distribution is shown in Figure 3i of
+the main paper. Both distributions have long tails, showing
+that the dataset contains geometrically simple parts as well
+
+
+2
+3
+4
+5
+6
+7
+8
+9
+10
+Number of Parts per Sub-Assembly
+0
+10,000
+20,000
+30,000
+Count
+(a) Part count
+1 2 3 4 5 6 7 8 9 1011121314151617181920
+Number of Constraints per Sub-Assembly
+0
+5,000
+10,000
+15,000
+Count
+(b) Constraint count
+0.5 1.0 1.5 2.0 2.5 3.0 3.5 4.0 4.5
+Constraints per Part Ratio
+0
+20,000
+40,000
+Sub-Assembly Count
+(c) Constraint-to-part ratio
+Figure 11: Internal structure of subassemblies in PrimAsm. (a) Distribution of part counts per subassembly. (b) Distribution of
+internal constraint counts (truncated at 20). (c) Distribution of the constraint-to-part ratio.
+0
+5
+10
+15
+20
+25
+30
+35
+40
+Inter-Constraint Count per Sub-Assembly
+102
+103
+104
+Count (log scale)
+Inter-Constraint Count Distribution (¡= 40 shown, log scale)
+(a) Cross-boundary constraint count
+0
+1
+2
+3
+4
+5
+6
+7
+8
+9
+10 11 12 13 14 15 16 17 18 19 20
+Interface Count per Sub-Assembly
+0
+10,000
+20,000
+30,000
+40,000
+Count
+Interface Count Distribution (0-20 shown)
+(b) Interface count
+Figure 12: Inter-subassembly coupling in PrimAsm. (a) Distribution of the number of constraints crossing subassembly bound-
+aries. (b) Distribution of the number of distinct neighboring subassemblies.
+as parts with hundreds or thousands of B-Rep entities. This
+variation requires the model input pipeline to accommodate
+a wide range of B-Rep sizes.
+Figure 17 presents the occurrence frequency of each sur-
+face type and the number of distinct surface types per
+part. Planar and cylindrical surfaces are the most common,
+whereas conical, spherical, toroidal, and freeform surfaces
+occur less frequently. Most parts contain two or three distinct
+surface types, indicating limited geometric diversity within
+individual parts.
+Figure 18 presents the joint distribution of face and edge
+counts using a logarithmic color scale. The concentration
+along the diagonal indicates a strong positive relationship
+between the numbers of faces and edges.
+Method Details
+This section provides additional architecture details, com-
+plete loss definitions, the inference and solver interface, and
+the implementation settings of GeCoNet.
+Architecture and Feature Details
+The implementation sets r = 8 in Eq. (5), yielding ti ∈R17
+from eight absolute nonzero-Laplacian components and a
+normalized nine-bin histogram of edge-adjacent surface
+types. The nine bins correspond to planes, cylinders, cones,
+spheres, tori, elliptical cylinders, elliptical cones, NURBS
+surfaces, and unknown surfaces. The nonzero Laplacian
+modes are ordered by ascending eigenvalue, and if fewer
+than eight modes are available, the remaining entries are
+zero-padded. For a face without edge-adjacent neighbors,
+the nine-dimensional surface-type histogram is set to the zero
+vector. The eigendecomposition is computed using a fixed B-
+Rep face ordering, and no additional canonicalization is ap-
+plied to repeated eigenspaces. The projection matrix Wtopo
+is initialized to zero so that the fingerprint is introduced grad-
+ually without perturbing the initial backbone representation.
+Here hi denotes the normalized nine-bin surface-type his-
+togram of Eq. (5), and the fingerprint concatenates it with the
+eight retained Laplacian components. Each input part is lim-
+ited to at most Fmax = 100 B-Rep faces. Part-pair instances
+containing a part that exceeds this limit are excluded.
+Geometric Features under Independent Local Coordi-
+nates
+The two input parts are represented in independent
+local coordinate systems, and their relative assembly transfor-
+mation is not available to the model. Accordingly, geometric
+descriptors used for matching the two parts are restricted to
+intrinsic quantities that remain unchanged under independent
+rigid transformations.
+Face centers and representative directions are used only to
+construct geometric relations between candidate faces within
+the same part. Let pi and bdi denote the surface-area centroid
+and normalized representative direction of face fi in its local
+
+
+0
+20
+40
+60
+80
+100
+Node Degree
+100
+101
+102
+103
+104
+105
+Number of Nodes (log scale)
+Total nodes: 884K
+Total edges: 1.8M
+Global mean degree: 2.448
+Avg clustering: 0.1925
+(a) Overall degree distribution.
+1
+2
+3
+4
+5
+6
+7
+8
+9
+10
+Node Degree
+0
+200,000
+400,000
+600,000
+800,000
+1,000,000
+Node Count
+Coincident
+Concentric
+Distance
+Parallel
+Tangent
+Angle
+Perpendicular
+(b) Per-type decomposition.
+Figure 13: Constraint-graph degree statistics: (a) overall distribution and (b) per-type decomposition for degrees 1–10.
+1 constraint
+51.19%  (553,892)
+2 constraints
+33.13%  (358,529)
+3 constraints
+15.32%  (165,762)
+4 constraints
+0.31%  (3,406)
+5 constraints
+0.04%  (408)
+6 constraints
+0.01%  (57)
+7 constraints
+0.00%  (7)
+8 constraints
+0.00%  (2)
+Constraints per Part-Pair Distribution
+(a) Constraints per pair
+0
+50000
+100000
+150000
+200000
+250000
+300000
+Count
+Cox1
+Cox1+Cnx1
+Cnx1
+Cox2
+Cox1+Cnx2
+Dix1
+Cox3
+Cnx1+Dix1
+Cox1+Dix1
+Pax1
+Cox1+Cnx1+Pax1
+Cox2+Dix1
+Cox1+Pax1
+Cox2+Cnx1
+Cnx2
+Cox1+Dix2
+Tax1
+Cnx1+Pax1
+Dix2
+Cnx1+Dix1+Pax1
+Cnx2+Dix1
+Dix1+Pax1
+Cnx1+Tax1
+Anx1
+Cox1+Cnx1+Dix1
+Top 25 Part-Pair Constraint Type Combinations
+(Co=Coincident, Cn=Concentric, Di=Distance,
+ Pa=Parallel, Ta=Tangent, An=Angle, Pe=Perpendicular)
+(b) Top-25 type combinations
+Figure 14: Constraint multiplicity between part pairs. (a) Distribution of the number of constraints per part pair. (b) Top-25 most
+frequent constraint-type combinations across all part pairs.
+part coordinate system. For planar and non-analytic faces, bdi
+is the oriented surface normal at pi; for cylindrical, conical,
+and toroidal faces, it is the analytic axis direction; and for
+spherical faces, it is the radial direction from the sphere cen-
+ter to pi. If no valid direction is available, the corresponding
+direction-dependent features are set to zero. For two candi-
+date faces within the same part, we define
+∆pij = pi −pj,
+πij = ∆pT
+ijbdi,
+δij =
+(∆pij −πijbdi
+
+2 ,
+χi = 1,
+|πij|,
+χi = 0,
+uij =
+h
+log(δij + ϵ), bdT
+i bdj, log (∥∆pij∥2 + ϵ)
+i
+,
+bself
+ij
+= ϕself (uij) ∈RNh,
+(30)
+where ϵg > 0 is a fixed numerical-stability constant used in
+the logarithmic and ratio features. The selector χi controls
+only the definition of δij and is distinct from the surface fam-
+ily used by the type-admissibility mask below. The resulting
+multihead bias bself
+ij
+is applied only to the first self atten-
+tion layer of each candidate pool. Because all quantities in
+Eq. (30) are computed within the same part, they remain un-
+changed under a rigid transformation of that part. The output
+layer of ϕself is initialized to zero so that the initial attention
+pattern is unaffected by the geometric bias.
+For matching between the two parts, each face is repre-
+sented by a 12-dimensional intrinsic descriptor
+γi = [τ i, oi, ai, ri] ∈R12.
+(31)
+where τ i = onehot(τ(fi)) ∈{0, 1}9 encodes the analytic
+surface type. The orientation flag oi ∈{0, 1} encodes the
+Forward and Reversed B-Rep orientations. The two input
+parts are normalized in their local coordinate systems using
+
+
+1
+2
+3
+4
+5
+6
+7
+8
+9
+10 11 12 13 14 15 16 17 18 19 20
+Number of Connected Components
+102
+103
+Assembly Count (log scale)
+(a) Components per graph
+0
+10
+20
+30
+40
+50
+Component Size (# nodes)
+102
+103
+104
+Count (log scale)
+(b) Component size
+Figure 15: Constraint-graph connectivity: (a) connected-component count per graph and (b) component-size distribution.
+1-5
+6-10
+11-15
+16-20
+21-25
+26-30
+31-40
+41-50
+51-75
+76-100
+101-150
+151-200
+201-300
+301-500
+501-750
+751-1000
+1001+
+0
+20,000
+40,000
+60,000
+80,000
+100,000
+120,000
+140,000
+Part Count
+Figure 16: Per-part edge-count distribution using grouped in-
+tervals. The corresponding face-count distribution is shown
+in Figure 3i of the main paper.
+a shared scale before feature extraction. The area feature
+ai and radius feature ri are computed from the normalized
+geometry. For surfaces with a well-defined analytic radius,
+ri stores the normalized radius; otherwise, it is set to zero.
+For a candidate pair (fA,i, fB,j), the invariant pairwise
+descriptor is defined as
+κij = τ T
+A,iτ B,j,
+ρij =
+min(aA,i, aB,j)
+max(aA,i, aB,j) + ϵ,
+ηij = [κij, ρij, |rA,i −rB,j|, |oA,i −oB,j|] ∈R4,
+zij =
+
+γA,i ∥γB,j ∥ηij
+
+∈R28.
+(32)
+The geometric contribution to the matching logit is produced
+by a separate multilayer perceptron for each constraint type,
+b(t,geo)
+ij
+= βt (zij) .
+(33)
+The output layer of each βt is initialized to zero, and the
+resulting scalar bias is added to the corresponding matching
+logit at every refinement round. No center distance, direction
+dot product, or projected distance is computed between the
+two parts because these quantities are not comparable across
+independent local coordinate systems. The raw intrinsic de-
+scriptor γi is defined in Eq. (31). The encoder geometric
+embedding is obtained as
+gi = ϕgeom (γi) ∈Rdg,
+(34)
+whereas the relational decoder directly uses γi to construct
+the pair descriptor zij.
+Relational Refinement Guided by Matching Scores
+Let
+Q ∈RNq×d denote the learnable context queries and let
+HAB = [ ¯HA∥¯HB] contain the concatenated valid candidate
+tokens. The queries aggregate context from both pools as
+C = CrossAttn (Q, HAB, HAB) .
+(35)
+The resulting context is injected into each pool by
+H′
+P = CrossAttn
+  ¯HP , C, C
+
+,
+P ∈{A, B}.
+(36)
+Padding masks are applied in both cross-attention operations.
+Each operation is implemented as a standard Transformer
+block with multi-head cross-attention, residual connections,
+layer normalization, and a position-wise feed-forward net-
+work. The two blocks do not share parameters with each
+other: the query-aggregation block and the context-injection
+block have their own weights. The context-injection block
+is applied to both candidate pools with shared weights, so
+parts A and B are processed by the same function and the
+architecture treats the two inputs symmetrically at this stage.
+Recall that Ttask = T \ {distance, angle} denotes the five
+constraint types predicted by the current model. Each type is
+predicted by an independent binary matching head, and the
+corresponding admissibility mask is applied to the match-
+ing logits at every refinement round. Let f
+M (t,ℓ)
+ij
+denote the
+masked matching logit for type t at refinement round ℓ. Un-
+less otherwise stated, we write
+f
+M (t)
+ij ≜f
+M (t,Lc)
+ij
+(37)
+for the final-round masked logit used by the training loss and
+inference procedure.
+Starting from the second refinement round, the largest
+matching probability from the preceding round is projected
+into a multihead attention bias,
+ω(ℓ)
+ij = max
+t∈Ttask σ
+
+sg
+h
+f
+M (t,ℓ−1)
+ij
+i
+,
+b(ℓ)
+ij = Wscoreω(ℓ)
+ij ∈RNh,
+ℓ= 2, . . . , Lc,
+(38)
+
+
+Plane
+Cylinder
+Cone
+Torus
+BSpline
+Sphere
+Surface Type
+0
+200,000
+400,000
+600,000
+800,000
+Parts Containing Type
+99.8%
+96.7%
+47.2%
+14.2%
+10.7%
+3.4%
+(a) Surface type occurrence
+1
+2
+3
+4
+5
+6
+Distinct Surface Types per Part
+0
+50,000
+100,000
+150,000
+200,000
+250,000
+300,000
+350,000
+Part Count
+2.9%
+41.0%
+39.7%
+14.1%
+1.8%
+0.4%
+(b) Surface type diversity
+Figure 17: Surface-type composition of parts. (a) Fraction of parts containing each analytic surface type. (b) Distribution of the
+number of distinct surface types per part.
+1
+2
+3
+4
+5
+6-10
+11-20
+21-50
+51-100
+101-200
+201-500
+501-1000
+1001-2000
+2001-5000
+5001-10000
+10001+
+Face Count Bin
+4
+5
+6-10
+11-20
+21-50
+51-100
+101-200
+201-500
+501-1000
+1001-2000
+2001-5000
+5001-10000
+10001+
+Edge Count Bin
+1.2K
+1
+2
+46
+9.5K
+2.0K
+51
+183
+36.6K
+16.1K
+12.3K
+8
+295
+112K
+32.0K
+942
+209K
+41.6K
+5
+12.4K
+181K
+257
+2
+18
+40.6K
+84.2K
+2.8K
+1
+100
+7.4K
+45.0K
+565
+2
+2
+39
+6.6K
+18.5K
+9
+4
+2
+17
+5.6K
+4.1K
+112
+6
+2
+372
+1.3K
+43
+1
+186
+622
+301
+77
+0
+1
+2
+3
+4
+5
+log10(count+1)
+Figure 18: Joint distribution of face count and edge count per part. Color intensity encodes log10(count + 1); raw counts are
+annotated in each cell. The distribution concentrates along the diagonal, indicating that the two quantities grow roughly in
+proportion.
+where σ is the sigmoid function, sg denotes the stop gradi-
+ent operation, and Lc is the number of score-guided cross-
+attention rounds. Only the five type-matching logits con-
+tribute to this refinement signal, while the alignment logit is
+excluded. The projection satisfies Wscore ∈RNh×1 and is
+shared across refinement rounds. At each score-guided re-
+finement round, the h-th component of b(ℓ)
+ij is added to the
+query–key score associated with candidate pair (i, j) in atten-
+tion head h. Padding masks are applied before the attention
+softmax.
+The admissible surface type combinations used by the five
+matching heads are summarized in Table 5. For the admissi-
+bility mask, let Rmask contain cylindrical, conical, spherical,
+and toroidal surfaces. Elliptical cylinders and elliptical cones
+are mapped to their circular counterparts before the mask is
+applied. The admissibility sets are symmetric with respect to
+the two input parts and treat each surface-type combination
+Constraint
+Type
+Admissible Surface Combinations
+Coincident
+Plane with plane, plane with cylinder, and
+pairs within Rmask
+Concentric
+Pairs within Rmask
+Tangent
+All combinations except plane with plane
+Parallel
+Plane with plane and cylinder with cylinder
+Perpendicular
+Plane with plane, cylinder with cylinder, and
+cone with cone
+Table 5: Admissible surface type combinations used by the
+five constraint prediction heads.
+as unordered. For every constraint type t ∈Ttask and surface
+types s1 and s2,
+(s1, s2) ∈At ⇐⇒(s2, s1) ∈At.
+(39)
+
+
+Symbol
+Description
+Value
+Architecture
+d
+Embedding dimension
+256
+Lg
+Gated message-passing hops
+3
+Ls
+Self-attention layers
+4
+Lc
+Refinement rounds
+3
+Nq
+Context queries
+16
+Nh
+Attention heads
+8
+K
+Proposal budget
+30
+Loss (Eq. 18)
+wprop
+Proposal weight
+1.0
+wcstr
+Constraint weight
+10.0
+wali
+Alignment-loss weight
+1.0
+wpos
+Proposal positive weight
+10.0
+wneg
+Negative loss multiplier
+0.5
+γfoc
+Focal exponent
+2.0
+Optimization
+—
+Optimizer
+AdamW
+—
+Learning rate
+1 × 10−4
+—
+Batch size
+256
+—
+Weight decay
+1 × 10−5
+—
+LR schedule
+cosine
+—
+Training epochs
+2000
+—
+Model selection
+best CoverAcc
+Table 6: Hyperparameters of GeCoNet.
+Thus, swapping PA and PB does not change whether a
+surface-type combination is admissible.
+Loss Formulation Details
+Following Eq. (18), we provide the complete definitions of
+the proposal, constraint, and alignment losses. The normal-
+ization of each term is specified below. Padded candidate
+slots are excluded throughout, and geometrically inadmissi-
+ble pairs are excluded from the type-matching loss.
+Proposal Loss.
+The proposal loss supervises whether each
+face participates in any equivalent face pair defined by the
+training annotations. Let F = FA ⊎FB denote the faces
+of the two input parts, and let si be the proposal logit of
+face fi ∈F. Before applying Top-K, we set yprop
+i
+= 1 if
+fi appears in at least one annotated equivalent face pair and
+yprop
+i
+= 0 otherwise. Because positive proposal faces form
+only a small fraction of all faces, we use a positive-weighted
+binary cross-entropy,
+pprop
+i
+= σ(si),
+Lprop = −1
+|F|
+X
+fi∈F
+h
+wposyprop
+i
+log pprop
+i
++ (1 −yprop
+i
+) log (1 −pprop
+i
+)
+i
+.
+(40)
+where pprop
+i
+is the predicted proposal probability and wpos
+increases the contribution of constraint-participating faces.
+This loss trains the proposal head to retain likely participating
+faces before relational decoding.
+Constraint Loss.
+For each constraint type t ∈Ttask, let
+Vt denote the valid candidate pairs after excluding padded
+and geometrically inadmissible positions. The positive set Pt
+contains every equivalent face pair of a type-t ground-truth
+constraint that survives in the two Top-K candidate pools.
+The negative set is defined as Nt = Vt \ Pt. Equivalent
+face pairs that do not survive the Top-K proposal or the
+admissibility mask lie outside Vt and therefore receive no
+loss. The predicted probability of a valid pair is
+p(t)
+ij = σ
+
+f
+M (t)
+ij
+
+,
+(i, j) ∈Vt.
+(41)
+The positive loss encourages every annotated positive face
+pair to receive a high matching probability,
+L(t)
+pos = −
+1
+max(1, |Pt|)
+X
+(i,j)∈Pt
+log p(t)
+ij .
+(42)
+To suppress false positives, the negative loss assigns larger
+weights to non-constraint pairs that receive high matching
+probabilities,
+L(t)
+neg = −
+1
+max(1, |Nt|)
+X
+(i,j)∈Nt
+
+p(t)
+ij
+γfoc log
+
+1 −p(t)
+ij
+
+,
+(43)
+where γfoc is the focal exponent. The complete constraint
+loss is averaged over the five prediction heads,
+Lcstr =
+1
+|Ttask|
+X
+t∈Ttask
+
+L(t)
+pos + wnegL(t)
+neg
+
+,
+(44)
+where wneg controls the contribution of negative candidate
+pairs. With the convention that an empty sum is zero, either
+loss term evaluates to zero when its corresponding set is
+empty.
+Alignment Loss.
+Let Pali denote the set of ground-truth
+positive face pairs retained in the candidate pools. For each
+(i, j) ∈Pali, let yali
+ij ∈{0, 1} be the binary alignment target,
+where 0 and 1 denote Aligned and Anti-Aligned, respec-
+tively. Consistent with Eq. (16), the predicted Anti-Aligned
+probability is
+pali
+ij = σ(Dij).
+(45)
+The alignment loss is the binary cross-entropy over all re-
+tained positive face pairs,
+Lali = −
+1
+max(1, |Pali|)
+X
+(i,j)∈Pali
+h
+yali
+ij log pali
+ij
++ (1 −yali
+ij ) log(1 −pali
+ij )
+i
+.
+(46)
+The type-shared alignment head is supervised on positive
+pairs from all five task types. Negative candidate pairs receive
+no alignment loss because they do not represent annotated
+constraint instances. With the convention that an empty sum
+is zero, Lali = 0 when Pali is empty.
+The three losses are combined according to Eq. (18), and
+their weights are reported in Table 6 together with the archi-
+tecture hyperparameters.
+
+
+Constraint-Set Selection for GCS
+Following the inference procedure in the main text, all non-
+null predictions and their confidence scores form the can-
+didate constraint set ˆC. Because ˆC may contain redundant,
+equivalent, or mutually incompatible constraints, a subset-
+selection solver selects a geometrically consistent subset
+ˆCsol ⊆ˆC for GCS-based assembly. The solver evaluates
+candidate subsets using geometric-consistency checks and
+returns the highest-scoring feasible subset.
+Experimental Details and Additional Results
+This section provides the formal evaluation protocol,
+proposal-budget sensitivity, input-complexity analysis, and
+additional qualitative examples using the same data split and
+evaluation settings as the main experiments.
+Evaluation Metrics
+We evaluate each predicted constraint by its type, participat-
+ing face pair, and alignment attribute. Let C∗
+b and bCb denote
+the ground-truth and predicted constraint sets for test instance
+b, respectively.
+Matching Protocol.
+Each ground-truth constraint c ∈C∗
+b
+is represented by its type tc, its referenced faces (fA,c, fB,c),
+and its native alignment attribute.
+Construction of Equivalent Face Pairs.
+We define a
+constraint-type-agnostic equivalence relation on the faces of
+each part: two axial faces are equivalent if coaxial, and two
+planar faces are equivalent if coplanar, tested by exact com-
+parison of their analytic surface parameters without geomet-
+ric tolerance; faces of different surface categories are never
+equivalent. Let E(f) denote the equivalence class of face f
+within its part. For each equivalent face pair, let dc(fA, fB)
+denote the native alignment attribute after accounting for the
+orientations of fA and fB relative to the referenced faces.
+We define the equivalent face-pair and alignment set as
+eQc =
+
+(fA, fB, dc(fA, fB))
+ fA ∈E(fA,c),
+fB ∈E(fB,c),
+ τ(fA), τ(fB)
+
+∈Atc
+	
+.
+(47)
+Here, τ(f) denotes the analytic surface type of face f. The
+corresponding face-pair set is the projection
+Qc =
+n
+(fA, fB)
+ ∃d : (fA, fB, d) ∈eQc
+o
+.
+(48)
+For parallel and perpendicular, coplanarity is stricter than
+the purely orientational requirement, making Qc conserva-
+tive and the reported metrics a lower bound.
+A prediction ˆc ∈bCb matches c under the type and face
+criterion if
+ˆc ∼TF c
+⇐⇒
+ˆtˆc = tc ∧
+
+ˆfA,ˆc, ˆfB,ˆc
+
+∈Qc.
+(49)
+Under the type, face, and alignment criterion, a match addi-
+tionally requires the alignment attribute associated with that
+equivalent face pair,
+ˆc ∼TFA c
+⇐⇒
+ˆtˆc = tc ∧
+
+ˆfA,ˆc, ˆfB,ˆc, ˆdˆc
+
+∈eQc.
+(50)
+Predictions and ground-truth constraints are matched one to
+one, so each prediction can account for at most one ground-
+truth constraint and each ground-truth constraint can be re-
+covered at most once. Unmatched predictions are counted
+as false positives, while unmatched ground-truth constraints
+are counted as false negatives. Unless otherwise stated, the
+reported metrics use the stricter type, face, and alignment
+criterion in Eq. (50), denoted TFA. The type and face cri-
+terion of Eq. (49) is used only where it is explicitly labeled
+TF.
+Precision, Recall, and F1.
+For each constraint type t ∈
+Ttask, let TPt, FPt, and FNt denote the numbers of true
+positives, false positives, and false negatives over the com-
+plete test set. The per-type metrics are
+Pt =
+TPt
+TPt + FPt + ϵ,
+Rt =
+TPt
+TPt + FNt + ϵ,
+F1,t =
+2PtRt
+Pt + Rt + ϵ,
+(51)
+where ϵ prevents division by zero. Under this convention,
+a constraint type with no predictions and no ground-truth
+instances in the test set receives Pt = Rt = F1,t = 0.
+Micro precision and recall aggregate the counts over all
+five constraint types,
+Pmicro =
+P
+t TPt
+P
+t(TPt + FPt) + ϵ,
+Rmicro =
+P
+t TPt
+P
+t(TPt + FNt) + ϵ.
+(52)
+Let B denote the set of evaluated part-pair instances, each
+containing at least one ground-truth constraint, and let Pb
+and Rb denote the precision and recall computed within
+instance b alone under TFA matching, aggregated over all
+five constraint types. The micro-F1 and assembly-macro F1
+(macro-F1) scores are
+F1,micro =
+2PmicroRmicro
+Pmicro + Rmicro + ϵ,
+F1,macro = 1
+|B|
+X
+b∈B
+2PbRb
+Pb + Rb + ϵ.
+(53)
+Micro-F1 aggregates all matched constraints globally,
+whereas assembly-macro F1 gives each evaluated part-pair
+instance equal weight.
+Coverage Accuracy.
+Let B denote the set of evaluated
+test instances, each containing at least one ground-truth con-
+straint, and let TP(q)
+b
+be the number of ground-truth con-
+straints recovered under matching criterion q. Coverage ac-
+curacy is defined as
+CoverAccq = 1
+|B|
+X
+b∈B
+⊮
+h
+TP(q)
+b
+= |C∗
+b |
+i
+,
+(54)
+where q ∈{TF, TFA}, TF denotes matching by constraint
+type and face pair, while TFA additionally requires the
+
+
+Candidate
+Metrics (%)
+Model
+K
+Surv.@K
+P
+R
+micro-F1
+macro-F1
+CoverAcc
+GeCoNet + AAGNet
+5
+49.2
+26.06
+25.11
+25.58
+20.52
+10.49
+10
+75.4
+21.77
+51.55
+30.61
+31.19
+31.27
+15
+88.4
+20.03
+64.43
+30.56
+33.85
+44.54
+20
+94.8
+18.55
+69.72
+29.30
+34.08
+50.04
+25
+97.8
+17.93
+72.16
+28.73
+34.20
+53.20
+30
+99.2
+17.73
+73.02
+28.53
+34.19
+54.48
+35
+99.7
+17.52
+73.13
+28.27
+34.01
+54.78
+Table 7: Sensitivity to the inference-time proposal budget K for GeCoNet with AAGNet. Surv.@K is the constraint-level
+proposal survival rate; all other metrics use TFA matching at θ = 0.7. The same K = 30 checkpoint is used throughout, and
+K = 30 is the budget used in the main experiments. For each metric column, the best value across budgets is shown in bold;
+note that no single budget is best on all metrics.
+alignment attribute to be correct. Thus, CoverAccTF mea-
+sures complete recovery of the reference constraints without
+considering alignment, whereas CoverAccTFA applies the
+stricter type, face, and alignment criterion. CoverAcc does
+not penalize unmatched predictions directly, so it is reported
+together with precision and F1 to reflect false-positive be-
+havior.
+Constraint Accuracy at N.
+For each test instance b and
+constraint type t, we rank all valid candidate face pairs in de-
+scending order of their masked matching scores. Each ranked
+candidate, together with its type and predicted alignment at-
+tribute, forms a candidate constraint prediction ˆc. Let RN
+b,t
+denote the top N candidate constraint predictions of type t
+for test instance b, before applying the prediction threshold.
+Constraint accuracy at N is defined as
+CA@ N =
+1
+P
+b∈B |C∗
+b |
+X
+b∈B
+X
+c∈C∗
+b
+⊮
+
+∃ˆc ∈RN
+b,tc s.t. ˆc ∼TFA c
+
+.
+(55)
+A ground-truth constraint is counted as correct only if at
+least one of the top N candidates simultaneously matches
+its constraint type, an equivalent face pair, and its align-
+ment attribute. Unlike thresholded precision, recall, and F1,
+CA@ N evaluates the ranking quality of the matching scores
+before the prediction threshold is applied. We report CA@ 3
+by setting N = 3.
+Compared Methods
+Because existing methods do not directly predict primitive
+geometric constraints between two unposed B-Rep parts, we
+construct geometry baselines and controlled learning base-
+lines for comparison. All methods use the same five con-
+straint types, data split, matching protocol, and validation
+based threshold selection.
+Geometry Baselines.
+• Geometry compatible random. This baseline randomly
+scores face pairs that satisfy the surface type admissibility
+rules of each constraint type.
+• Surface type heuristic. This baseline ranks face pairs us-
+ing manually defined associations between analytic sur-
+face types and constraint types.
+• Frequency prior. This baseline scores each constraint
+type and surface type combination using its empirical
+frequency in the training set.
+• Geometric k-NN. This baseline classifies each face pair
+using the nearest training examples in the intrinsic geo-
+metric feature space.
+Learning Baselines.
+• Dense geometric MLP. This baseline independently clas-
+sifies all face pairs using only their intrinsic geometric
+descriptors.
+• Dense AAGNet MLP. This baseline independently clas-
+sifies all face pairs using the face embeddings produced
+by AAGNet (Wu et al. 2024).
+• Top-K pairwise classifier. This baseline uses the same
+encoder and face proposal as GeCoNet, but replaces the
+relational decoder with an independent pairwise MLP.
+• Adapted
+JoinABLe.
+This
+baseline
+adapts
+Join-
+ABLe (Willis et al. 2022) to predict the five primitive
+constraint types between B-Rep face pairs.
+Sensitivity to the Face Proposal Budget
+Encoder Variants and Oracle Proposal.
+• B-Rep encoder variants.
+We combine the same
+GeCoNet architecture with UV-Net (Jayaraman et al.
+2021), BRepNet (Lambourne et al. 2021), BRT (Zou
+and Zhu 2025), HCADNet (Colligan et al. 2022), Join-
+ABLe (Willis et al. 2022), and AAGNet (Wu et al. 2024).
+• Oracle proposal. This diagnostic variant ensures that all
+ground-truth participating faces enter the candidate pools
+without revealing their pairings or constraint types.
+We vary the inference-time proposal budget over K ∈
+{5, 10, 15, 20, 25, 30, 35} while reusing the checkpoint
+trained with K = 30. Surv.@K is the fraction of ground-
+truth constraints for which at least one equivalent face pair
+remains in the candidate pools and therefore represents the
+proposal-stage recall ceiling.
+
+
+Model
+K
+∆30→35
+K⋆
+5
+10
+15
+20
+25
+30
+35
+GeCoNet + JoinABLe
+12.41
+23.06
+38.32
+44.75
+47.93
+47.82
+47.99
++0.17
+25
+GeCoNet + UV-Net
+6.45
+31.06
+44.67
+50.77
+53.12
+53.63
+54.12
++0.49
+25
+GeCoNet + BRepNet
+7.47
+22.65
+34.64
+43.22
+47.99
+49.32
+49.56
++0.24
+30
+GeCoNet + BRT
+14.55
+31.87
+43.00
+47.53
+48.81
+49.15
+49.32
++0.17
+25
+GeCoNet + HCADNet
+14.32
+37.04
+46.55
+50.83
+51.94
+52.69
+52.69
++0.00
+25
+GeCoNet + AAGNet
+10.49
+31.27
+44.54
+50.04
+53.20
+54.48
+54.78
++0.30
+30
+Table 8: TFA CoverAcc at θ = 0.7 across inference-time proposal budgets. ∆30→35 = CoverAcc(35) −CoverAcc(30) is the
+percentage-point change from K = 30 to K = 35. K⋆is the smallest budget within one percentage point of the best TFA
+CoverAcc for each backbone. Row-best values are shown in bold.
+Complexity Group
+Instance Share
+Surv.@30
+F1micro
+F1macro
+CoverAcc
+CA@3
+Total face count
+Q1, lowest
+27.4%
+100.00
+40.60
+47.31
+68.38
+61.37
+Q2
+23.3%
+100.00
+27.75
+32.35
+53.93
+44.24
+Q3
+25.3%
+99.92
+25.74
+29.69
+53.55
+42.91
+Q4, highest
+24.0%
+96.91
+22.52
+25.75
+40.14
+31.26
+Number of ground-truth constraints
+1 constraint
+12.2%
+97.91
+9.32
+13.54
+49.13
+35.54
+2 constraints
+77.0%
+99.47
+32.81
+38.53
+58.48
+51.39
+≥3 constraints
+10.8%
+98.55
+25.17
+26.66
+32.02
+14.62
+Table 9: Performance across different levels of input complexity. Face-count groups correspond to total-face-count intervals
+6–29, 30–38, 39–49, and 50–96, respectively. Surv.@30 denotes constraint-level proposal survival at K = 30. F1 and CoverAcc
+use TFA matching at θ = 0.7, whereas CA@3 uses TFA matching without thresholding. Instance shares and performance
+metrics are reported as percentages.
+As shown in Tables 7 and 8, increasing K mainly im-
+proves Surv.@K, recall, and TFA CoverAcc for K ≤20,
+with substantially smaller gains beyond K = 25. At K = 30,
+AAGNet retains 99.2% of the ground-truth constraints and
+achieves 54.48% CoverAcc; increasing K to 35 raises Cov-
+erAcc by only 0.30 points. Across all six encoders, the cor-
+responding gain is at most 0.49 points.
+Larger candidate pools introduce more negative pairs and
+increase the decoding grid to K2. We therefore select K =
+30 on the validation set using recall and CoverAcc and apply
+it uniformly to all methods. For AAGNet, compared with the
+micro-F1-optimal K = 10, this choice reduces micro-F1 by
+2.08 points but improves CoverAcc by 23.21 points, favoring
+complete constraint-set recovery while preserving a common
+evaluation budget.
+Performance across Input Complexity
+We analyze input complexity without retraining the model.
+Test instances are grouped by the total face count of the two
+parts,
+nface
+b
+= |FA,b| + |FB,b|,
+(56)
+and by whether they contain one, two, or at least three ground-
+truth constraints. The face-count groups are defined by the
+quartiles of nface
+b
+. Surv.@30 measures constraint-level pro-
+posal survival, while the remaining metrics evaluate the com-
+plete prediction pipeline.
+From the lowest to the highest face-count quartile,
+Surv.@30 decreases from 100.00% to 96.91%, whereas
+micro-F1 drops from 40.60% to 22.52% and CoverAcc from
+68.38% to 40.14%. The relatively stable proposal survival
+suggests that the degradation mainly occurs after candidate
+selection, where more geometrically similar face pairs must
+be distinguished.
+Single-constraint instances obtain 9.32% micro-F1 but
+49.13% CoverAcc, compared with 32.81% micro-F1 for two-
+constraint instances. Because CoverAcc does not penalize
+additional predictions, this gap is consistent with a stronger
+false-positive penalty on single-constraint instances. It also
+exposes a limitation of independent thresholding: the model
+does not explicitly estimate the constraint-set cardinality, mo-
+tivating joint or cardinality-aware subset selection.
+Assembly Results from Predicted Constraints
+To examine whether the predicted primitive constraints can
+support downstream CAD assembly, we apply the constraint
+sets produced by different methods to the same geometric
+constraint solver. For each test instance, part PA is fixed as
+the reference part, while the pose of PB is optimized from
+the same initial configuration using identical solver settings.
+The models do not observe the ground-truth relative pose
+during constraint prediction.
+Figure 19 compares assemblies obtained from the ground-
+
+
+GT
+Geom. KNN
+GeCoNet
+JoinABLe
+GT
+Geom. KNN
+GeCoNet
+JoinABLe
+Coin ×1,Conc ×1
+Coin ×1
+Coin ×1,Conc ×1
+Coin ×1,Conc ×1
+Coin ×1,Conc ×1
+Coin ×1,Conc ×1
+Coin ×1
+Coin ×1,Conc ×1
+Coin ×1,Conc ×1
+Coin ×1,Conc ×1
+Coin ×1,Conc ×1
+Coin ×1,Conc ×1
+Coin ×1,Conc ×1
+Coin ×1,Conc ×1
+Coin ×1,Conc ×1
+Coin ×1,Conc ×1
+Coin ×3
+Coin ×3
+Coin ×2
+Coin ×2
+Coin ×1,Conc ×1
+Coin ×1,Conc ×1
+Coin ×1,Conc ×1
+Coin ×1
+Coin ×2
+Coin ×2
+Coin ×2
+Coin ×2
+Coin ×3
+Coin ×3
+Coin ×3
+Coin ×3
+Coin ×2,Conc ×1
+Coin ×2,Conc ×1
+Coin ×1,Conc ×1
+Coin ×2
+Coin ×3
+Coin ×2
+Coin ×1
+Coin ×3
+Conc ×1
+Coin ×1,Conc ×1
+Coin ×1,Conc ×1
+Coin ×3
+Coin ×1
+Coin ×3
+Coin ×1,Conc ×1
+Coin ×3
+Coin ×2
+Coin ×1
+Coin ×3
+Coin ×1,Conc ×1
+Coin ×1,Conc ×1
+Coin ×1,Conc ×1
+Conc ×2
+Coin ×2
+Coin ×3
+Coin ×2
+Coin ×1
+Coin ×3
+Coin ×1,Conc ×1
+Coin ×1,Conc ×1
+Coin ×1,Conc ×1
+Coin ×1,Conc ×1
+Figure 19: Qualitative assemblies obtained from ground-truth constraints and predictions by geometric k-NN, JoinABLe, and
+GeCoNet. Labels beneath each result report the applied constraint types and counts.
+truth constraints and from constraints predicted by geometric
+k-NN, JoinABLe, and GeCoNet. The labels beneath each
+result report the applied constraint types and counts. These
+examples qualitatively illustrate how differences in the pre-
+dicted constraint sets affect the resulting assemblies. Be-
+cause multiple constraint sets may describe geometrically
+equivalent assemblies, visual agreement with the reference
+configuration does not require exact recovery of the designer-
+authored constraint set.
