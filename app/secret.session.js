@@ -498,7 +498,11 @@
       }
     } catch (e) {
       if (controller.signal.aborted) {
-        throw new Error('DeepSeek 连接测试超时，请稍后重试');
+        const usesDeepSeek = entries.every(({ baseUrl }) =>
+          normalizeBaseUrlForStorage(baseUrl) === getDefaultDeepSeekBaseUrl());
+        throw new Error(usesDeepSeek
+          ? 'DeepSeek 连接测试超时，请稍后重试'
+          : 'Sub2API 连接测试超时，请稍后重试。');
       }
       throw e;
     } finally {
@@ -1129,7 +1133,7 @@
       }, 100);
     };
 
-    // 初始化向导：第 2 步（仅保留 DeepSeek API）
+    // 初始化向导：第 2 步（模型与 Reranker 配置）
     const renderInitStep2 = (password) => {
       setStep2Modal(true);
       const currentSecret =
@@ -1137,16 +1141,15 @@
           ? window.decoded_secret_private
           : {};
       const currentSummaryLLM = resolveSummaryLLM(currentSecret) || {};
-      const currentChatEntry =
-        Array.isArray(currentSecret.chatLLMs) && currentSecret.chatLLMs.length
-          ? currentSecret.chatLLMs[0] || {}
-          : {};
       const currentReranker = resolveRerankerConfig(currentSecret);
 
       const initialGithubToken = normalizeText(
         currentSecret.github && currentSecret.github.token,
       );
       const initialApiKey = normalizeText(currentSummaryLLM.apiKey || '');
+      const initialProvider = inferProviderType(currentSecret) === 'openai-compatible'
+        ? 'openai-compatible'
+        : 'deepseek';
       const initialDeepSeekModel =
         normalizeText(currentSummaryLLM.model || '') || 'deepseek-v4-flash';
       const deepseekSummaryModels = getDefaultDeepSeekChatModels().map((model) => ({
@@ -1185,40 +1188,40 @@
             </div>
 
             <div id="secret-setup-deepseek-section" class="secret-setup-step2-block">
-              <div class="secret-setup-step2-title">DeepSeek API（必填）</div>
-              <p class="secret-setup-step2-note">
-                DeepSeek 用于 query enrich、LLM refine、总结与聊天；Reranker 可在右侧单独选择。
-              </p>
+              <label for="secret-setup-model-provider" class="secret-setup-step2-title">大模型 API</label>
+              <select id="secret-setup-model-provider" class="secret-setup-select" style="margin-bottom:8px;">
+                <option value="deepseek">DeepSeek 官方</option>
+                <option value="openai-compatible">Sub2API / OpenAI-compatible</option>
+              </select>
+              <p class="secret-setup-step2-note">用于筛选、总结与论文问答。Reranker 单独设置。</p>
+              <div id="secret-setup-gateway-fields" hidden>
+                <div class="secret-setup-input-row" style="margin-bottom:6px;">
+                  <input id="secret-setup-gateway-url" type="url" aria-label="Sub2API Base URL"
+                    placeholder="https://gateway.example/v1" autocomplete="off" style="width:100%;" />
+                </div>
+                <div class="secret-setup-input-row" style="margin-bottom:6px;">
+                  <input id="secret-setup-gateway-model" type="text" aria-label="Sub2API 模型 ID"
+                    placeholder="Sub2API 后台显示的模型 ID" autocomplete="off" style="width:100%;" />
+                </div>
+              </div>
               <div class="secret-setup-input-row multi-actions">
                 <input
                   id="secret-setup-deepseek"
                   type="password"
                   autocomplete="off"
-                  placeholder="DeepSeek API Key，例如：sk-xxxx"
+                  aria-label="大模型 API Key" placeholder="API Key"
                   style="width:100%; box-sizing:border-box; padding:6px 8px; font-size:13px;"
                 />
                 <button id="secret-setup-deepseek-test" type="button" class="secret-gate-btn secondary">
                   测试
                 </button>
-                <button id="secret-setup-deepseek-verify" type="button" class="secret-gate-btn secondary" style="display:none;">
-                  验证
-                </button>
               </div>
               <div id="secret-setup-deepseek-status" style="min-height:18px; font-size:12px; color:#999; margin-bottom:8px;">
-                将通过一次 <code>hello world</code> 请求检查 DeepSeek 配置可用性。
+                测试会发出一次简短的请求。
               </div>
 
-              <div style="font-weight:500; margin-bottom:4px; display:flex; align-items:center; gap:4px;">
-                用于工作流总结 / 过滤的大模型
-                <span class="secret-model-tip">!
-                  <span class="secret-model-tip-popup">
-                    当前只保留 DeepSeek 官方 API。<br/>
-                    Reranker API Key 与 DeepSeek 分开配置。
-                  </span>
-                </span>
-              </div>
               <div id="secret-setup-deepseek-models" style="font-size:13px;">
-                <select id="secret-setup-deepseek-model-select" class="secret-setup-select"></select>
+                <select id="secret-setup-deepseek-model-select" aria-label="DeepSeek 模型" class="secret-setup-select"></select>
               </div>
             </div>
           </div>
@@ -1257,17 +1260,6 @@
                 </div>
               </div>
               <div id="secret-setup-reranker-status" style="font-size:12px; color:#666; line-height:1.6;"></div>
-              <input type="radio" name="secret-setup-provider" value="deepseek" checked style="display:none;" />
-            </div>
-
-            <div id="secret-setup-custom-section" style="display:none;">
-              <input id="secret-setup-custom-api-key" type="hidden" />
-              <input id="secret-setup-custom-base-url" type="hidden" />
-              <input id="secret-setup-custom-model-1" type="hidden" />
-              <input id="secret-setup-custom-model-2" type="hidden" />
-              <input id="secret-setup-custom-model-3" type="hidden" />
-              <button id="secret-setup-custom-test" type="button" style="display:none;"></button>
-              <div id="secret-setup-custom-status" style="display:none;"></div>
             </div>
           </div>
         </div>
@@ -1291,22 +1283,14 @@
       const githubInput = document.getElementById('secret-setup-github-token');
       const githubVerifyBtn = document.getElementById('secret-setup-github-verify');
       const githubStatusEl = document.getElementById('secret-setup-github-status');
-      const providerInputs = Array.from(
-        document.querySelectorAll('input[name="secret-setup-provider"]'),
-      );
-      const deepseekSection = document.getElementById('secret-setup-deepseek-section');
+      const providerSelect = document.getElementById('secret-setup-model-provider');
+      const gatewayFields = document.getElementById('secret-setup-gateway-fields');
+      const gatewayUrlInput = document.getElementById('secret-setup-gateway-url');
+      const gatewayModelInput = document.getElementById('secret-setup-gateway-model');
       const deepseekInput = document.getElementById('secret-setup-deepseek');
-      const deepseekVerifyBtn = document.getElementById('secret-setup-deepseek-verify');
       const deepseekTestBtn = document.getElementById('secret-setup-deepseek-test');
       const deepseekStatusEl = document.getElementById('secret-setup-deepseek-status');
       const deepseekModelSelect = document.getElementById('secret-setup-deepseek-model-select');
-      const customApiKeyInput = document.getElementById('secret-setup-custom-api-key');
-      const customBaseUrlInput = document.getElementById('secret-setup-custom-base-url');
-      const customModel1Input = document.getElementById('secret-setup-custom-model-1');
-      const customModel2Input = document.getElementById('secret-setup-custom-model-2');
-      const customModel3Input = document.getElementById('secret-setup-custom-model-3');
-      const customTestBtn = document.getElementById('secret-setup-custom-test');
-      const customStatusEl = document.getElementById('secret-setup-custom-status');
       const rerankerProfileSelect = document.getElementById('secret-setup-reranker-profile');
       const rerankerRemoteFields = document.getElementById('secret-setup-reranker-remote-fields');
       const rerankerApiKeyInput = document.getElementById('secret-setup-reranker-api-key');
@@ -1323,20 +1307,14 @@
         !githubInput ||
         !githubVerifyBtn ||
         !githubStatusEl ||
-        !providerInputs.length ||
-        !deepseekSection ||
+        !providerSelect ||
+        !gatewayFields ||
+        !gatewayUrlInput ||
+        !gatewayModelInput ||
         !deepseekInput ||
-        !deepseekVerifyBtn ||
         !deepseekTestBtn ||
         !deepseekStatusEl ||
         !deepseekModelSelect ||
-        !customApiKeyInput ||
-        !customBaseUrlInput ||
-        !customModel1Input ||
-        !customModel2Input ||
-        !customModel3Input ||
-        !customTestBtn ||
-        !customStatusEl ||
         !rerankerProfileSelect ||
         !rerankerRemoteFields ||
         !rerankerApiKeyInput ||
@@ -1359,9 +1337,11 @@
       githubInput.value = initialGithubToken;
       deepseekInput.value = initialApiKey;
 
-      providerInputs.forEach((input) => {
-        input.checked = input.value === 'deepseek';
-      });
+      providerSelect.value = initialProvider;
+      if (initialProvider === 'openai-compatible') {
+        gatewayUrlInput.value = currentSummaryLLM.baseUrl || '';
+        gatewayModelInput.value = currentSummaryLLM.model || '';
+      }
       deepseekModelSelect.value = initialDeepSeekModel || 'deepseek-v4-flash';
       if (!deepseekModelSelect.value) {
         deepseekModelSelect.value = 'deepseek-v4-flash';
@@ -1380,7 +1360,9 @@
       rerankerBaseUrlInput.value = currentReranker.baseUrl || '';
 
       let githubOk = !!initialGithubToken;
-      let deepseekOk = !!initialApiKey;
+      let verifiedModel = initialApiKey && currentSummaryLLM.baseUrl && currentSummaryLLM.model
+        ? { apiKey: initialApiKey, baseUrl: currentSummaryLLM.baseUrl, model: currentSummaryLLM.model }
+        : null;
 
       const setErrorText = (text, color) => {
         if (!errorEl) return;
@@ -1388,9 +1370,6 @@
         errorEl.style.color = color || '#999';
       };
 
-      const selectedDeepSeekModel = () => {
-        return normalizeText(deepseekModelSelect.value || '');
-      };
       const selectedRerankerProfile = () => {
         return findRerankerProfile(rerankerProfileSelect.value);
       };
@@ -1432,8 +1411,10 @@
         rerankerBaseUrlInput.setAttribute('data-reranker-profile', profile.value);
         rerankerStatusEl.textContent = `${profile.note} 模型：${profile.model}`;
       };
-      const syncProviderSections = () => {
-        deepseekSection.style.display = 'block';
+      const syncProviderFields = () => {
+        const isGateway = providerSelect.value === 'openai-compatible';
+        gatewayFields.hidden = !isGateway;
+        deepseekModelSelect.hidden = isGateway;
       };
 
       const resetGithubStatus = () => {
@@ -1442,16 +1423,10 @@
         githubStatusEl.style.color = '#999';
       };
 
-      const resetDeepSeekStatus = () => {
-        deepseekOk = false;
-        deepseekStatusEl.innerHTML =
-          '将通过一次 <code>hello world</code> 请求检查 DeepSeek 配置可用性。';
+      const resetModelStatus = () => {
+        verifiedModel = null;
+        deepseekStatusEl.textContent = '测试会发出一次简短的请求。';
         deepseekStatusEl.style.color = '#999';
-      };
-      const resetCustomStatus = () => {
-        customStatusEl.innerHTML =
-          '将依次用已填写聊天模型发送 <code>hello world</code>，检查接口与模型是否可用。';
-        customStatusEl.style.color = '#999';
       };
       const resetRerankerTestStatus = () => {
         const profile = selectedRerankerProfile();
@@ -1460,7 +1435,7 @@
           : '将发送一次最小 rerank 请求验证 Base URL 与模型是否可用。';
         rerankerTestStatusEl.style.color = '#999';
       };
-      const buildRerankerDraft = (fallbackApiKey, fallbackBaseUrl) => {
+      const buildRerankerDraft = () => {
         const profile = selectedRerankerProfile();
         const typedApiKey = normalizeText(rerankerApiKeyInput.value || '');
         const typedBaseUrl = normalizeBaseUrlForStorage(
@@ -1495,42 +1470,36 @@
         return `${raw}/v1/rerank`;
       };
 
-      const collectProviderDraft = () => {
+      const readModelConfig = () => {
         const apiKey = normalizeText(deepseekInput.value);
-        const model = selectedDeepSeekModel();
-        if (!apiKey) {
-          throw new Error('请先输入 DeepSeek API Key。');
-        }
-        if (!model) {
-          throw new Error('请选择用于工作流总结的大模型。');
-        }
-        const reranker = buildRerankerDraft(apiKey, getDefaultDeepSeekBaseUrl());
-        return {
-          providerType: 'deepseek',
-          summaryApiKey: apiKey,
-          summaryBaseUrl: getDefaultDeepSeekBaseUrl(),
-          summaryModel: model,
-          chatModels: getDefaultDeepSeekChatModels(),
-          skipRerank: false,
-          reranker: {
-            ...reranker,
-          },
-        };
+        const isGateway = providerSelect.value === 'openai-compatible';
+        const model = normalizeText(isGateway ? gatewayModelInput.value : deepseekModelSelect.value);
+        if (!apiKey) throw new Error('请填写大模型 API Key。');
+        if (!model) throw new Error('请填写或选择用于筛选、总结和问答的模型。');
+        const baseUrl = isGateway
+          ? getLLMUtils().validateGatewayBaseUrl(gatewayUrlInput.value, { allowHttp: isLocalDebugHost() })
+          : getDefaultDeepSeekBaseUrl();
+        return { apiKey, baseUrl, model };
       };
 
-      const buildPingEntries = () => {
-        const apiKey = normalizeText(deepseekInput.value);
-        const model = selectedDeepSeekModel();
-        if (!apiKey || !model) {
-          throw new Error('请先填写 DeepSeek API Key 并选择模型。');
-        }
-        return [
-          {
-            apiKey,
-            baseUrl: getDefaultDeepSeekBaseUrl(),
-            model,
-          },
-        ];
+      const isVerifiedModel = ({ apiKey, baseUrl, model }) =>
+        verifiedModel?.apiKey === apiKey &&
+        verifiedModel.baseUrl === baseUrl &&
+        verifiedModel.model === model;
+
+      const collectProviderDraft = () => {
+        const config = readModelConfig();
+        const providerType = providerSelect.value;
+        return {
+          providerType,
+          summaryApiKey: config.apiKey,
+          summaryBaseUrl: config.baseUrl,
+          summaryModel: config.model,
+          chatModels: providerType === 'deepseek' ? getDefaultDeepSeekChatModels() : [config.model],
+          verified: isVerifiedModel(config),
+          skipRerank: false,
+          reranker: buildRerankerDraft(),
+        };
       };
 
       const bindResetOnInput = (elements, resetFn) => {
@@ -1546,27 +1515,35 @@
         githubStatusEl.style.color = '#666';
       }
       if (initialApiKey) {
-        deepseekStatusEl.textContent = '已载入当前 DeepSeek 配置；如更换 API Key 或模型，建议点击测试按钮。';
+        deepseekStatusEl.textContent = '已载入模型配置。更改地址、模型或 API Key 后请重新测试。';
         deepseekStatusEl.style.color = '#666';
       }
 
-      syncProviderSections();
+      syncProviderFields();
       syncRerankerFields();
       resetRerankerTestStatus();
 
       bindResetOnInput([githubInput], resetGithubStatus);
-      bindResetOnInput([deepseekInput, deepseekModelSelect], resetDeepSeekStatus);
-      bindResetOnInput(
-        [customApiKeyInput, customBaseUrlInput, customModel1Input, customModel2Input, customModel3Input],
-        resetCustomStatus,
-      );
+      bindResetOnInput([deepseekInput, deepseekModelSelect, gatewayModelInput], resetModelStatus);
+      gatewayUrlInput.addEventListener('input', () => {
+        if (normalizeText(deepseekInput.value) === initialApiKey &&
+            normalizeBaseUrlForStorage(gatewayUrlInput.value) !== currentSummaryLLM.baseUrl) {
+          deepseekInput.value = '';
+        }
+        resetModelStatus();
+      });
+      providerSelect.addEventListener('change', () => {
+        deepseekInput.value = '';
+        syncProviderFields();
+        resetModelStatus();
+      });
       bindResetOnInput([rerankerApiKeyInput, rerankerBaseUrlInput], resetRerankerTestStatus);
       rerankerProfileSelect.addEventListener('change', syncRerankerFields);
       rerankerProfileSelect.addEventListener('change', resetRerankerTestStatus);
       rerankerTestBtn.addEventListener('click', async () => {
         let draft = null;
         try {
-          draft = buildRerankerDraft('', '');
+          draft = buildRerankerDraft();
         } catch (e) {
           rerankerTestStatusEl.textContent = `❌ ${e.message || e}`;
           rerankerTestStatusEl.style.color = '#c00';
@@ -1625,16 +1602,6 @@
           rerankerTestBtn.disabled = false;
         }
       });
-      providerInputs.forEach((input) => {
-        input.addEventListener('change', () => {
-          syncProviderSections();
-          setErrorText(
-            'DeepSeek 密钥将加密写入 GitHub Secrets（用于 GitHub Actions），并同步生成本地 secret.private 备份。',
-            '#999',
-          );
-        });
-      });
-
       backBtn.addEventListener('click', () => {
         renderInitStep1();
       });
@@ -1700,46 +1667,28 @@
         }
       });
 
-      deepseekVerifyBtn.addEventListener('click', async () => {
-        const key = normalizeText(deepseekInput.value);
-        if (!key) {
-          deepseekStatusEl.textContent = '请先输入 DeepSeek API Key。';
-          deepseekStatusEl.style.color = '#c00';
-          deepseekOk = false;
-          return;
-        }
-        deepseekVerifyBtn.disabled = true;
-        deepseekStatusEl.textContent = '正在测试 DeepSeek 配置...';
-        deepseekStatusEl.style.color = '#666';
-        try {
-          const models = await pingChatModels(buildPingEntries(), deepseekStatusEl);
-          deepseekStatusEl.textContent = `✅ 配置可用：${models.join(', ')}`;
-          deepseekStatusEl.style.color = '#28a745';
-          deepseekOk = true;
-        } catch (e) {
-          deepseekStatusEl.textContent = `❌ 验证失败：${e.message || e}`;
-          deepseekStatusEl.style.color = '#c00';
-          deepseekOk = false;
-        } finally {
-          deepseekVerifyBtn.disabled = false;
-        }
-      });
-
       deepseekTestBtn.addEventListener('click', async () => {
         deepseekTestBtn.disabled = true;
-        deepseekVerifyBtn.disabled = true;
         try {
-          const models = await pingChatModels(buildPingEntries(), deepseekStatusEl);
+          const config = readModelConfig();
+          const models = await pingChatModels([config], deepseekStatusEl);
+          const current = readModelConfig();
+          if (config.apiKey !== current.apiKey || config.baseUrl !== current.baseUrl || config.model !== current.model) {
+            resetModelStatus();
+            return;
+          }
+          verifiedModel = config;
           deepseekStatusEl.textContent = `✅ 配置可用：${models.join(', ')}`;
           deepseekStatusEl.style.color = '#28a745';
-          deepseekOk = true;
         } catch (e) {
-          deepseekStatusEl.textContent = `❌ 测试失败：${e.message || e}`;
+          const message = e instanceof TypeError && providerSelect.value === 'openai-compatible'
+            ? '浏览器无法访问网关。请检查 HTTPS 及 Sub2API 的 CORS 配置。'
+            : e.message || e;
+          deepseekStatusEl.textContent = `❌ 测试失败：${message}`;
           deepseekStatusEl.style.color = '#c00';
-          deepseekOk = false;
+          verifiedModel = null;
         } finally {
           deepseekTestBtn.disabled = false;
-          deepseekVerifyBtn.disabled = false;
         }
       });
 
@@ -1759,8 +1708,8 @@
           return;
         }
 
-        if (providerDraft.providerType === 'deepseek' && !deepseekOk) {
-          setErrorText('请先点击“测试当前配置”，确认 DeepSeek 配置可用。', '#c00');
+        if (!providerDraft.verified) {
+          setErrorText('请先点击“测试”，确认模型连接可用。', '#c00');
           return;
         }
 
