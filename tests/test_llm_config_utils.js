@@ -2,6 +2,8 @@ const assert = require('node:assert/strict');
 
 const {
   normalizeBaseUrlForStorage,
+  validateGatewayBaseUrl,
+  applyGatewayRequestOptions,
   buildChatCompletionsEndpoint,
   sanitizeModelList,
   resolveChatModels,
@@ -93,7 +95,7 @@ function testInferProviderType() {
         model: 'other-model',
       },
     }),
-    'deepseek',
+    'openai-compatible',
   );
 }
 
@@ -118,8 +120,9 @@ function testInferChatApiProfile() {
     inferChatApiProfile('https://api.deepseek.com', 'deepseek-v4-flash'),
     'deepseek',
   );
-  assert.equal(inferChatApiProfile('https://example.com/v1', 'other-model'), 'unsupported');
-  assert.equal(inferChatApiProfile('https://example.com/v1', 'other-model'), 'unsupported');
+  assert.equal(inferChatApiProfile('https://example.com/v1', 'other-model'), 'openai-compatible');
+  assert.equal(inferChatApiProfile('https://example.com/v1', 'deepseek-v4-flash'), 'openai-compatible');
+  assert.equal(inferChatApiProfile('', 'other-model'), 'unsupported');
 }
 
 function testResolveJsonResponseMode() {
@@ -250,6 +253,26 @@ function testBuildConnectivityTestPayload() {
 
 }
 
+function testSub2ApiPayloads() {
+  const baseUrl = 'https://gateway.example/v1';
+  assert.equal(validateGatewayBaseUrl(`${baseUrl}/chat/completions`), baseUrl);
+  assert.throws(() => validateGatewayBaseUrl('http://gateway.example'), /HTTPS/);
+  assert.throws(() => validateGatewayBaseUrl(`${baseUrl}/responses`), /Chat Completions/);
+  assert.throws(() => validateGatewayBaseUrl(`${baseUrl}?key=example`), /API Key/);
+
+  const model = 'gpt-5.5';
+  const prompt = [{ role: 'user', content: 'hi' }];
+  const streaming = buildStreamingChatPayload({ baseUrl, model, messages: prompt });
+  assert.deepEqual(streaming, { model, messages: prompt, stream: true, max_completion_tokens: 4096 });
+  const test = buildConnectivityTestPayload({ baseUrl, model });
+  assert.equal(test.max_completion_tokens, 1024);
+  assert.ok(!('temperature' in test));
+  assert.deepEqual(
+    applyGatewayRequestOptions({ temperature: 0.1 }, { baseUrl, model: 'custom-model', maxTokens: 4096 }),
+    { temperature: 0.1, max_tokens: 4096 },
+  );
+}
+
 testNormalizeBaseUrlForStorage();
 testBuildChatCompletionsEndpoint();
 testSanitizeModelList();
@@ -262,5 +285,6 @@ testResolveMaxOutputTokens();
 testShouldUseXApiKeyHeader();
 testBuildStreamingChatPayload();
 testBuildConnectivityTestPayload();
+testSub2ApiPayloads();
 
 console.log('llm config utils tests passed');
