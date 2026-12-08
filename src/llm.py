@@ -3,6 +3,7 @@ import os
 import re
 import time
 from typing import List, Dict, Tuple, Any, Optional
+from urllib.parse import urlsplit
 
 import requests
 
@@ -10,11 +11,12 @@ import requests
 统一的 LLM 客户端封装。
 
 提供商/模型命名规则：'provider/model'，provider 大小写不敏感，model 保留大小写与路径。
-当前运行链路仅支持 DeepSeek；本地 reranker 不走 LLM API。
+支持 DeepSeek 和 OpenAI 兼容的 Chat Completions 网关。
 """
 
 # 单次实验级别的全局 token 统计（需由调用方在实验开始前手动 reset）
 DEFAULT_MAX_OUTPUT_TOKENS = 393216
+DEFAULT_GATEWAY_OUTPUT_TOKENS = 16_384
 
 
 def resolve_max_output_tokens(default: int = DEFAULT_MAX_OUTPUT_TOKENS) -> int:
@@ -509,6 +511,21 @@ class LLMClient:
             return True
         return False
 
+    @staticmethod
+    def _request_payload(payload: Dict[str, Any], model: str, base_url: str) -> Dict[str, Any]:
+        request = dict(payload)
+        is_gateway = urlsplit(base_url).hostname not in ("deepseek.com", "api.deepseek.com")
+        default_limit = DEFAULT_GATEWAY_OUTPUT_TOKENS if is_gateway else DEFAULT_MAX_OUTPUT_TOKENS
+        limit = resolve_max_output_tokens(default_limit)
+        budget = request.get("max_tokens")
+        if isinstance(budget, int):
+            request["max_tokens"] = min(budget, limit)
+        if is_gateway and re.search(r"(?:^|/)(?:gpt-5(?=[.-]|$)|o[134](?=-|$))", model, re.IGNORECASE):
+            request["max_completion_tokens"] = request.pop("max_tokens", limit)
+            for name in ("temperature", "top_p", "frequency_penalty", "presence_penalty", "thinking"):
+                request.pop(name, None)
+        return request
+
     def chat(self, messages: List[Dict[str, str]], response_format: Optional[Dict[str, Any]] = None) -> dict:
         """
         统一 Chat Completions 请求。
@@ -548,21 +565,14 @@ class LLMClient:
         if response_format is not None:
             payload['response_format'] = response_format
 
-        # 对输出 token 上限做保护；DeepSeek V4 支持更长输出，默认按 384K 预留。
-        try:
-            max_output_tokens = resolve_max_output_tokens()
-            if isinstance(payload.get('max_tokens'), int) and payload['max_tokens'] > max_output_tokens:
-                payload['max_tokens'] = max_output_tokens
-        except Exception:
-            pass
-
         start_time = time.time()
         request_bases = self._iter_retry_bases(total_attempts=6)
         last_error: Exception | None = None
         for attempt_idx, req_base in enumerate(request_bases, start=1):
             request_url = self._build_chat_completions_url(req_base)
+            request_payload = self._request_payload(payload, model_name, req_base)
             try:
-                response = requests.post(request_url, headers=headers, json=payload, timeout=120)
+                response = requests.post(request_url, headers=headers, json=request_payload, timeout=120)
                 response.raise_for_status()
                 try:
                     response_data = response.json()
