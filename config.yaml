@@ -25,3 +25,85 @@ subscriptions:
     stage: A
     diff_threshold_pct: 15
   keyword_recall_mode: or
+  intent_profiles:
+  - tag: cad-assembly-understanding
+    description: 可动 CAD 装配理解：从 STEP/B-rep 和运动轨迹识别零件配合、运动副、轴线、自由度与传动关系。
+    enabled: true
+    paper_sources:
+    - arxiv
+    keywords:
+    - keyword: CAD assembly mate prediction
+      keyword_cn: CAD 装配配合预测
+    - keyword: articulated CAD assembly
+      keyword_cn: 可动 CAD 装配
+    - keyword: kinematic structure inference
+      keyword_cn: 运动学结构推断
+    - keyword: B-rep assembly understanding
+      keyword_cn: B-rep 装配理解
+    intent_queries:
+    - query: Infer mates, joint types, joint axes and degrees of freedom from STEP
+        or B-rep mechanical assemblies.
+      query_cn: 由 STEP 或 B-rep 恢复装配配合、关节类型、轴线和自由度。
+      enabled: true
+      source: manual
+      note: ''
+    - query: Recover articulation and transmission relationships by combining CAD
+        geometry with observed part motion.
+      query_cn: 结合 CAD 几何和零件轨迹判断关节与传动关系。
+      enabled: true
+      source: manual
+      note: ''
+  - tag: mechanical-graph-reasoning
+    description: 机械多关系图推理与补全：识别缺失或错误的运动副、配合及传动边，关注图模型与大模型的评测。
+    enabled: true
+    paper_sources:
+    - arxiv
+    keywords:
+    - keyword: relational graph foundation model
+      keyword_cn: 关系图基础模型
+    - keyword: typed link prediction
+      keyword_cn: 带类型的链接预测
+    - keyword: mechanical assembly graph
+      keyword_cn: 机械装配图
+    - keyword: graph error detection
+      keyword_cn: 图关系错误检测
+    intent_queries:
+    - query: Recover missing typed links and detect incorrect edges in multi-relational
+        mechanical assembly graphs.
+      query_cn: 补全机械多关系图的有类型缺边并检测错接。
+      enabled: true
+      source: manual
+      note: ''
+    - query: Compare graph foundation models and language models on relational graph
+        completion and graph reasoning over held-out graphs.
+      query_cn: 关注图基础模型和语言模型在留出图上的补全和推理评测。
+      enabled: true
+      source: manual
+      note: ''
+  - tag: mechanism-synthesis
+    description: 功能驱动的机构综合与可验证 CAD 生成：从功能或运动要求生成可编辑装配，并验证闭链、行程和干涉。
+    enabled: true
+    paper_sources:
+    - arxiv
+    keywords:
+    - keyword: mechanism synthesis
+      keyword_cn: 机构综合
+    - keyword: kinematic synthesis
+      keyword_cn: 运动学综合
+    - keyword: parametric CAD assembly generation
+      keyword_cn: 参数化 CAD 装配生成
+    - keyword: closed-chain kinematics
+      keyword_cn: 闭链运动学
+    intent_queries:
+    - query: Synthesize editable parametric CAD assemblies or mechanical linkages
+        from functional or motion requirements using reusable modules.
+      query_cn: 根据目标功能或运动要求复用模块，生成可编辑 CAD 装配和机构。
+      enabled: true
+      source: manual
+      note: ''
+    - query: Verify generated mechanisms through closed-loop kinematics, motion range
+        and collision or interference checks.
+      query_cn: 验证生成机构的闭链运动、行程和干涉。
+      enabled: true
+      source: manual
+      note: ''
